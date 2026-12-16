@@ -23,11 +23,11 @@ pipeline_tag: image-text-to-text
 
 **100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (35B MoE A3B + 20B N-gram PLE + 2B MTP + 27-block ViT Vision Encoder) — **zero lossy quantization**, **31.54 GiB saved on disk (-29.80%)**, running natively in **pure BF16 on a single 12 GiB GPU (RTX 4070) + DDR5 RAM** via the Rust + CUDA `wmap` engine.
 
-> Because WMap alters **0 weight bits** (`33/33` shards SHA-256 bit-identical on restore), **100% of the official accuracy benchmarks of `Qwen/Qwen4-35B-A3B` are preserved** — with zero quantization degradation. The benchmark below directly compares **Original Qwen4-35B-A3B BF16** vs **Qwen4-35B-A3B-WMap**.
+> Because WMap alters **0 weight bits** (`33/33` shards SHA-256 bit-identical on restore), **100% of the official accuracy benchmarks of `Qwen/Qwen4-35B-A3B` are preserved** — with zero quantization degradation. The benchmark below directly compares **Original Qwen4-35B-A3B BF16** vs **Qwen4-35B-A3B-WMAP**.
 
 ## Benchmark: Original Qwen4-35B-A3B (BF16) vs WMap BF16 Lossless
 
-![Benchmark: Original Qwen4-35B-A3B BF16 vs Qwen4-35B-A3B-WMap](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMap/resolve/main/benchmark_qwen4_wmap.svg)
+![Benchmark: Original Qwen4-35B-A3B BF16 vs Qwen4-35B-A3B-WMAP](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP/resolve/main/benchmark_qwen4_wmap.svg)
 
 | Metric (RTX 4070 12 GiB + i9-13900KS + 125 GiB RAM) | Original `Qwen4-35B-A3B` BF16 (`safetensors`) | **WMap `.wmap` (`wmap` Rust + CUDA)** |
 |---|---:|---:|
@@ -42,9 +42,9 @@ pipeline_tag: image-text-to-text
 
 ## Live Demo — WMap Studio on a Single RTX 4070 (12 GiB VRAM)
 
-<video controls muted playsinline width="100%" src="https://huggingface.co/buildsource/Qwen4-35B-A3B-WMap/resolve/main/demo_wmap_studio.mp4"></video>
+<video controls muted playsinline width="100%" src="https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP/resolve/main/demo_wmap_studio.mp4"></video>
 
-*[Direct link to video (`demo_wmap_studio.mp4`, 1440×900 H.264)](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMap/resolve/main/demo_wmap_studio.mp4)*
+*[Direct link to video (`demo_wmap_studio.mp4`, 1440×900 H.264)](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP/resolve/main/demo_wmap_studio.mp4)*
 
 ## Quick Start with `wmap` (Zero Python, Zero Compilation)
 
@@ -62,7 +62,7 @@ Then either click **Modelos → Baixar do Hugging Face** inside **WMap Studio** 
 
 ```bash
 # 1. Download the .wmap bundle from Hugging Face
-hf download buildsource/Qwen4-35B-A3B-WMap --local-dir ./qwen4-35b-a3b-wmap
+hf download buildsource/Qwen4-35B-A3B-WMAP --local-dir ./qwen4-35b-a3b-wmap
 
 # 2. Verify 100% SHA-256 bit-exact integrity of all 33 shards
 wmap verify ./qwen4-35b-a3b-wmap

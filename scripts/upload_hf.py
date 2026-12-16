@@ -12,7 +12,7 @@ from huggingface_hub import HfApi
 def main() -> None:
     p = argparse.ArgumentParser(description="Upload de pacote .wmap para o Hugging Face Hub")
     p.add_argument("--bundle", required=True, type=Path, help="Diretório do pacote .wmap (ex.: data/artifacts/qwen3-4b-wmap)")
-    p.add_argument("--repo-id", required=True, help="ID do repositório no HF (ex.: seu-usuario/Qwen3-4B-WMap)")
+    p.add_argument("--repo-id", required=True, help="ID do repositório no HF (ex.: buildsource/Qwen3-4B-WMAP)")
     p.add_argument("--readme", required=True, type=Path, help="Caminho do Model Card README.md")
     p.add_argument("--license", required=True, type=Path, help="Caminho do arquivo LICENSE (Apache-2.0)")
     p.add_argument("--private", action="store_true", help="Criar repositório privado")

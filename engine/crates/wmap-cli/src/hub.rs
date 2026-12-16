@@ -112,36 +112,36 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
     vec![
         CatalogEntry {
             id: "qwen3-0.6b-wmap".to_string(),
-            repo_id: Some("buildsource/Qwen3-0.6B-WMap".to_string()),
+            repo_id: Some("buildsource/Qwen3-0.6B-WMAP".to_string()),
             display_name: "Qwen3-0.6B WMap".to_string(),
             params: "0.6B".to_string(),
             family: "qwen3".to_string(),
             vision: false,
             approx_size_bytes: 854_797_594,
             description: "Ultra-rápido (~296 tok/s) em arquivo único .wmap, ideal para testes rápidos e GPUs de 4+ GiB.".to_string(),
-            hf_url: Some("https://huggingface.co/buildsource/Qwen3-0.6B-WMap".to_string()),
+            hf_url: Some("https://huggingface.co/buildsource/Qwen3-0.6B-WMAP".to_string()),
         },
         CatalogEntry {
             id: "qwen3-4b-wmap".to_string(),
-            repo_id: Some("buildsource/Qwen3-4B-WMap".to_string()),
+            repo_id: Some("buildsource/Qwen3-4B-WMAP".to_string()),
             display_name: "Qwen3-4B WMap".to_string(),
             params: "4B Dense".to_string(),
             family: "qwen3".to_string(),
             vision: false,
             approx_size_bytes: 5_680_123_451,
             description: "Modelo denso 4B 100% BF16 sem perdas (~63–97 tok/s na RTX 4070), excelente para código e raciocínio rápido.".to_string(),
-            hf_url: Some("https://huggingface.co/buildsource/Qwen3-4B-WMap".to_string()),
+            hf_url: Some("https://huggingface.co/buildsource/Qwen3-4B-WMAP".to_string()),
         },
         CatalogEntry {
             id: "qwen4-35b-a3b-wmap".to_string(),
-            repo_id: Some("buildsource/Qwen4-35B-A3B-WMap".to_string()),
+            repo_id: Some("buildsource/Qwen4-35B-A3B-WMAP".to_string()),
             display_name: "Qwen4-35B-A3B WMap (Visão + MoE)".to_string(),
             params: "35B MoE".to_string(),
             family: "qwen4_moe".to_string(),
             vision: true,
             approx_size_bytes: 79_778_564_958,
             description: "Modelo principal MoE + Visão/OCR nativa + MTP 100% BF16 sem perdas (~26 tok/s em 12 GiB VRAM).".to_string(),
-            hf_url: Some("https://huggingface.co/buildsource/Qwen4-35B-A3B-WMap".to_string()),
+            hf_url: Some("https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP".to_string()),
         },
     ]
 }
@@ -153,7 +153,7 @@ struct HfAuthorModel {
     tags: Vec<String>,
 }
 
-/// Busca novos modelos `-WMap` publicados sob `buildsource` no Hugging Face (merge com o catálogo embutido).
+/// Busca novos modelos `-WMAP` publicados sob `buildsource` no Hugging Face (merge com o catálogo embutido).
 pub async fn fetch_remote_catalog() -> Vec<CatalogEntry> {
     let mut by_id: BTreeMap<String, CatalogEntry> = BTreeMap::new();
     for entry in builtin_catalog() {

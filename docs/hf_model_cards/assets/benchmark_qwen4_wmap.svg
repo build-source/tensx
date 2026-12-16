@@ -16,7 +16,7 @@
   <rect width="1120" height="520" rx="18" fill="url(#bg)" stroke="#263042" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="36" y="46" fill="#f1f5f9" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Qwen4-35B-A3B Original (BF16) vs Qwen4-35B-A3B-WMap (100% BF16 Lossless)</text>
+  <text x="36" y="46" fill="#f1f5f9" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Qwen4-35B-A3B Original (BF16) vs Qwen4-35B-A3B-WMAP (100% BF16 Lossless)</text>
   <text x="36" y="70" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13">Measured on a single NVIDIA RTX 4070 (12 GiB VRAM) + i9-13900KS + 125 GiB DDR5 · Zero lossy quantization · 0 bit diffs</text>
 
   <!-- Legend -->
@@ -84,5 +84,5 @@
   <text x="596" y="450" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#f8fafc">No Quantization Degradation:</tspan> preserves 100% of Qwen4 benchmarks</text>
 
   <!-- Footer -->
-  <text x="36" y="498" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="11">github.com/build-source/wmap · huggingface.co/buildsource/Qwen4-35B-A3B-WMap · WMap v1.3.1 (Rust + CUDA)</text>
+  <text x="36" y="498" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="11">github.com/build-source/wmap · huggingface.co/buildsource/Qwen4-35B-A3B-WMAP · WMap v1.3.1 (Rust + CUDA)</text>
 </svg>

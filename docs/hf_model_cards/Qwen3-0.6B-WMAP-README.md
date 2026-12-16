@@ -20,11 +20,11 @@ pipeline_tag: text-generation
 
 **100% lossless, bit-exact reversible** `.wmap` single-file compilation of [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) using the **WXE1** exponent-packing codec — **zero lossy quantization**, **43.14% smaller on disk**, and **up to 3.1× faster than PyTorch BF16 Eager** via fused Rust + CUDA kernels.
 
-> Because WMap alters **0 weight bits** (`602,832` fused calls with **0 bit diffs**), **100% of the official quality benchmarks of `Qwen/Qwen3-0.6B` are preserved**. The benchmark below directly compares **Original Qwen3-0.6B BF16 (PyTorch)** vs **Qwen3-0.6B-WMap (Rust + CUDA)**.
+> Because WMap alters **0 weight bits** (`602,832` fused calls with **0 bit diffs**), **100% of the official quality benchmarks of `Qwen/Qwen3-0.6B` are preserved**. The benchmark below directly compares **Original Qwen3-0.6B BF16 (PyTorch)** vs **Qwen3-0.6B-WMAP (Rust + CUDA)**.
 
 ## Benchmark: Original Qwen3-0.6B (PyTorch BF16) vs WMap BF16 Lossless
 
-![Benchmark: Original Qwen3-0.6B BF16 vs Qwen3-0.6B-WMap](https://huggingface.co/buildsource/Qwen3-0.6B-WMap/resolve/main/benchmark_qwen3_06b_wmap.svg)
+![Benchmark: Original Qwen3-0.6B BF16 vs Qwen3-0.6B-WMAP](https://huggingface.co/buildsource/Qwen3-0.6B-WMAP/resolve/main/benchmark_qwen3_06b_wmap.svg)
 
 | Metric (Measured on NVIDIA RTX 4070) | Original `Qwen3-0.6B` BF16 (PyTorch) | **WMap `.wmap` (`wmap` Rust + CUDA)** |
 |---|---:|---:|
@@ -50,7 +50,7 @@ Then download with 1 click inside **WMap Studio** (`wmap studio` → **Modelos**
 
 ```bash
 # 1. Download the single-file .wmap bundle from Hugging Face
-hf download buildsource/Qwen3-0.6B-WMap qwen3-0.6b-wmap.wmap --local-dir ./models
+hf download buildsource/Qwen3-0.6B-WMAP qwen3-0.6b-wmap.wmap --local-dir ./models
 
 # 2. Verify 100% SHA-256 bit-exact integrity
 wmap verify ./models/qwen3-0.6b-wmap.wmap

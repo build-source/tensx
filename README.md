@@ -20,7 +20,7 @@ Todos os números abaixo foram medidos em **BF16 100% sem perdas** (zero quantiz
 
 Relatórios detalhados, guias, releases, modelos publicados e vídeo demo:
 - **Releases (Binários Linux & Windows prontos para uso):** [github.com/build-source/wmap/releases](https://github.com/build-source/wmap/releases)
-- **Modelos no Hugging Face (BF16 100% sem perdas):** [buildsource/Qwen4-35B-A3B-WMap](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMap) · [buildsource/Qwen3-4B-WMap](https://huggingface.co/buildsource/Qwen3-4B-WMap) · [buildsource/Qwen3-0.6B-WMap](https://huggingface.co/buildsource/Qwen3-0.6B-WMap)
+- **Modelos no Hugging Face (BF16 100% sem perdas):** [buildsource/Qwen4-35B-A3B-WMAP](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP) · [buildsource/Qwen3-4B-WMAP](https://huggingface.co/buildsource/Qwen3-4B-WMAP) · [buildsource/Qwen3-0.6B-WMAP](https://huggingface.co/buildsource/Qwen3-0.6B-WMAP)
 - **Vídeo Demo do WMap Studio (1440×900 MP4):** [demo_wmap_studio.mp4](reports/demo_wmap_studio.mp4)
 - [Guia de Uso Completo (Chat Web, IDEs/MCP, curl/Python, CLI `wmap`, systemd e Docker)](docs/GUIA_DE_USO.md)
 - [Benchmark Oficial · Qwen4-35B-A3B (Rust + CUDA)](reports/BENCHMARK_QWEN4_35B_A3B.md)
