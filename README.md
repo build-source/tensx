@@ -76,8 +76,9 @@ engine/                       # Motor nativo e compilador em Rust + CUDA C++
     ├── wmap-model/           # Executores Qwen3 + Qwen4-35B-A3B (MoE LRU, DeltaNet, MTP, QSA, Vision, Sampling)
     │   └── src/{lib.rs,qwen4.rs,qwen4_mtp.rs,qwen4_vision.rs,sampling.rs}
     └── wmap-cli/             # Binário único `wmap` (compile, verify, restore, inspect, run, bench, serve)
-        └── src/{main.rs,server.rs,chat_ui.html}
-install.sh                    # Instalador global (~/.local/bin/wmap + ~/.config/systemd/user/wmap.service)
+        └── src/{main.rs,server.rs,storage.rs,chat_ui.html}
+install.sh                    # Instalador global a partir do código-fonte (+ systemd user)
+scripts/install-release.sh    # Instalador 1-linha para Linux x86_64 direto das GitHub Releases (`curl | sh`)
 Dockerfile                    # Container multi-stage CUDA 12.6 standalone (zero Python)
 scripts/package_release.sh    # Empacotador portátil Linux x86_64 (`dist/wmap-linux-x86_64-cuda12.tar.gz`)
 src/wmap/                     # Ferramentas Python/PyTorch de pesquisa, sonda de redução e validação P0/P2
@@ -88,9 +89,31 @@ docs/                         # Especificação técnica do formato `.wmap` v1
 
 ---
 
+## Instalação Rápida (Binários Prontos — Zero Compilação)
+
+Baixe direto das **[GitHub Releases](https://github.com/build-source/wmap/releases)** — binário único em Rust com SQLite local e **WMap Studio** embutidos:
+
+### Linux (1 linha — estilo Ollama, qualquer distro)
+```bash
+curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh
+```
+
+### Ubuntu / Debian / Mint / Pop!\_OS (`.deb`)
+```bash
+curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.1.0_amd64.deb
+sudo apt install ./wmap_1.1.0_amd64.deb
+wmap --version
+```
+
+### Linux portátil (`.tar.gz`) e Windows (`.zip`)
+- **Linux x86\_64:** baixe `wmap-linux-x86_64.tar.gz`, extraia e rode `./wmap serve ...`
+- **Windows x86\_64:** baixe `wmap-windows-x86_64.zip`, extraia e rode `.\wmap.exe serve ...`
+
+---
+
 ## Guia Rápido de Uso
 
-### 1. Compilar e instalar o comando global `wmap` + serviço `systemd`
+### 1. Compilar do código-fonte e instalar `wmap` + serviço `systemd`
 Requisitos: Rust (`cargo`), driver NVIDIA CUDA e bibliotecas `libnvrtc.so.12` / `libcublas.so.12` (detectadas automaticamente em `.venv-cuda` ou no sistema).
 
 ```bash

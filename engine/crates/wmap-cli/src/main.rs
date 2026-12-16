@@ -12,7 +12,7 @@ use wmap_format::WmapBundle;
 use wmap_model::Qwen3WmapModel;
 
 #[derive(Parser)]
-#[command(name = "wmap", about = "Motor nativo WMap em Rust + CUDA (BF16 reversível sem perdas)")]
+#[command(name = "wmap", version, about = "Motor nativo WMap em Rust + CUDA (BF16 reversível sem perdas)")]
 struct Cli {
     #[command(subcommand)]
     cmd: Command,
