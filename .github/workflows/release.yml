@@ -1,0 +1,84 @@
+name: Release WMap (Linux + Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux x86_64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build production binary (LTO + strip)
+        working-directory: engine
+        run: cargo build --release --bin wmap
+      - name: Run unit tests
+        working-directory: engine
+        run: cargo test --release
+      - name: Package Linux binary tarball
+        run: |
+          mkdir -p release-stage/wmap-linux-x86_64
+          cp engine/target/release/wmap release-stage/wmap-linux-x86_64/wmap
+          cp docs/GUIA_DE_USO.md LICENSE release-stage/wmap-linux-x86_64/
+          tar -C release-stage -czf wmap-linux-x86_64.tar.gz wmap-linux-x86_64
+          sha256sum wmap-linux-x86_64.tar.gz > wmap-linux-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wmap-linux-x86_64
+          path: |
+            wmap-linux-x86_64.tar.gz
+            wmap-linux-x86_64.sha256
+
+  build-windows:
+    name: Build Windows x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build production wmap.exe (LTO + strip)
+        working-directory: engine
+        run: cargo build --release --bin wmap
+      - name: Run unit tests
+        working-directory: engine
+        run: cargo test --release
+      - name: Package Windows zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-stage/wmap-windows-x86_64 | Out-Null
+          Copy-Item engine/target/release/wmap.exe release-stage/wmap-windows-x86_64/wmap.exe
+          Copy-Item docs/GUIA_DE_USO.md, LICENSE release-stage/wmap-windows-x86_64/
+          Compress-Archive -Path release-stage/wmap-windows-x86_64 -DestinationPath wmap-windows-x86_64.zip -Force
+          (Get-FileHash wmap-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower() + "  wmap-windows-x86_64.zip" | Out-File -Encoding ascii wmap-windows-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wmap-windows-x86_64
+          path: |
+            wmap-windows-x86_64.zip
+            wmap-windows-x86_64.sha256
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish assets to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/wmap-linux-x86_64.tar.gz
+            artifacts/wmap-linux-x86_64.sha256
+            artifacts/wmap-windows-x86_64.zip
+            artifacts/wmap-windows-x86_64.sha256

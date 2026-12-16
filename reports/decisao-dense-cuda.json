@@ -1,0 +1,75 @@
+{
+  "model": "data/Qwen3-0.6B",
+  "fidelity": {
+    "unpack": true,
+    "hybrid": false
+  },
+  "scenarios": {
+    "unpack": {
+      "512": {
+        "decode_speedup": 0.8781684845769439,
+        "decode_speedup_ci95": [
+          0.8378313227936819,
+          0.8906765132300702
+        ],
+        "ttft_regression": -0.027068221626027955,
+        "p95_regression": 0.07544076917159281,
+        "peak_memory_reduction": 0.1896680185268822,
+        "speed_target": false,
+        "ttft_target": true,
+        "p95_target": false,
+        "peak_target": true
+      },
+      "2048": {
+        "decode_speedup": 0.7327692554470073,
+        "decode_speedup_ci95": [
+          0.7239288815652001,
+          0.7641056550461565
+        ],
+        "ttft_regression": 0.016895822796916482,
+        "p95_regression": 0.24940629068319953,
+        "peak_memory_reduction": 0.11634698058854953,
+        "speed_target": false,
+        "ttft_target": true,
+        "p95_target": false,
+        "peak_target": false
+      }
+    },
+    "hybrid": {
+      "512": {
+        "decode_speedup": 0.9124702701733045,
+        "decode_speedup_ci95": [
+          0.8718222128000935,
+          0.9274049798038618
+        ],
+        "ttft_regression": -0.01907001024831745,
+        "p95_regression": 0.0029482387377279817,
+        "peak_memory_reduction": 0.1896680185268822,
+        "speed_target": false,
+        "ttft_target": true,
+        "p95_target": true,
+        "peak_target": true
+      },
+      "2048": {
+        "decode_speedup": 0.7591112689189289,
+        "decode_speedup_ci95": [
+          0.7496655441668031,
+          0.7915865047406839
+        ],
+        "ttft_regression": 0.01803566006088131,
+        "p95_regression": 0.16327474381103113,
+        "peak_memory_reduction": 0.11634698058854953,
+        "speed_target": false,
+        "ttft_target": true,
+        "p95_target": false,
+        "peak_target": false
+      }
+    }
+  },
+  "limitations": [
+    "Processos separados sem alternância entre modos.",
+    "GPU compartilhada e contexto CUDA excluído do pico combinado.",
+    "Prefill híbrido usa descompactação temporária.",
+    "A aprovação do Qwen3-4B requer medição própria."
+  ]
+}

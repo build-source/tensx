@@ -1,0 +1,57 @@
+{
+  "4b": {
+    "projections": 252,
+    "divergent_projections": 153,
+    "divergent_words": 501,
+    "total_words": 4423680,
+    "compact_checked": 21,
+    "mlp_sum_of_medians_us": {
+      "linear": 319.37599678834283,
+      "unpack_weights": 674.5513280232747,
+      "unpack_vector": 571.9813406467438,
+      "unpack_weights+linear": 931.9279889265697,
+      "unpack_vector+linear": 772.3659972349802
+    },
+    "mlp_time_reduction_vs_unpack": 0.17121708285141113
+  },
+  "0.6b": {
+    "reference": "data/benchmarks/cuda-full/native.json",
+    "candidate": "data/benchmarks/vector/vector.json",
+    "replaced_linears": 196,
+    "tokens": 256,
+    "prompt_checks": {
+      "portugues": {
+        "input_ids": true,
+        "logits_sha256": true,
+        "decode_logits_sha256": true,
+        "generated_ids": true
+      },
+      "codigo": {
+        "input_ids": true,
+        "logits_sha256": true,
+        "decode_logits_sha256": true,
+        "generated_ids": true
+      },
+      "matematica": {
+        "input_ids": true,
+        "logits_sha256": true,
+        "decode_logits_sha256": true,
+        "generated_ids": true
+      },
+      "json": {
+        "input_ids": true,
+        "logits_sha256": true,
+        "decode_logits_sha256": true,
+        "generated_ids": true
+      }
+    },
+    "context": 2048,
+    "long_generated_ids_equal": true,
+    "decode_samples_seconds": [
+      3.7718151610024506,
+      3.7326046519956435,
+      3.82376387900149
+    ],
+    "median_tokens_s": 67.60670635096223
+  }
+}

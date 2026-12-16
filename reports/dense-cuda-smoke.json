@@ -1,0 +1,142 @@
+{
+  "model": "data/Qwen3-0.6B",
+  "bundle": "data/artifacts/qwen3-0.6b-bundle.wmap",
+  "tokens": 8,
+  "warmups": 1,
+  "repeats": 2,
+  "checks": {
+    "unpack": {
+      "portugues": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      },
+      "codigo": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      },
+      "matematica": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      },
+      "json": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      }
+    },
+    "hybrid": {
+      "portugues": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      },
+      "codigo": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      },
+      "matematica": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      },
+      "json": {
+        "input_equal": true,
+        "logits_bitwise_equal": true,
+        "tokens_equal": true,
+        "last_logit_max_absolute_error": 0.0
+      }
+    }
+  },
+  "modes": {
+    "native": {
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "torch": "2.13.0+cu129",
+      "cupy": "14.2.0",
+      "free_start_bytes": 3186556928,
+      "replaced_linears": 0,
+      "cupy_live_bytes": 0,
+      "timings": {
+        "64": {
+          "ttft_median_ms": 12.415433498972561,
+          "prefill_tokens_per_second": 5154.874375131269,
+          "decode_tokens_per_second": 91.6064329847106,
+          "token_p95_ms": 11.146241650931188,
+          "peak_allocated_combined_bytes": 1234886144,
+          "peak_torch_reserved_bytes": 1260388352,
+          "ttft_samples_seconds": [
+            0.01346578900120221,
+            0.011365077996742912
+          ],
+          "decode_samples_seconds": [
+            0.07707840199873317,
+            0.0757492929988075
+          ]
+        }
+      }
+    },
+    "unpack": {
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "torch": "2.13.0+cu129",
+      "cupy": "14.2.0",
+      "free_start_bytes": 3186556928,
+      "replaced_linears": 196,
+      "cupy_live_bytes": 627300352,
+      "timings": {
+        "64": {
+          "ttft_median_ms": 16.619062498648418,
+          "prefill_tokens_per_second": 3850.99941739824,
+          "decode_tokens_per_second": 62.1737639891127,
+          "token_p95_ms": 17.313079052837566,
+          "peak_allocated_combined_bytes": 987280896,
+          "peak_torch_reserved_bytes": 379584512,
+          "ttft_samples_seconds": [
+            0.01539966600103071,
+            0.017838458996266127
+          ],
+          "decode_samples_seconds": [
+            0.10986966299969936,
+            0.11530570200557122
+          ]
+        }
+      }
+    },
+    "hybrid": {
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "torch": "2.13.0+cu129",
+      "cupy": "14.2.0",
+      "free_start_bytes": 3163684864,
+      "replaced_linears": 196,
+      "cupy_live_bytes": 627300352,
+      "timings": {
+        "64": {
+          "ttft_median_ms": 15.781232999870554,
+          "prefill_tokens_per_second": 4055.449913230795,
+          "decode_tokens_per_second": 68.64689521404799,
+          "token_p95_ms": 16.24580145253276,
+          "peak_allocated_combined_bytes": 987280896,
+          "peak_torch_reserved_bytes": 377487360,
+          "ttft_samples_seconds": [
+            0.015980830998159945,
+            0.015581635001581162
+          ],
+          "decode_samples_seconds": [
+            0.10230145899549825,
+            0.10164075800275896
+          ]
+        }
+      }
+    }
+  },
+  "method": "Processos separados por modo, GPU compartilhada. Sincronização por token e tempos de parede. Pico combinado soma memória alocada PyTorch e pool vivo CuPy. Contexto CUDA e outros processos excluídos. Prefill híbrido descompacta cada matriz temporariamente. Decode fundido usa ordem de soma própria. A ordem dos modos não foi alternada entre processos."
+}

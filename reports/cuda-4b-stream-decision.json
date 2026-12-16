@@ -1,0 +1,29 @@
+{
+  "unpack": {
+    "logits_equal_by_step": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "tokens_equal": true,
+    "peak_torch_allocated_bytes": 903230976,
+    "transfer_bytes": 20703920440
+  },
+  "hybrid": {
+    "logits_equal_by_step": [
+      true,
+      false,
+      false,
+      false
+    ],
+    "tokens_equal": true,
+    "peak_torch_allocated_bytes": 901729792,
+    "transfer_bytes": 20703920440
+  },
+  "native": {
+    "peak_torch_allocated_bytes": 1017345536,
+    "transfer_bytes": 29068075008
+  },
+  "scope": "Qwen3-4B, quatro tokens, streaming por camada. Diagnóstico funcional. Tempos de passagem única não constituem benchmark principal."
+}

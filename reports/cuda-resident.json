@@ -1,0 +1,44 @@
+{
+  "modes": {
+    "native": {
+      "mode": "native",
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "torch_allocated_bytes": 1192114688,
+      "torch_reserved_bytes": 1216348160,
+      "torch_allocated_baseline_bytes": 0,
+      "cupy_pool_live_bytes": 0,
+      "cupy_pool_reserved_bytes": 0,
+      "combined_live_delta_bytes": 1192114688,
+      "global_free_before_bytes": 3079733248,
+      "global_free_after_bytes": 1863385088,
+      "replaced_linears": 0
+    },
+    "unpack": {
+      "mode": "unpack",
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "torch_allocated_bytes": 311310848,
+      "torch_reserved_bytes": 314572800,
+      "torch_allocated_baseline_bytes": 0,
+      "cupy_pool_live_bytes": 627300352,
+      "cupy_pool_reserved_bytes": 627300352,
+      "combined_live_delta_bytes": 938611200,
+      "global_free_before_bytes": 3079733248,
+      "global_free_after_bytes": 2046296064,
+      "replaced_linears": 196
+    },
+    "hybrid": {
+      "mode": "hybrid",
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "torch_allocated_bytes": 311310848,
+      "torch_reserved_bytes": 314572800,
+      "torch_allocated_baseline_bytes": 0,
+      "cupy_pool_live_bytes": 627300352,
+      "cupy_pool_reserved_bytes": 627300352,
+      "combined_live_delta_bytes": 938611200,
+      "global_free_before_bytes": 3080192000,
+      "global_free_after_bytes": 2046230528,
+      "replaced_linears": 196
+    }
+  },
+  "scope": "Alocações residentes após carregamento. Exclui contexto CUDA, cache KV e outros processos. Memória global pode sofrer interferência."
+}

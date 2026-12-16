@@ -1,0 +1,22 @@
+{
+  "bundle": "data/artifacts/qwen3-0.6b-bundle.wmap",
+  "source_bytes": 1503300328,
+  "resource_bytes": 15893380,
+  "bundle_bytes": 854797594,
+  "total_saving_percent": 43.73346930686471,
+  "source_without_duplicate_bytes": 1192135400,
+  "referenced_bytes": 311164928,
+  "bundle_sha256": "ec0a9e1b423f95144106d0963069d1c48b53d68074f313261e2c467baa1b6a16",
+  "source_sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+  "restored_sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+  "all_files_byte_equal": true,
+  "pack_seconds": 9.895313288994657,
+  "restore_weights_and_resources_seconds": 15.774278085002152,
+  "codecs": {
+    "raw": 57,
+    "exponent3": 254,
+    "reference": 1
+  },
+  "resource_count": 7,
+  "saving_vs_deduplicated_source_percent": 29.24029558302411
+}

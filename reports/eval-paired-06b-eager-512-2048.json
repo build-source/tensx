@@ -1,0 +1,289 @@
+{
+  "model": "data/Qwen3-0.6B",
+  "bundle": "data/artifacts/qwen3-0.6b-bundle.wmap",
+  "candidate_mode": "fused_opt_tied",
+  "executor": "eager",
+  "tokens": 256,
+  "warmups": 5,
+  "pairs": 30,
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4070",
+    "compute_capability": [
+      8,
+      9
+    ],
+    "torch": "2.13.0+cu129",
+    "torch_cuda": "12.9",
+    "cudnn": 92000,
+    "cupy": "14.2.0",
+    "cublas_version": 120903,
+    "cuda_runtime_version": 12090,
+    "cuda_driver_version": 13050,
+    "transformers": "4.57.6",
+    "seed": 42,
+    "deterministic_algorithms": true,
+    "allow_tf32": false,
+    "cublas_workspace_config": ":4096:8",
+    "attn_implementation": "eager",
+    "telemetry": {
+      "gpu_name": "NVIDIA GeForce RTX 4070",
+      "driver_version": "620.73.04",
+      "temperature_c": 45.16,
+      "graphics_clock_mhz": 2490.0,
+      "memory_clock_mhz": 10251.0,
+      "power_draw_w": 10.35,
+      "memory_used_mib": 9380.0,
+      "memory_free_mib": 2542.0,
+      "memory_total_mib": 12282.0
+    }
+  },
+  "checkpoint": {
+    "config.json": "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd",
+    "generation_config.json": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2",
+    "model.safetensors": {
+      "size_bytes": 1503300328,
+      "header_sha256": "399d16f500e925c7e923fe05966c6df6862ab64da60916843119e802f1801bca"
+    }
+  },
+  "telemetry_start": {
+    "gpu_name": "NVIDIA GeForce RTX 4070",
+    "driver_version": "620.73.04",
+    "temperature_c": 45.16,
+    "graphics_clock_mhz": 2490.0,
+    "memory_clock_mhz": 10251.0,
+    "power_draw_w": 10.35,
+    "memory_used_mib": 9380.0,
+    "memory_free_mib": 2542.0,
+    "memory_total_mib": 12282.0
+  },
+  "telemetry_end": {
+    "gpu_name": "NVIDIA GeForce RTX 4070",
+    "driver_version": "620.73.04",
+    "temperature_c": 54.8,
+    "graphics_clock_mhz": 2790.0,
+    "memory_clock_mhz": 10251.0,
+    "power_draw_w": 102.29,
+    "memory_used_mib": 9365.0,
+    "memory_free_mib": 2557.0,
+    "memory_total_mib": 12282.0
+  },
+  "tied_head_compressed": true,
+  "calibrations": {
+    "2048x1024": "mma16",
+    "1024x1024": "w32",
+    "1024x2048": "w16",
+    "3072x1024": "w16",
+    "1024x3072": "w16",
+    "151936x1024": "mma16"
+  },
+  "scenarios": {
+    "512": {
+      "pairs": 30,
+      "ids_all_equal": true,
+      "native_internally_consistent": true,
+      "native": {
+        "decode_tokens_per_second": 94.74708767980415,
+        "ttft_median_ms": 24.829727000906132,
+        "token_p95_ms": 11.097691250324715,
+        "load_allocated_bytes": 1225673216,
+        "prefill_peak_bytes": 1336564224,
+        "decode_peak_bytes": 1320493056,
+        "overall_peak_bytes": 1336564224
+      },
+      "candidate": {
+        "decode_tokens_per_second": 84.39516253015022,
+        "ttft_median_ms": 27.711841998097952,
+        "token_p95_ms": 12.43740799691295,
+        "load_allocated_bytes": 881809408,
+        "prefill_peak_bytes": 992700416,
+        "decode_peak_bytes": 977317376,
+        "overall_peak_bytes": 992700416
+      },
+      "comparison": {
+        "decode_speedup_ratio_of_medians": 0.8907414950353085,
+        "decode_speedup_paired_ci95": [
+          0.8824527758411335,
+          0.8999172727282483
+        ],
+        "decode_speedup_median_of_paired_ratios": 0.890486558087338,
+        "decode_speedup_median_of_ratios_ci95": [
+          0.8882459281708628,
+          0.8950112711347855
+        ],
+        "ttft_regression": 0.11607517863916272,
+        "p95_regression": 0.12072031167284791,
+        "load_vram_reduction": 0.28055096865231655,
+        "prefill_peak_reduction": 0.25727443681748585,
+        "decode_peak_reduction": 0.2598845018083912,
+        "overall_peak_reduction": 0.25727443681748585
+      },
+      "call_stats": {
+        "replaced_linears": 197,
+        "eligible_fused_exact": 197,
+        "strategies": {
+          "mma16": 29,
+          "w32": 56,
+          "w16": 112
+        },
+        "fused_calls": 1507080,
+        "fallback_decode_calls": 0,
+        "prefill_calls": 5880,
+        "embed_calls": 7680
+      },
+      "telemetry_trace": [
+        {
+          "pair": 1,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 53.07,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 90.41,
+          "memory_used_mib": 9460.0,
+          "memory_free_mib": 2462.0,
+          "memory_total_mib": 12282.0
+        },
+        {
+          "pair": 10,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 55.46,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 83.28,
+          "memory_used_mib": 9442.0,
+          "memory_free_mib": 2480.0,
+          "memory_total_mib": 12282.0
+        },
+        {
+          "pair": 20,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 55.09,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 84.14,
+          "memory_used_mib": 9442.0,
+          "memory_free_mib": 2480.0,
+          "memory_total_mib": 12282.0
+        },
+        {
+          "pair": 30,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 54.66,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 86.62,
+          "memory_used_mib": 9442.0,
+          "memory_free_mib": 2480.0,
+          "memory_total_mib": 12282.0
+        }
+      ]
+    },
+    "2048": {
+      "pairs": 30,
+      "ids_all_equal": true,
+      "native_internally_consistent": true,
+      "native": {
+        "decode_tokens_per_second": 95.37664130640911,
+        "ttft_median_ms": 217.63233550154837,
+        "token_p95_ms": 11.213493847026255,
+        "load_allocated_bytes": 1225685504,
+        "prefill_peak_bytes": 2178857472,
+        "decode_peak_bytes": 1509497856,
+        "overall_peak_bytes": 2178857472
+      },
+      "candidate": {
+        "decode_tokens_per_second": 86.17117747719561,
+        "ttft_median_ms": 221.43455850164173,
+        "token_p95_ms": 12.353741005063057,
+        "load_allocated_bytes": 881821696,
+        "prefill_peak_bytes": 1834993664,
+        "decode_peak_bytes": 1166322176,
+        "overall_peak_bytes": 1834993664
+      },
+      "comparison": {
+        "decode_speedup_ratio_of_medians": 0.9034830362746805,
+        "decode_speedup_paired_ci95": [
+          0.897790563582222,
+          0.9144224077038698
+        ],
+        "decode_speedup_median_of_paired_ratios": 0.9084460969833037,
+        "decode_speedup_median_of_ratios_ci95": [
+          0.9040948503384777,
+          0.9139637188663503
+        ],
+        "ttft_regression": 0.017470855106760164,
+        "p95_regression": 0.10168527076324096,
+        "load_vram_reduction": 0.28054815601376326,
+        "prefill_peak_reduction": 0.1578184036445317,
+        "decode_peak_reduction": 0.22734426460821688,
+        "overall_peak_reduction": 0.1578184036445317
+      },
+      "call_stats": {
+        "replaced_linears": 197,
+        "eligible_fused_exact": 197,
+        "strategies": {
+          "mma16": 29,
+          "w32": 56,
+          "w16": 112
+        },
+        "fused_calls": 1507080,
+        "fallback_decode_calls": 0,
+        "prefill_calls": 5880,
+        "embed_calls": 7680
+      },
+      "telemetry_trace": [
+        {
+          "pair": 1,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 57.14,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 120.13,
+          "memory_used_mib": 9442.0,
+          "memory_free_mib": 2480.0,
+          "memory_total_mib": 12282.0
+        },
+        {
+          "pair": 10,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 54.56,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 106.69,
+          "memory_used_mib": 9514.0,
+          "memory_free_mib": 2408.0,
+          "memory_total_mib": 12282.0
+        },
+        {
+          "pair": 20,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 54.42,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 108.44,
+          "memory_used_mib": 9501.0,
+          "memory_free_mib": 2421.0,
+          "memory_total_mib": 12282.0
+        },
+        {
+          "pair": 30,
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 54.8,
+          "graphics_clock_mhz": 2790.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 109.51,
+          "memory_used_mib": 9365.0,
+          "memory_free_mib": 2557.0,
+          "memory_total_mib": 12282.0
+        }
+      ]
+    }
+  }
+}

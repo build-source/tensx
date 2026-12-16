@@ -1,0 +1,17 @@
+{
+  "model": "data/Qwen3-4B",
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "scope": "Diagnóstico nativo com transferência CPU/GPU por camada. Não mede WMap fundido.",
+  "seconds": 2.872153612006514,
+  "peak_torch_allocated_bytes": 992310784,
+  "layer_calls": 144,
+  "transfer_bytes": 29068075008,
+  "generated_ids": [
+    [
+      362,
+      1833,
+      51077,
+      22038
+    ]
+  ]
+}

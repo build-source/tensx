@@ -1,0 +1,25 @@
+{
+  "tensor": "model.layers.0.mlp.gate_proj.weight",
+  "shape": [
+    3072,
+    1024
+  ],
+  "native_bytes": 6291456,
+  "encoded_bytes": 4412508,
+  "sha256_original": "0657de1748789e5b4f7361ffa48b1343ef921907952c85f816e9df6248c3432b",
+  "sha256_restored": "0657de1748789e5b4f7361ffa48b1343ef921907952c85f816e9df6248c3432b",
+  "encode_seconds": 0.05995883199648233,
+  "decode_seconds": 0.06731602999934694,
+  "table": [
+    121,
+    122,
+    120,
+    119,
+    123,
+    118,
+    117
+  ],
+  "bits": 3,
+  "bitwise_equal": true,
+  "scope": "Um tensor completo. Tabela escolhida na amostra de treino; tempo CPU sem GPU."
+}

@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html class="dark" lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WMap Studio — Rust + CUDA BF16</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "surface-bright": "#353940",
+            "surface": "#10141a",
+            "surface-dim": "#10141a",
+            "background": "#10141a",
+            "surface-container-lowest": "#0a0e14",
+            "surface-container-low": "#181c22",
+            "surface-container": "#1c2026",
+            "surface-container-high": "#262a31",
+            "surface-container-highest": "#31353c",
+            "surface-variant": "#31353c",
+            "on-surface": "#dfe2eb",
+            "on-background": "#dfe2eb",
+            "on-surface-variant": "#c7c4d7",
+            "outline": "#908fa0",
+            "outline-variant": "#464554",
+            "primary": "#c0c1ff",
+            "primary-container": "#8083ff",
+            "on-primary-container": "#0d0096",
+            "primary-fixed": "#e1e0ff",
+            "secondary": "#4cd7f6",
+            "secondary-container": "#03b5d3",
+            "tertiary": "#4edea3",
+            "tertiary-container": "#00885d",
+            "error": "#ffb4ab",
+            "error-container": "#93000a",
+            "on-error-container": "#ffdad6"
+          },
+          fontFamily: {
+            sans: ["Inter", "system-ui", "-apple-system", "sans-serif"],
+            mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "monospace"]
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body { background: #10141a; color: #dfe2eb; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(144, 143, 160, 0.24); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(144, 143, 160, 0.42); }
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      font-size: 18px; line-height: 1; vertical-align: middle; user-select: none;
+    }
+    input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+    input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 9999px; background: #31353c; }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 9999px;
+      background: #c0c1ff; border: 2px solid #10141a; margin-top: -5px;
+      box-shadow: 0 0 0 1px rgba(192, 193, 255, 0.45); transition: transform 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.15); }
+    .md-body p { margin: 0 0 0.65rem 0; line-height: 1.65; }
+    .md-body p:last-child { margin-bottom: 0; }
+    .md-body h1, .md-body h2, .md-body h3 { color: #dfe2eb; font-weight: 600; margin: 0.9rem 0 0.45rem 0; letter-spacing: -0.01em; }
+    .md-body h1 { font-size: 1.2rem; }
+    .md-body h2 { font-size: 1.08rem; }
+    .md-body h3 { font-size: 0.98rem; }
+    .md-body ul, .md-body ol { padding-left: 1.35rem; margin: 0.4rem 0 0.7rem 0; }
+    .md-body ul { list-style-type: disc; }
+    .md-body ol { list-style-type: decimal; }
+    .md-body li { margin-bottom: 0.3rem; line-height: 1.55; }
+    .md-body strong { color: #f0f3fa; font-weight: 600; }
+    .md-body code.inline-code {
+      font-family: 'JetBrains Mono', monospace; font-size: 12.5px; padding: 1px 6px;
+      border-radius: 5px; background: #262a31; color: #4cd7f6; border: 1px solid rgba(70,69,84,0.5);
+    }
+    .md-body blockquote {
+      border-left: 3px solid #8083ff; padding-left: 12px; margin: 0.6rem 0; color: #c7c4d7; font-style: italic;
+    }
+    .drag-over { outline: 2px dashed #4cd7f6 !important; outline-offset: -4px; background: rgba(76, 215, 246, 0.06) !important; }
+    @keyframes blinkCaret { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+    .stream-dot { animation: blinkCaret 0.9s infinite; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased h-screen w-screen overflow-hidden flex selection:bg-primary-container/30 selection:text-primary-fixed">
+
+  <!-- 1. Left Collapsible Sidebar (260px) -->
+  <aside id="left-sidebar" class="flex flex-col justify-between h-screen w-64 shrink-0 px-2.5 py-4 bg-surface-container-low border-r border-outline-variant/60 transition-all duration-150 z-30">
+    <div class="flex flex-col gap-3.5 min-h-0 flex-1 overflow-hidden">
+      <!-- Brand Header -->
+      <div class="flex items-center justify-between px-1.5">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-lg bg-primary-container/20 border border-primary/30 flex items-center justify-center shadow-[0_0_16px_rgba(128,131,255,0.25)]">
+            <span class="material-symbols-outlined text-primary text-[18px]" style="font-variation-settings:'FILL' 1;">deployed_code</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="text-[15px] font-semibold text-on-surface tracking-tight leading-none">WMap Studio</span>
+            <span class="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/20 border border-tertiary/25 text-tertiary text-[10.5px] font-medium w-fit">
+              <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+              BF16 Lossless
+            </span>
+          </div>
+        </div>
+        <button id="collapse-sidebar-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Recolher barra lateral">
+          <span class="material-symbols-outlined text-[18px]">dock_to_left</span>
+        </button>
+      </div>
+
+      <!-- Primary CTA -->
+      <button id="new-chat-btn" class="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-primary-container hover:bg-primary text-on-primary-container text-[13px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-all">
+        <span class="material-symbols-outlined text-[18px]">add</span>
+        <span>Nova conversa</span>
+      </button>
+
+      <!-- Conversation History -->
+      <div class="flex flex-col gap-1 overflow-y-auto pr-0.5 flex-1 min-h-0">
+        <div class="flex items-center justify-between px-2 mb-1">
+          <span class="text-[11px] font-medium text-outline uppercase tracking-wider">Conversas</span>
+          <span id="cache-badge" class="text-[10px] font-mono text-secondary/90 bg-secondary/10 px-1.5 py-0.5 rounded hidden" title="Até 4 conversas em RAM LRU">4× RAM Cache</span>
+        </div>
+        <div id="conv-list" class="flex flex-col gap-1"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Pinned GPU Telemetry Card -->
+    <div class="mt-3 p-3 rounded-xl bg-surface-container/90 border border-outline-variant/60 backdrop-blur-md flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-1.5 min-w-0">
+          <span id="gpu-dot" class="w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.75)] shrink-0"></span>
+          <span id="gpu-status-text" class="text-[12px] font-medium text-on-surface truncate">Conectando...</span>
+        </div>
+        <div class="flex items-center gap-0.5 shrink-0">
+          <a href="/health" target="_blank" class="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-tertiary transition-colors" title="Abrir /health (JSON)">
+            <span class="material-symbols-outlined text-[15px]">health_and_safety</span>
+          </a>
+          <a href="/metrics" target="_blank" class="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-secondary transition-colors" title="Abrir /metrics (Prometheus)">
+            <span class="material-symbols-outlined text-[15px]">monitoring</span>
+          </a>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center justify-between font-mono text-[11.5px]">
+          <span class="text-on-surface-variant">VRAM</span>
+          <span id="vram-text" class="text-on-surface">-- / -- GiB</span>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-surface-container-lowest overflow-hidden">
+          <div id="vram-bar" class="h-full rounded-full bg-gradient-to-r from-primary-container to-secondary transition-all duration-300" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-1 border-t border-outline-variant/40 font-mono text-[11px]">
+        <span id="engine-tag" class="text-tertiary truncate">Rust + CUDA · MTP k=1</span>
+        <span id="uptime-tag" class="text-outline shrink-0"></span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 2. Main Workspace -->
+  <div class="relative flex-1 flex flex-col h-screen min-w-0 bg-surface overflow-hidden">
+    <!-- Ambient Radial Glow -->
+    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(128,131,255,0.09),_transparent_55%)]"></div>
+
+    <!-- Top Header Bar (56px) -->
+    <header class="relative z-20 flex justify-between items-center w-full h-14 shrink-0 px-4 bg-surface-container/80 backdrop-blur-md border-b border-outline-variant/60">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="expand-sidebar-btn" class="hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Mostrar barra lateral">
+          <span class="material-symbols-outlined text-[18px]">dock_to_right</span>
+        </button>
+
+        <!-- Custom Model Selector Dropdown -->
+        <div class="relative">
+          <button id="model-selector-btn" type="button" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 transition-all max-w-[340px]">
+            <span class="w-2 h-2 rounded-full bg-secondary shrink-0"></span>
+            <span id="selected-model-name" class="font-mono text-[13px] font-medium text-on-surface truncate">Carregando...</span>
+            <span id="selected-model-tag" class="hidden sm:inline px-1.5 py-0.5 rounded bg-secondary-container/20 border border-secondary/30 text-secondary text-[10.5px] font-medium shrink-0">BF16</span>
+            <span class="material-symbols-outlined text-[16px] text-on-surface-variant shrink-0">expand_more</span>
+          </button>
+          <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-80 rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
+        </div>
+      </div>
+
+      <!-- Right Controls -->
+      <div class="flex items-center gap-2">
+        <button id="header-think-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Ativar/desativar raciocínio interno (<think>)">
+          <span class="material-symbols-outlined text-[16px]">psychology</span>
+          <span class="hidden sm:inline">Raciocínio (&lt;think&gt;)</span>
+        </button>
+
+        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Parâmetros e Telemetria">
+          <span class="material-symbols-outlined text-[16px]">tune</span>
+          <span class="hidden sm:inline">Parâmetros</span>
+        </button>
+
+        <button id="clear-btn" type="button" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error text-[12px] font-medium transition-all" title="Limpar conversa atual">
+          <span class="material-symbols-outlined text-[17px]">delete_sweep</span>
+          <span class="hidden md:inline">Limpar</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Workspace Body (Center Canvas + Optional Right Drawer) -->
+    <div class="relative z-10 flex-1 flex min-h-0 overflow-hidden">
+      <!-- Center Area -->
+      <div class="flex-1 flex flex-col min-w-0 min-h-0">
+        <!-- Scrollable Feed / Empty State -->
+        <main id="chat-scroll" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+          <!-- Welcome Empty State (Stitch Screen 2) -->
+          <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-4">
+            <div class="w-14 h-14 rounded-2xl bg-surface-container-high/80 border border-primary/30 flex items-center justify-center mb-5 shadow-[0_0_32px_rgba(128,131,255,0.22)]">
+              <span class="material-symbols-outlined text-primary text-[28px]" style="font-variation-settings:'FILL' 1;">deployed_code</span>
+            </div>
+            <h1 class="text-[26px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-2">
+              Como posso ajudar hoje?
+            </h1>
+            <p id="welcome-subtitle" class="text-[14px] text-on-surface-variant text-center mb-8">
+              Qwen4-35B-A3B · 100% BF16 Sem Perdas · Motor Rust + CUDA local
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-action="image" data-prompt="Analise esta imagem com atenção, descreva os elementos principais e extraia qualquer texto visível.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-secondary-container/15 border border-secondary/25 flex items-center justify-center text-secondary">
+                    <span class="material-symbols-outlined text-[16px]">document_scanner</span>
+                  </div>
+                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Visão &amp; OCR 3D M-RoPE</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Anexe ou cole uma captura de tela para extrair texto, tabelas e detalhes visuais</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-prompt="Escreva uma estrutura em Rust idiomático para um cache LRU genérico com complexidade O(1) e testes unitários.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-primary-container/15 border border-primary/25 flex items-center justify-center text-primary">
+                    <span class="material-symbols-outlined text-[16px]">code</span>
+                  </div>
+                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Engenharia de Código</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Crie, depure ou refatore módulos em Rust, Python, TypeScript ou CUDA</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-think="true" data-prompt="Um servidor GPU tem 12 GiB de VRAM e precisa atender 3 fluxos concorrentes com latência mínima. Explique passo a passo os trade-offs entre Prefix Cache em RAM e quantização.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-tertiary-container/15 border border-tertiary/25 flex items-center justify-center text-tertiary">
+                    <span class="material-symbols-outlined text-[16px]">psychology</span>
+                  </div>
+                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Raciocínio Profundo</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Ativa &lt;think&gt; para resolver problemas lógicos e arquiteturais passo a passo</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-prompt="Resuma as principais vantagens de manter pesos BF16 100% sem perdas com compactação reversível em vez de quantização lossy 4-bit.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-surface-container-highest border border-outline-variant flex items-center justify-center text-on-surface-variant">
+                    <span class="material-symbols-outlined text-[16px]">description</span>
+                  </div>
+                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Documentos &amp; Prefix Cache</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Converse sobre textos longos reaproveitando até 4 sessões no cache RAM</p>
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Messages Feed (Stitch Screen 1) -->
+          <div id="messages-feed" class="hidden max-w-[840px] mx-auto flex flex-col gap-6 pb-4"></div>
+        </main>
+
+        <!-- Bottom Floating Composer -->
+        <div class="relative z-20 px-4 sm:px-6 pb-4 pt-2">
+          <form id="composer-form" class="max-w-[840px] mx-auto rounded-2xl bg-surface-container/90 backdrop-blur-xl border border-outline-variant/80 focus-within:border-primary focus-within:shadow-[0_0_0_3px_rgba(192,193,255,0.14)] shadow-[0_16px_40px_rgba(0,0,0,0.45)] p-3 flex flex-col gap-2 transition-all">
+            <input type="file" id="img-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+
+            <!-- Compact Attachment Preview Chip -->
+            <div id="attachment-bar" class="hidden items-center gap-2.5 w-fit px-2.5 py-1.5 rounded-xl bg-surface-container-high border border-outline-variant/70">
+              <img id="attachment-thumb" class="w-9 h-9 rounded-lg object-cover border border-outline-variant/60" alt="Anexo" />
+              <div class="flex flex-col min-w-0">
+                <span id="attachment-name" class="font-mono text-[12px] text-on-surface truncate max-w-[220px]"></span>
+                <span id="attachment-size" class="text-[10.5px] text-on-surface-variant"></span>
+              </div>
+              <button type="button" id="remove-attachment-btn" class="p-1 rounded-md text-on-surface-variant hover:text-error hover:bg-surface-container transition-colors" title="Remover imagem">
+                <span class="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </div>
+
+            <!-- Auto-expanding Textarea -->
+            <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-48" placeholder="Envie uma mensagem, cole uma imagem (Ctrl+V) ou peça código... (Enter envia)"></textarea>
+
+            <!-- Action Row -->
+            <div class="flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-2">
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="attach-btn" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors" title="Anexar imagem (PNG/JPEG/WebP)">
+                  <span class="material-symbols-outlined text-[17px]">attach_file</span>
+                  <span class="hidden sm:inline">Anexar imagem</span>
+                </button>
+                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11.5px] transition-all" title="Alternar raciocínio <think>">
+                  <span class="material-symbols-outlined text-[14px]">psychology</span>
+                  <span>&lt;think&gt;</span>
+                </button>
+                <span id="speed-hint" class="hidden md:inline font-mono text-[11.5px] text-outline ml-1.5">BF16 · Lossless</span>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button type="button" id="stop-btn" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-error-container/80 hover:bg-error-container border border-error/40 text-on-error-container text-[12.5px] font-semibold transition-colors">
+                  <span class="material-symbols-outlined text-[16px]">stop_circle</span>
+                  <span>Parar</span>
+                </button>
+                <button type="submit" id="send-btn" class="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-gradient-to-r from-primary-container to-secondary-container text-[#070a14] text-[13px] font-semibold hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity shadow-sm">
+                  <span>Enviar</span>
+                  <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- 3. Right-Side Parameters & Live Telemetry Drawer (320px, Stitch Screen 2) -->
+      <aside id="right-drawer" class="hidden w-80 shrink-0 h-full bg-surface-container-low/95 backdrop-blur-xl border-l border-outline-variant/60 flex flex-col justify-between p-4 overflow-y-auto z-20">
+        <div class="flex flex-col gap-5">
+          <div class="flex items-center justify-between pb-3 border-b border-outline-variant/50">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-primary">tune</span>
+              <h2 class="text-[15px] font-semibold text-on-surface">Parâmetros &amp; Telemetria</h2>
+            </div>
+            <button type="button" id="close-drawer-btn" class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar painel">
+              <span class="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          </div>
+
+          <!-- Sliders -->
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label class="text-[12px] font-medium text-on-surface-variant" for="temp-slider">Temperatura</label>
+                <span id="temp-val" class="font-mono text-[12px] text-primary bg-primary-container/15 px-2 py-0.5 rounded">0.0</span>
+              </div>
+              <input id="temp-slider" type="range" min="0.0" max="1.2" step="0.1" value="0.0" class="w-full" />
+              <div class="flex justify-between text-[10.5px] text-outline">
+                <span>0.0 (Greedy MTP)</span><span>1.2 (Criativo)</span>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label class="text-[12px] font-medium text-on-surface-variant" for="topp-slider">Top-P</label>
+                <span id="topp-val" class="font-mono text-[12px] text-primary bg-primary-container/15 px-2 py-0.5 rounded">0.90</span>
+              </div>
+              <input id="topp-slider" type="range" min="0.1" max="1.0" step="0.05" value="0.90" class="w-full" />
+              <div class="flex justify-between text-[10.5px] text-outline"><span>0.1</span><span>1.0</span></div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label class="text-[12px] font-medium text-on-surface-variant" for="tokens-slider">Max Tokens</label>
+                <span id="tokens-val" class="font-mono text-[12px] text-primary bg-primary-container/15 px-2 py-0.5 rounded">1024</span>
+              </div>
+              <input id="tokens-slider" type="range" min="128" max="4096" step="128" value="1024" class="w-full" />
+              <div class="flex justify-between text-[10.5px] text-outline"><span>128</span><span>4096</span></div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="text-[12px] font-medium text-on-surface-variant">Stop Sequences</label>
+              <div id="stop-chips-wrap" class="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-surface-container-lowest border border-outline-variant/60">
+                <input id="stop-input" type="text" placeholder="+ Enter p/ adicionar" class="flex-1 min-w-[110px] bg-transparent border-0 focus:ring-0 p-0 font-mono text-[12px] text-on-surface placeholder:text-outline" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Telemetry Stats -->
+        <div class="mt-6 pt-4 border-t border-outline-variant/50 flex flex-col gap-2">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-[11px] font-medium text-outline uppercase tracking-wider">Telemetria ao Vivo</span>
+            <span id="drawer-status-dot" class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">Prefix Cache Hits</span>
+            <span id="stat-prefix" class="font-mono text-[12px] text-tertiary">0 (0 tok)</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">MoE VRAM Hit-Rate</span>
+            <span id="stat-moe" class="font-mono text-[12px] text-secondary">--</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">Fila / Gerados</span>
+            <span id="stat-queue" class="font-mono text-[12px] text-on-surface">0 / 8</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">Tokens / Cancelados</span>
+            <span id="stat-tokens" class="font-mono text-[12px] text-on-surface-variant">0 · 0</span>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    // ---------- State ----------
+    const STORAGE_KEY = 'wmap_studio_conversations_v1';
+    let conversations = [];
+    let activeConvId = null;
+    let availableModels = [];
+    let selectedModel = 'qwen4-35b-a3b-wmap';
+    let thinkEnabled = false;
+    let stopSequences = [];
+    let pendingImg = null; // { dataUrl, base64, name, size }
+    let activeAbort = null;
+    let isGenerating = false;
+
+    // ---------- DOM Refs ----------
+    const sidebar = document.getElementById('left-sidebar');
+    const collapseSidebarBtn = document.getElementById('collapse-sidebar-btn');
+    const expandSidebarBtn = document.getElementById('expand-sidebar-btn');
+    const newChatBtn = document.getElementById('new-chat-btn');
+    const convListEl = document.getElementById('conv-list');
+    const cacheBadge = document.getElementById('cache-badge');
+
+    const modelBtn = document.getElementById('model-selector-btn');
+    const modelDropdown = document.getElementById('model-dropdown');
+    const selectedModelNameEl = document.getElementById('selected-model-name');
+    const selectedModelTagEl = document.getElementById('selected-model-tag');
+
+    const headerThinkBtn = document.getElementById('header-think-btn');
+    const composerThinkBtn = document.getElementById('composer-think-btn');
+    const toggleDrawerBtn = document.getElementById('toggle-drawer-btn');
+    const closeDrawerBtn = document.getElementById('close-drawer-btn');
+    const rightDrawer = document.getElementById('right-drawer');
+    const clearBtn = document.getElementById('clear-btn');
+
+    const chatScroll = document.getElementById('chat-scroll');
+    const welcomeView = document.getElementById('welcome-view');
+    const welcomeSubtitle = document.getElementById('welcome-subtitle');
+    const messagesFeed = document.getElementById('messages-feed');
+
+    const composerForm = document.getElementById('composer-form');
+    const promptInput = document.getElementById('prompt-input');
+    const imgInput = document.getElementById('img-input');
+    const attachBtn = document.getElementById('attach-btn');
+    const attachmentBar = document.getElementById('attachment-bar');
+    const attachmentThumb = document.getElementById('attachment-thumb');
+    const attachmentName = document.getElementById('attachment-name');
+    const attachmentSize = document.getElementById('attachment-size');
+    const removeAttachmentBtn = document.getElementById('remove-attachment-btn');
+    const sendBtn = document.getElementById('send-btn');
+    const stopBtn = document.getElementById('stop-btn');
+    const speedHint = document.getElementById('speed-hint');
+
+    const tempSlider = document.getElementById('temp-slider');
+    const tempVal = document.getElementById('temp-val');
+    const toppSlider = document.getElementById('topp-slider');
+    const toppVal = document.getElementById('topp-val');
+    const tokensSlider = document.getElementById('tokens-slider');
+    const tokensVal = document.getElementById('tokens-val');
+    const stopChipsWrap = document.getElementById('stop-chips-wrap');
+    const stopInput = document.getElementById('stop-input');
+
+    // ---------- Helpers ----------
+    function escHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function modelBadgeFor(m) {
+      const n = (m.name || '').toLowerCase();
+      if (n.includes('35b') || m.details?.family === 'qwen4_moe') return { tag: '35B MoE · BF16', color: 'text-secondary' };
+      if (n.includes('4b')) return { tag: '4B Dense · BF16', color: 'text-tertiary' };
+      if (n.includes('0.6b')) return { tag: '0.6B Ultra-Fast', color: 'text-primary' };
+      return { tag: 'BF16 Lossless', color: 'text-tertiary' };
+    }
+
+    // Safe lightweight Markdown + Code Block renderer (zero external deps!)
+    function renderMarkdown(md) {
+      if (!md) return '';
+      const blocks = [];
+      let text = md.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+        const idx = blocks.length;
+        const cleanLang = escHtml(lang || 'text');
+        const escapedCode = escHtml(code.replace(/\n$/, ''));
+        blocks.push(
+          `<div class="rounded-xl bg-surface-container-lowest border border-outline-variant/75 overflow-hidden my-3">` +
+          `<div class="flex items-center justify-between px-3.5 py-1.5 bg-surface-container-low border-b border-outline-variant/50">` +
+          `<span class="font-mono text-[11.5px] text-secondary">${cleanLang}</span>` +
+          `<button type="button" class="copy-code-btn flex items-center gap-1 px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px] font-medium transition-colors" data-code="${encodeURIComponent(code.replace(/\n$/, ''))}">` +
+          `<span class="material-symbols-outlined text-[14px]">content_copy</span><span>Copiar</span></button></div>` +
+          `<pre class="p-3.5 overflow-x-auto font-mono text-[12.5px] leading-relaxed text-on-surface"><code>${escapedCode}</code></pre></div>`
+        );
+        return `\uE000CODEBLK_${idx}\uE001`;
+      });
+
+      const lines = text.split('\n');
+      let out = [];
+      let inUl = false, inOl = false;
+      const closeLists = () => {
+        if (inUl) { out.push('</ul>'); inUl = false; }
+        if (inOl) { out.push('</ol>'); inOl = false; }
+      };
+
+      const inlineFmt = (str) => {
+        let s = escHtml(str);
+        s = s.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+        return s;
+      };
+
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        const blkMatch = line.match(/^\uE000CODEBLK_(\d+)\uE001$/);
+        if (blkMatch) { closeLists(); out.push(blocks[Number(blkMatch[1])]); continue; }
+        if (/^###\s+(.+)/.test(line)) { closeLists(); out.push(`<h3>${inlineFmt(line.replace(/^###\s+/, ''))}</h3>`); continue; }
+        if (/^##\s+(.+)/.test(line)) { closeLists(); out.push(`<h2>${inlineFmt(line.replace(/^##\s+/, ''))}</h2>`); continue; }
+        if (/^#\s+(.+)/.test(line)) { closeLists(); out.push(`<h1>${inlineFmt(line.replace(/^#\s+/, ''))}</h1>`); continue; }
+        if (/^>\s+(.+)/.test(line)) { closeLists(); out.push(`<blockquote>${inlineFmt(line.replace(/^>\s+/, ''))}</blockquote>`); continue; }
+        if (/^[-*]\s+(.+)/.test(line)) {
+          if (inOl) { out.push('</ol>'); inOl = false; }
+          if (!inUl) { out.push('<ul>'); inUl = true; }
+          out.push(`<li>${inlineFmt(line.replace(/^[-*]\s+/, ''))}</li>`);
+          continue;
+        }
+        if (/^\d+\.\s+(.+)/.test(line)) {
+          if (inUl) { out.push('</ul>'); inUl = false; }
+          if (!inOl) { out.push('<ol>'); inOl = true; }
+          out.push(`<li>${inlineFmt(line.replace(/^\d+\.\s+/, ''))}</li>`);
+          continue;
+        }
+        if (!line.trim()) { closeLists(); continue; }
+        closeLists();
+        let p = inlineFmt(line).replace(/\uE000CODEBLK_(\d+)\uE001/g, (_, idx) => blocks[Number(idx)]);
+        out.push(`<p>${p}</p>`);
+      }
+      closeLists();
+      return out.join('');
+    }
+
+    // ---------- Conversations Persistence ----------
+    function loadConversations() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) conversations = JSON.parse(raw);
+      } catch { conversations = []; }
+      if (!Array.isArray(conversations) || conversations.length === 0) {
+        createNewConversation(false);
+      } else {
+        activeConvId = conversations[0].id;
+      }
+      renderSidebar();
+      renderActiveConversation();
+    }
+
+    function saveConversations() {
+      // Salva até 12 conversas (sem imagens base64 pesadas no localStorage para nunca estourar cota)
+      const light = conversations.slice(0, 12).map(c => ({
+        id: c.id,
+        title: c.title,
+        updatedAt: c.updatedAt,
+        messages: c.messages.map(m => ({
+          role: m.role,
+          content: m.content,
+          thinking: m.thinking || '',
+          meta: m.meta || '',
+          imgName: m.imgName || null
+        }))
+      }));
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(light)); } catch {}
+    }
+
+    function getActiveConv() {
+      return conversations.find(c => c.id === activeConvId) || conversations[0];
+    }
+
+    function createNewConversation(focus = true) {
+      if (isGenerating) stopGeneration();
+      const conv = { id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), title: 'Nova conversa', updatedAt: Date.now(), messages: [] };
+      conversations.unshift(conv);
+      activeConvId = conv.id;
+      clearAttachment();
+      saveConversations();
+      renderSidebar();
+      renderActiveConversation();
+      if (focus) promptInput.focus();
+    }
+
+    function deleteConversation(id, ev) {
+      ev.stopPropagation();
+      conversations = conversations.filter(c => c.id !== id);
+      if (conversations.length === 0) {
+        createNewConversation(false);
+      } else if (activeConvId === id) {
+        activeConvId = conversations[0].id;
+      }
+      saveConversations();
+      renderSidebar();
+      renderActiveConversation();
+    }
+
+    function renderSidebar() {
+      convListEl.innerHTML = '';
+      if (conversations.length > 1) cacheBadge.classList.remove('hidden');
+      else cacheBadge.classList.add('hidden');
+
+      conversations.forEach((c, idx) => {
+        const isActive = c.id === activeConvId;
+        const btn = document.createElement('div');
+        btn.className = `group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
+          isActive
+            ? 'bg-primary/12 border border-primary/25 text-on-surface'
+            : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface border border-transparent'
+        }`;
+        btn.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <span class="material-symbols-outlined text-[15px] ${isActive ? 'text-primary' : 'text-outline'} shrink-0">chat_bubble_outline</span>
+            <span class="truncate text-[12.5px] ${isActive ? 'font-medium' : ''}">${escHtml(c.title)}</span>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            ${idx < 4 && c.messages.length > 0 ? '<span class="hidden group-hover:hidden sm:inline-flex items-center px-1 py-0.5 rounded bg-secondary/12 text-secondary font-mono text-[9.5px]" title="Elegível ao Prefix Cache RAM">RAM</span>' : ''}
+            <button type="button" class="del-conv-btn opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-error transition-opacity" title="Remover conversa">
+              <span class="material-symbols-outlined text-[14px]">close</span>
+            </button>
+          </div>
+        `;
+        btn.addEventListener('click', () => {
+          if (isGenerating) stopGeneration();
+          activeConvId = c.id;
+          renderSidebar();
+          renderActiveConversation();
+        });
+        btn.querySelector('.del-conv-btn').addEventListener('click', (e) => deleteConversation(c.id, e));
+        convListEl.appendChild(btn);
+      });
+    }
+
+    function renderActiveConversation() {
+      const conv = getActiveConv();
+      messagesFeed.innerHTML = '';
+      if (!conv || conv.messages.length === 0) {
+        welcomeView.classList.remove('hidden');
+        messagesFeed.classList.add('hidden');
+        return;
+      }
+      welcomeView.classList.add('hidden');
+      messagesFeed.classList.remove('hidden');
+      conv.messages.forEach((m, idx) => {
+        if (m.role === 'user') {
+          messagesFeed.appendChild(buildUserBubble(m));
+        } else {
+          messagesFeed.appendChild(buildAssistantBlock(m, idx === conv.messages.length - 1).root);
+        }
+      });
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+    }
+
+    function buildUserBubble(m) {
+      const row = document.createElement('div');
+      row.className = 'flex justify-end';
+      const inner = document.createElement('div');
+      inner.className = 'max-w-[82%] p-3.5 rounded-2xl rounded-tr-sm bg-primary/14 border border-primary/28 shadow-sm flex flex-col gap-2.5';
+      if (m.imgDataUrl || m.imgName) {
+        const chip = document.createElement('div');
+        chip.className = 'flex items-center gap-2.5 p-2 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/65';
+        if (m.imgDataUrl) {
+          const im = document.createElement('img');
+          im.src = m.imgDataUrl;
+          im.className = 'w-14 h-14 rounded-lg object-cover border border-outline-variant/60';
+          chip.appendChild(im);
+        } else {
+          chip.innerHTML = '<span class="material-symbols-outlined text-secondary">image</span>';
+        }
+        const meta = document.createElement('div');
+        meta.className = 'flex flex-col pr-2 min-w-0';
+        meta.innerHTML = `<span class="font-mono text-[12px] text-on-surface truncate">${escHtml(m.imgName || 'imagem.png')}</span>` +
+                         (m.imgSize ? `<span class="text-[10.5px] text-on-surface-variant">${escHtml(m.imgSize)}</span>` : '');
+        chip.appendChild(meta);
+        inner.appendChild(chip);
+      }
+      const p = document.createElement('div');
+      p.className = 'text-[14px] text-on-surface leading-relaxed whitespace-pre-wrap break-words';
+      p.textContent = m.content;
+      inner.appendChild(p);
+      row.appendChild(inner);
+      return row;
+    }
+
+    function buildAssistantBlock(m, allowRegen) {
+      const root = document.createElement('div');
+      root.className = 'flex items-start gap-3.5';
+
+      root.innerHTML = `
+        <div class="shrink-0 w-8 h-8 rounded-lg bg-surface-container-high border border-primary/30 flex items-center justify-center mt-0.5 shadow-sm">
+          <span class="material-symbols-outlined text-primary text-[18px]" style="font-variation-settings:'FILL' 1;">bolt</span>
+        </div>
+        <div class="flex-1 flex flex-col gap-2.5 min-w-0">
+          <div class="think-box hidden rounded-xl bg-surface-container-low/90 border border-outline-variant/65 overflow-hidden">
+            <button type="button" class="think-toggle w-full flex items-center justify-between px-3.5 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50 transition-colors">
+              <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary text-[16px]">psychology</span>
+                <span class="think-label text-[12px] font-medium">Raciocínio</span>
+              </div>
+              <span class="think-chev material-symbols-outlined text-[18px] transition-transform duration-150">expand_more</span>
+            </button>
+            <div class="think-body hidden px-3.5 pb-3 pt-2 border-t border-outline-variant/40 text-on-surface-variant text-[12.5px] italic whitespace-pre-wrap leading-relaxed"></div>
+          </div>
+          <div class="md-body text-[14px] text-on-surface leading-relaxed break-words"></div>
+          <div class="flex items-center justify-between pt-1 text-outline gap-2">
+            <span class="meta-strip font-mono text-[11.5px] truncate"></span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" class="copy-msg-btn p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors" title="Copiar resposta">
+                <span class="material-symbols-outlined text-[15px]">content_copy</span>
+              </button>
+              ${allowRegen ? '<button type="button" class="regen-btn p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors" title="Regenerar resposta"><span class="material-symbols-outlined text-[15px]">refresh</span></button>' : ''}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const thinkBox = root.querySelector('.think-box');
+      const thinkToggle = root.querySelector('.think-toggle');
+      const thinkLabel = root.querySelector('.think-label');
+      const thinkChev = root.querySelector('.think-chev');
+      const thinkBody = root.querySelector('.think-body');
+      const mdBody = root.querySelector('.md-body');
+      const metaStrip = root.querySelector('.meta-strip');
+      const copyMsgBtn = root.querySelector('.copy-msg-btn');
+      const regenBtn = root.querySelector('.regen-btn');
+
+      thinkToggle.addEventListener('click', () => {
+        thinkBody.classList.toggle('hidden');
+        thinkChev.classList.toggle('rotate-180');
+      });
+
+      if (m.thinking) {
+        thinkBox.classList.remove('hidden');
+        thinkBody.textContent = m.thinking;
+      }
+      mdBody.innerHTML = renderMarkdown(m.content || '');
+      metaStrip.textContent = m.meta || '';
+
+      copyMsgBtn.addEventListener('click', () => {
+        navigator.clipboard?.writeText(m.content || '');
+        const ic = copyMsgBtn.querySelector('.material-symbols-outlined');
+        ic.textContent = 'check';
+        setTimeout(() => { ic.textContent = 'content_copy'; }, 1500);
+      });
+
+      if (regenBtn) {
+        regenBtn.addEventListener('click', () => regenerateLast());
+      }
+
+      return { root, thinkBox, thinkLabel, thinkBody, mdBody, metaStrip };
+    }
+
+    // Event delegation for code block Copy buttons
+    messagesFeed.addEventListener('click', (e) => {
+      const btn = e.target.closest('.copy-code-btn');
+      if (!btn) return;
+      const code = decodeURIComponent(btn.dataset.code || '');
+      navigator.clipboard?.writeText(code);
+      const sp = btn.querySelector('span:last-child');
+      if (sp) { sp.textContent = 'Copiado!'; setTimeout(() => { sp.textContent = 'Copiar'; }, 1600); }
+    });
+
+    // ---------- Think Toggle Sync ----------
+    function setThink(val) {
+      thinkEnabled = !!val;
+      const apply = (el, active) => {
+        if (active) {
+          el.classList.add('bg-primary/15', 'border-primary/40', 'text-primary');
+          el.classList.remove('bg-surface-container-low/80', 'bg-surface-container-low', 'border-outline-variant/60', 'text-on-surface-variant');
+        } else {
+          el.classList.remove('bg-primary/15', 'border-primary/40', 'text-primary');
+          el.classList.add('bg-surface-container-low', 'border-outline-variant/60', 'text-on-surface-variant');
+        }
+      };
+      apply(headerThinkBtn, thinkEnabled);
+      apply(composerThinkBtn, thinkEnabled);
+    }
+    headerThinkBtn.addEventListener('click', () => setThink(!thinkEnabled));
+    composerThinkBtn.addEventListener('click', () => setThink(!thinkEnabled));
+
+    // ---------- Sidebar & Right Drawer ----------
+    collapseSidebarBtn.addEventListener('click', () => {
+      sidebar.classList.add('hidden');
+      expandSidebarBtn.classList.remove('hidden');
+    });
+    expandSidebarBtn.addEventListener('click', () => {
+      sidebar.classList.remove('hidden');
+      expandSidebarBtn.classList.add('hidden');
+    });
+
+    function setDrawer(open) {
+      if (open) {
+        rightDrawer.classList.remove('hidden');
+        toggleDrawerBtn.classList.add('bg-primary-container/20', 'border-primary/40', 'text-primary');
+        toggleDrawerBtn.classList.remove('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        pollTelemetry();
+      } else {
+        rightDrawer.classList.add('hidden');
+        toggleDrawerBtn.classList.remove('bg-primary-container/20', 'border-primary/40', 'text-primary');
+        toggleDrawerBtn.classList.add('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+      }
+    }
+    toggleDrawerBtn.addEventListener('click', () => setDrawer(rightDrawer.classList.contains('hidden')));
+    closeDrawerBtn.addEventListener('click', () => setDrawer(false));
+
+    // Sliders & Stop Sequences
+    tempSlider.addEventListener('input', () => { tempVal.textContent = Number(tempSlider.value).toFixed(1); });
+    toppSlider.addEventListener('input', () => { toppVal.textContent = Number(toppSlider.value).toFixed(2); });
+    tokensSlider.addEventListener('input', () => { tokensVal.textContent = tokensSlider.value; });
+
+    function renderStopChips() {
+      stopChipsWrap.querySelectorAll('.stop-chip').forEach(el => el.remove());
+      stopSequences.forEach((s, idx) => {
+        const chip = document.createElement('span');
+        chip.className = 'stop-chip inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container-high border border-outline-variant/60 font-mono text-[11.5px] text-on-surface';
+        chip.innerHTML = `${escHtml(s)} <button type="button" class="text-outline hover:text-error">×</button>`;
+        chip.querySelector('button').addEventListener('click', () => {
+          stopSequences.splice(idx, 1);
+          renderStopChips();
+        });
+        stopChipsWrap.insertBefore(chip, stopInput);
+      });
+    }
+    stopInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const v = stopInput.value.trim();
+        if (v && !stopSequences.includes(v)) {
+          stopSequences.push(v);
+          renderStopChips();
+        }
+        stopInput.value = '';
+      }
+    });
+
+    // ---------- Model Selector ----------
+    function renderModelSelector() {
+      const cur = availableModels.find(m => m.name === selectedModel) || { name: selectedModel };
+      const b = modelBadgeFor(cur);
+      selectedModelNameEl.textContent = cur.name;
+      selectedModelTagEl.textContent = b.tag;
+      welcomeSubtitle.textContent = `${cur.name} · 100% BF16 Sem Perdas · Motor Rust + CUDA local`;
+
+      modelDropdown.innerHTML = '';
+      availableModels.forEach(m => {
+        const mb = modelBadgeFor(m);
+        const active = m.name === selectedModel;
+        const opt = document.createElement('button');
+        opt.type = 'button';
+        opt.className = `flex items-center justify-between gap-2 w-full px-3 py-2 rounded-lg text-left transition-colors ${
+          active ? 'bg-primary/14 text-on-surface' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+        }`;
+        opt.innerHTML = `
+          <span class="font-mono text-[12.5px] truncate">${escHtml(m.name)}</span>
+          <span class="text-[11px] font-medium ${mb.color} shrink-0">${mb.tag}</span>
+        `;
+        opt.addEventListener('click', () => {
+          selectedModel = m.name;
+          renderModelSelector();
+          modelDropdown.classList.add('hidden');
+        });
+        modelDropdown.appendChild(opt);
+      });
+    }
+
+    modelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      modelDropdown.classList.toggle('hidden');
+    });
+    document.addEventListener('click', () => modelDropdown.classList.add('hidden'));
+
+    // ---------- Image Attachment (Click, Paste & Drag-Drop) ----------
+    function handleImageFile(file) {
+      if (!file || !file.type.startsWith('image/')) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result;
+        pendingImg = {
+          dataUrl,
+          base64: dataUrl.split(',')[1],
+          name: file.name || 'imagem_colada.png',
+          size: `${(file.size / 1024).toFixed(1)} KB`
+        };
+        attachmentThumb.src = dataUrl;
+        attachmentName.textContent = pendingImg.name;
+        attachmentSize.textContent = pendingImg.size;
+        attachmentBar.classList.remove('hidden');
+        attachmentBar.classList.add('flex');
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function clearAttachment() {
+      pendingImg = null;
+      imgInput.value = '';
+      attachmentBar.classList.add('hidden');
+      attachmentBar.classList.remove('flex');
+    }
+
+    attachBtn.addEventListener('click', () => imgInput.click());
+    imgInput.addEventListener('change', () => handleImageFile(imgInput.files[0]));
+    removeAttachmentBtn.addEventListener('click', clearAttachment);
+
+    promptInput.addEventListener('paste', (e) => {
+      const items = e.clipboardData?.items || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          handleImageFile(it.getAsFile());
+          break;
+        }
+      }
+    });
+
+    ['dragenter', 'dragover'].forEach(ev => {
+      composerForm.addEventListener(ev, (e) => { e.preventDefault(); composerForm.classList.add('drag-over'); });
+    });
+    ['dragleave', 'drop'].forEach(ev => {
+      composerForm.addEventListener(ev, (e) => { e.preventDefault(); composerForm.classList.remove('drag-over'); });
+    });
+    composerForm.addEventListener('drop', (e) => {
+      const f = e.dataTransfer?.files?.[0];
+      if (f) handleImageFile(f);
+    });
+
+    // Suggestion Cards
+    document.querySelectorAll('.suggestion-card').forEach(card => {
+      card.addEventListener('click', () => {
+        if (card.dataset.think === 'true') setThink(true);
+        promptInput.value = card.dataset.prompt || '';
+        autoResizeTextarea();
+        promptInput.focus();
+        if (card.dataset.action === 'image') imgInput.click();
+      });
+    });
+
+    // Auto-resize textarea
+    function autoResizeTextarea() {
+      promptInput.style.height = 'auto';
+      promptInput.style.height = Math.min(promptInput.scrollHeight, 180) + 'px';
+    }
+    promptInput.addEventListener('input', autoResizeTextarea);
+    promptInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        composerForm.requestSubmit();
+      }
+    });
+
+    // ---------- Telemetry (/health + /metrics) ----------
+    function parseProm(txt) {
+      const map = {};
+      for (const line of txt.split('\n')) {
+        if (!line || line.startsWith('#')) continue;
+        const parts = line.trim().split(/\s+/);
+        if (parts.length >= 2) map[parts[0]] = Number(parts[1]);
+      }
+      return map;
+    }
+
+    function fmtUptime(sec) {
+      if (!sec && sec !== 0) return '';
+      if (sec < 60) return `${sec}s`;
+      if (sec < 3600) return `${Math.floor(sec / 60)}m`;
+      return `${Math.floor(sec / 3600)}h${Math.floor((sec % 3600) / 60)}m`;
+    }
+
+    async function pollTelemetry() {
+      const dot = document.getElementById('gpu-dot');
+      const drawerDot = document.getElementById('drawer-status-dot');
+      try {
+        const [hRes, mRes] = await Promise.allSettled([fetch('/health'), fetch('/metrics')]);
+        const hOk = hRes.status === 'fulfilled' && hRes.value.ok;
+        const mOk = mRes.status === 'fulfilled' && mRes.value.ok;
+        if (hOk) {
+          const h = await hRes.value.json();
+          dot.className = 'w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.75)] shrink-0';
+          if (drawerDot) drawerDot.className = 'w-1.5 h-1.5 rounded-full bg-tertiary';
+          document.getElementById('gpu-status-text').textContent = 'Online · RTX 4070';
+          const totGib = (h.vram_total_mb || 0) / 1024;
+          const usedGib = Math.max(0, (h.vram_total_mb || 0) - (h.vram_free_mb || 0)) / 1024;
+          const pct = totGib > 0 ? Math.min(100, Math.round((usedGib / totGib) * 100)) : 0;
+          document.getElementById('vram-text').textContent = totGib > 0 ? `${usedGib.toFixed(1)} / ${totGib.toFixed(1)} GiB` : '--';
+          document.getElementById('vram-bar').style.width = `${pct}%`;
+          document.getElementById('engine-tag').textContent = `Rust + CUDA · MTP k=${h.spec_k ?? 1}`;
+          document.getElementById('uptime-tag').textContent = fmtUptime(h.uptime_seconds);
+          document.getElementById('stat-queue').textContent = `${h.queue_in_flight ?? 0} / ${h.queue_max ?? 8}`;
+        } else {
+          dot.className = 'w-2 h-2 rounded-full bg-error shrink-0';
+          if (drawerDot) drawerDot.className = 'w-1.5 h-1.5 rounded-full bg-error';
+          document.getElementById('gpu-status-text').textContent = 'Offline';
+        }
+        if (mOk) {
+          const pm = parseProm(await mRes.value.text());
+          const ph = pm.wmap_prefix_cache_hits_total || 0;
+          const ps = pm.wmap_prefix_cache_tokens_saved_total || 0;
+          document.getElementById('stat-prefix').textContent = `${ph} (${ps} tok)`;
+          const mh = pm.wmap_moe_cache_hits_total || 0;
+          const mm = pm.wmap_moe_cache_misses_total || 0;
+          const mrate = (mh + mm) > 0 ? ((mh / (mh + mm)) * 100).toFixed(1) + '%' : '--';
+          document.getElementById('stat-moe').textContent = mrate;
+          const tg = pm.wmap_tokens_generated_total || 0;
+          const cc = pm.wmap_cancelled_total || 0;
+          document.getElementById('stat-tokens').textContent = `${tg} tok · ${cc} canc`;
+        }
+      } catch {
+        dot.className = 'w-2 h-2 rounded-full bg-error shrink-0';
+        if (drawerDot) drawerDot.className = 'w-1.5 h-1.5 rounded-full bg-error';
+        document.getElementById('gpu-status-text').textContent = 'Offline';
+      }
+    }
+
+    async function loadModels() {
+      const [tagsSettled, healthSettled] = await Promise.allSettled([fetch('/api/tags'), fetch('/health')]);
+      let tags = { models: [] };
+      let health = {};
+      if (tagsSettled.status === 'fulfilled' && tagsSettled.value.ok) {
+        try { tags = await tagsSettled.value.json(); } catch {}
+      }
+      if (healthSettled.status === 'fulfilled' && healthSettled.value.ok) {
+        try { health = await healthSettled.value.json(); } catch {}
+      }
+      availableModels = tags.models || [];
+      if (health.active_model) {
+        selectedModel = health.active_model;
+      } else if (availableModels[0]) {
+        selectedModel = availableModels[0].name;
+      }
+      if (availableModels.length > 0) {
+        renderModelSelector();
+      } else {
+        selectedModelNameEl.textContent = 'Offline';
+      }
+    }
+
+    // ---------- Generation & Streaming ----------
+    function stopGeneration() {
+      if (activeAbort) {
+        activeAbort.abort();
+        activeAbort = null;
+      }
+    }
+    stopBtn.addEventListener('click', stopGeneration);
+    newChatBtn.addEventListener('click', () => createNewConversation(true));
+    clearBtn.addEventListener('click', () => {
+      if (isGenerating) stopGeneration();
+      const conv = getActiveConv();
+      if (conv) {
+        conv.messages = [];
+        conv.title = 'Nova conversa';
+        saveConversations();
+        renderSidebar();
+        renderActiveConversation();
+      }
+      clearAttachment();
+    });
+
+    async function runAssistantTurn(conv) {
+      isGenerating = true;
+      sendBtn.disabled = true;
+      stopBtn.classList.remove('hidden');
+      stopBtn.classList.add('flex');
+
+      // Remove botões Regenerar de turnos anteriores (apenas o último turno fica regenerável)
+      messagesFeed.querySelectorAll('.regen-btn').forEach(b => b.remove());
+      const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Gerando...' };
+      conv.messages.push(assistantMsg);
+      const ui = buildAssistantBlock(assistantMsg, true);
+      messagesFeed.appendChild(ui.root);
+      ui.mdBody.innerHTML = '<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na RTX 4070...</span>';
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+
+      const t0 = performance.now();
+      const temp = Number(tempSlider.value);
+      const topP = Number(toppSlider.value);
+      const maxTokens = Number(tokensSlider.value);
+      const opts = { num_predict: maxTokens, temperature: temp };
+      if (temp > 0) { opts.top_p = topP; opts.top_k = 20; }
+      if (stopSequences.length > 0) { opts.stop = stopSequences; }
+
+      // Monta payload limpo para /api/chat
+      const apiMessages = conv.messages.slice(0, -1).map(m => {
+        const o = { role: m.role, content: m.content };
+        if (m.images && m.images.length) o.images = m.images;
+        return o;
+      });
+
+      activeAbort = new AbortController();
+      let fullThink = '', fullContent = '', firstTokenAt = null;
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: activeAbort.signal,
+          body: JSON.stringify({
+            model: selectedModel,
+            messages: apiMessages,
+            stream: true,
+            think: thinkEnabled,
+            options: opts
+          })
+        });
+        if (!res.ok) {
+          const errTxt = await res.text();
+          throw new Error(`HTTP ${res.status}: ${errTxt}`);
+        }
+
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop();
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const obj = JSON.parse(line);
+            if (!firstTokenAt && (obj.message?.thinking || obj.message?.content)) {
+              firstTokenAt = performance.now();
+            }
+            if (obj.message?.thinking) {
+              ui.thinkBox.classList.remove('hidden');
+              fullThink += obj.message.thinking;
+              assistantMsg.thinking = fullThink;
+              ui.thinkBody.textContent = fullThink;
+              ui.thinkLabel.textContent = `Raciocínio · ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+            }
+            if (obj.message?.content) {
+              fullContent += obj.message.content;
+              assistantMsg.content = fullContent;
+              ui.mdBody.innerHTML = renderMarkdown(fullContent);
+            }
+            if (obj.done) {
+              if (!fullContent && fullThink) {
+                ui.mdBody.innerHTML = '<p class="text-outline italic text-[13px]">Limite de Max Tokens atingido durante o raciocínio (&lt;think&gt;). Expanda o bloco acima ou aumente Max Tokens em Parâmetros.</p>';
+                ui.thinkBody.classList.remove('hidden');
+              } else if (!fullContent && !fullThink) {
+                ui.mdBody.innerHTML = '';
+              }
+              const sec = (obj.eval_duration || 1) / 1e9;
+              const tps = obj.eval_count > 1 ? ((obj.eval_count - 1) / sec).toFixed(1) : '-';
+              const ttftMs = firstTokenAt ? Math.round(firstTokenAt - t0) : Math.round(performance.now() - t0);
+              const totalS = ((performance.now() - t0) / 1000).toFixed(2);
+              assistantMsg.meta = `${tps} tok/s · ${obj.eval_count || 0} tokens · TTFT ${ttftMs} ms · temp ${temp.toFixed(1)} · ${totalS}s`;
+              ui.metaStrip.textContent = assistantMsg.meta;
+              if (tps !== '-') speedHint.textContent = `${tps} tok/s · BF16`;
+            }
+            chatScroll.scrollTop = chatScroll.scrollHeight;
+          }
+        }
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          assistantMsg.meta = `Interrompido pelo usuário · ${((performance.now() - t0) / 1000).toFixed(2)}s`;
+          ui.metaStrip.textContent = assistantMsg.meta;
+          if (!fullContent) ui.mdBody.innerHTML = '<p class="text-outline italic">Geração cancelada.</p>';
+        } else {
+          assistantMsg.content = 'Erro: ' + err.message;
+          assistantMsg.meta = 'Falha na requisição';
+          ui.mdBody.innerHTML = `<p class="text-error">${escHtml(assistantMsg.content)}</p>`;
+          ui.metaStrip.textContent = assistantMsg.meta;
+        }
+      } finally {
+        activeAbort = null;
+        isGenerating = false;
+        sendBtn.disabled = false;
+        stopBtn.classList.add('hidden');
+        stopBtn.classList.remove('flex');
+        conv.updatedAt = Date.now();
+        saveConversations();
+        renderSidebar();
+        pollTelemetry();
+        promptInput.focus();
+      }
+    }
+
+    async function regenerateLast() {
+      if (isGenerating) return;
+      const conv = getActiveConv();
+      if (!conv || conv.messages.length === 0) return;
+      if (conv.messages[conv.messages.length - 1].role === 'assistant') {
+        conv.messages.pop();
+      }
+      renderActiveConversation();
+      await runAssistantTurn(conv);
+    }
+
+    composerForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isGenerating) return;
+      const text = promptInput.value.trim();
+      if (!text && !pendingImg) return;
+
+      const conv = getActiveConv();
+      const userMsg = {
+        role: 'user',
+        content: text || 'Descreva esta imagem em detalhes.',
+      };
+      if (pendingImg) {
+        userMsg.images = [pendingImg.base64];
+        userMsg.imgDataUrl = pendingImg.dataUrl;
+        userMsg.imgName = pendingImg.name;
+        userMsg.imgSize = pendingImg.size;
+      }
+      if (conv.messages.length === 0) {
+        conv.title = userMsg.content.slice(0, 38) + (userMsg.content.length > 38 ? '…' : '');
+      }
+      conv.messages.push(userMsg);
+      conv.updatedAt = Date.now();
+
+      promptInput.value = '';
+      autoResizeTextarea();
+      clearAttachment();
+
+      welcomeView.classList.add('hidden');
+      messagesFeed.classList.remove('hidden');
+      messagesFeed.appendChild(buildUserBubble(userMsg));
+      renderSidebar();
+      await runAssistantTurn(conv);
+    });
+
+    // ---------- Boot ----------
+    setThink(false);
+    loadConversations();
+    loadModels();
+    pollTelemetry();
+    setInterval(pollTelemetry, 5000);
+  </script>
+</body>
+</html>

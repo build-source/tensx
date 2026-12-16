@@ -1,0 +1,182 @@
+{
+  "torch": "2.15.0+cpu",
+  "transformers": "4.57.6",
+  "device": "cpu",
+  "dtype": "bfloat16",
+  "attention": "eager",
+  "threads": 4,
+  "seed": 42,
+  "deterministic_algorithms": true,
+  "files_sha256": {
+    "config.json": "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd",
+    "generation_config.json": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2",
+    "hf-metadata.json": "848e8560bc3f7636b1c3038a10c1b9968f23583971d3d5e4804ee807cdcf951b",
+    "merges.txt": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+    "model.safetensors": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+    "tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+    "tokenizer_config.json": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
+    "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+  },
+  "environment": {
+    "platform": "Linux-7.3.0-15-generic-x86_64-desconhecido-with-glibc2.44",
+    "python": "3.14.8 (main, Oct  1 2026, 20:09:47) [GCC 15.3.0]",
+    "numpy": "2.5.5",
+    "cpu": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           46 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  32\nOn-line CPU(s) list:                     0-31\nVendor ID:                               GenuineIntel\nModel name:                              13th Gen Intel(R) Core(TM) i9-13900KS\nCPU family:                              6\nModel:                                   183\nThread(s) per core:                      2\nCore(s) per socket:                      24\nSocket(s):                               1\nStepping:                                1\nMicrocode version:                       0x133\nCPU(s) scaling MHz:                      86%\nCPU max MHz:                             6000.0000\nCPU min MHz:                             800.0000\nBogoMIPS:                                6374.40\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ss ht tm pbe syscall nx pdpe1gb rdtscp lm constant_tsc art arch_perfmon pebs bts rep_good nopl xtopology nonstop_tsc cpuid aperfmperf tsc_known_freq pni pclmulqdq dtes64 monitor ds_cpl vmx smx est tm2 ssse3 sdbg fma cx16 xtpr pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand lahf_lm abm 3dnowprefetch cpuid_fault epb ssbd ibrs ibpb stibp ibrs_enhanced tpr_shadow flexpriority ept vpid ept_ad fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid rdseed adx smap clflushopt clwb intel_pt sha_ni xsaveopt xsavec xgetbv1 xsaves split_lock_detect user_shstk avx_vnni dtherm ida arat pln pts hwp hwp_notify hwp_act_window hwp_epp hwp_pkg_req hfi vnmi umip pku ospke waitpkg gfni vaes vpclmulqdq rdpid movdiri movdir64b fsrm md_clear serialize pconfig arch_lbr ibt flush_l1d arch_capabilities\nVirtualization:                          VT-x\nL1d cache:                               896 KiB (24 instances)\nL1i cache:                               1.3 MiB (24 instances)\nL2 cache:                                32 MiB (12 instances)\nL3 cache:                                36 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-31\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Mitigation; Clear Register File\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Not affected\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Not affected\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Mitigation; IBPB before exit to userspace",
+    "memory": {
+      "MemTotal": "131591584 kB",
+      "MemAvailable": "101769576 kB"
+    },
+    "gpu": "name, driver_version, memory.total [MiB], memory.used [MiB], memory.free [MiB]\nNVIDIA GeForce RTX 4070, 620.73.04, 12282 MiB, 9594 MiB, 2329 MiB",
+    "gpu_processes": "Wed Dec 16 11:10:49 2026       \n+-----------------------------------------------------------------------------------------+\n| NVIDIA-SMI 620.73.04              KMD Version: 620.73.04     CUDA UMD Version: 13.5     |\n+-----------------------------------------+------------------------+----------------------+\n| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |\n| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |\n|                                         |                        |               MIG M. |\n|=========================================+========================+======================|\n|   0  NVIDIA GeForce RTX 4070        Off |   00000000:01:00.0  On |                  N/A |\n| 30%   55C    P2             49W /  200W |    9594MiB /  12282MiB |     40%      Default |\n|                                         |                        |                  N/A |\n+-----------------------------------------+------------------------+----------------------+\n\n+-----------------------------------------------------------------------------------------+\n| Processes:                                                                              |\n|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |\n|        ID   ID                                                               Usage      |\n|=========================================================================================|\n|    0   N/A  N/A            7000      G   /usr/bin/gnome-shell                    502MiB |\n|    0   N/A  N/A            8632      G   /usr/bin/Xwayland                        15MiB |\n|    0   N/A  N/A           14219    C+G   /usr/bin/nautilus                        62MiB |\n|    0   N/A  N/A           14381    C+G   ptyxis                                   82MiB |\n|    0   N/A  N/A           24235    C+G   ...rack-uuid=3190708988185955192        458MiB |\n|    0   N/A  N/A          107446    C+G   ...rack-uuid=3190708988185955192        448MiB |\n|    0   N/A  N/A          292566      G   .../9036/usr/lib/firefox/firefox        147MiB |\n|    0   N/A  N/A          595752      C   ...en4/llama-b13304/llama-server       6834MiB |\n|    0   N/A  N/A          663646    C+G   /usr/bin/gnome-text-editor              135MiB |\n|    0   N/A  N/A          740469    C+G   gjs                                     134MiB |\n|    0   N/A  N/A          775162      G   qwen-code-desktop                         2MiB |\n+-----------------------------------------------------------------------------------------+"
+  },
+  "cases": [
+    {
+      "prompt": "Explique a diferença entre memória RAM e VRAM.",
+      "input_ids": [
+        [
+          43953,
+          2372,
+          264,
+          139742,
+          9281,
+          1833,
+          51077,
+          22038,
+          384,
+          19168,
+          1402,
+          13
+        ]
+      ],
+      "logits_sha256": "281365d5d565d6198b823a7bad5727055bf2f2b41fdd5a9b32d8788a7dc69e35",
+      "logits_bitwise_equal": true,
+      "generated_ids": [
+        [
+          43953,
+          2372,
+          264,
+          139742,
+          9281,
+          1833,
+          51077,
+          22038,
+          384,
+          19168,
+          1402,
+          13,
+          506,
+          1709,
+          3958,
+          4443,
+          1833,
+          51077,
+          22038,
+          30
+        ]
+      ],
+      "generation_equal": true
+    },
+    {
+      "prompt": "Escreva uma função Python que soma dois números.",
+      "input_ids": [
+        [
+          17360,
+          837,
+          6586,
+          10608,
+          62753,
+          13027,
+          1709,
+          57759,
+          50341,
+          69426,
+          13
+        ]
+      ],
+      "logits_sha256": "a2f9dc8ede787cb7adcff48e8131f5e07dea072229b335ae6eee36bf243b3c26",
+      "logits_bitwise_equal": true,
+      "generated_ids": [
+        [
+          17360,
+          837,
+          6586,
+          10608,
+          62753,
+          13027,
+          1709,
+          57759,
+          50341,
+          69426,
+          13,
+          481,
+          3874,
+          837,
+          6586,
+          297,
+          1709,
+          264,
+          62753
+        ]
+      ],
+      "generation_equal": true
+    },
+    {
+      "prompt": "Resolva 17 × 23 e retorne o resultado em JSON.",
+      "input_ids": [
+        [
+          1061,
+          337,
+          6586,
+          220,
+          16,
+          22,
+          24768,
+          220,
+          17,
+          18,
+          384,
+          2112,
+          16907,
+          297,
+          26192,
+          976,
+          4718,
+          13
+        ]
+      ],
+      "logits_sha256": "4ae00ba5c4fa30536385ee5c1113bb0f4c297a0ca15791c5ad899dd9e09cec84",
+      "logits_bitwise_equal": true,
+      "generated_ids": [
+        [
+          1061,
+          337,
+          6586,
+          220,
+          16,
+          22,
+          24768,
+          220,
+          17,
+          18,
+          384,
+          2112,
+          16907,
+          297,
+          26192,
+          976,
+          4718,
+          13,
+          362,
+          74506,
+          36144,
+          1420,
+          976,
+          54856,
+          4718,
+          469
+        ]
+      ],
+      "generation_equal": true
+    }
+  ]
+}

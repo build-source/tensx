@@ -1,0 +1,570 @@
+{
+  "bundle": "data/artifacts/qwen3-4b-wmap",
+  "cache": "data/benchmarks/4b-activations.npz",
+  "layers": [
+    0,
+    7,
+    14,
+    21,
+    28,
+    35
+  ],
+  "warmups": 5,
+  "repeats": 30,
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4070",
+    "compute_capability": [
+      8,
+      9
+    ],
+    "torch": "2.13.0+cu129",
+    "torch_cuda": "12.9",
+    "cudnn": 92000,
+    "cupy": "14.2.0",
+    "cublas_version": 120903,
+    "cuda_runtime_version": 12090,
+    "cuda_driver_version": 13050,
+    "transformers": "4.57.6",
+    "seed": 42,
+    "deterministic_algorithms": true,
+    "allow_tf32": false,
+    "cublas_workspace_config": ":4096:8",
+    "attn_implementation": "eager",
+    "telemetry": {
+      "gpu_name": "NVIDIA GeForce RTX 4070",
+      "driver_version": "620.73.04",
+      "temperature_c": 50.54,
+      "graphics_clock_mhz": 2790.0,
+      "memory_clock_mhz": 10251.0,
+      "power_draw_w": 83.44,
+      "memory_used_mib": 9910.0,
+      "memory_free_mib": 2012.0,
+      "memory_total_mib": 12282.0
+    }
+  },
+  "telemetry_start": {
+    "gpu_name": "NVIDIA GeForce RTX 4070",
+    "driver_version": "620.73.04",
+    "temperature_c": 47.37,
+    "graphics_clock_mhz": 2490.0,
+    "memory_clock_mhz": 10251.0,
+    "power_draw_w": 10.45,
+    "memory_used_mib": 9188.0,
+    "memory_free_mib": 2735.0,
+    "memory_total_mib": 12282.0
+  },
+  "telemetry_end": {
+    "gpu_name": "NVIDIA GeForce RTX 4070",
+    "driver_version": "620.73.04",
+    "temperature_c": 50.54,
+    "graphics_clock_mhz": 2790.0,
+    "memory_clock_mhz": 10251.0,
+    "power_draw_w": 84.7,
+    "memory_used_mib": 9910.0,
+    "memory_free_mib": 2012.0,
+    "memory_total_mib": 12282.0
+  },
+  "results": {
+    "mlp.gate_proj": {
+      "shape": [
+        9728,
+        2560
+      ],
+      "strategy": "w16",
+      "layers": [
+        0,
+        7,
+        14,
+        21,
+        28,
+        35
+      ],
+      "bitwise_verified_all_layers_prompts": true,
+      "bytes_summary": {
+        "mean_native_bytes": 49807360.0,
+        "mean_wmap_bytes": 35388600.833333336,
+        "size_reduction": 0.2894905324567828,
+        "mean_escape_rate": 0.030393654003477932,
+        "per_layer": [
+          {
+            "layer": 0,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 677787,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35309474,
+            "escape_rate": 0.027216339111328126
+          },
+          {
+            "layer": 7,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 758510,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35390197,
+            "escape_rate": 0.030457747609991776
+          },
+          {
+            "layer": 14,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 779903,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35411590,
+            "escape_rate": 0.03131677727950247
+          },
+          {
+            "layer": 21,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 736630,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35368317,
+            "escape_rate": 0.02957916259765625
+          },
+          {
+            "layer": 28,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 758093,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35389780,
+            "escape_rate": 0.030441003096731086
+          },
+          {
+            "layer": 35,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 830560,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35462247,
+            "escape_rate": 0.033350894325657895
+          }
+        ]
+      },
+      "kernel_occupancy": {
+        "fused_exact": {
+          "kernel": "fused_exact_w16",
+          "num_regs": 40,
+          "shared_bytes": 0,
+          "max_threads_per_block": 1024,
+          "block_threads": 128,
+          "active_blocks_per_sm": 12,
+          "active_warps_per_sm": 48,
+          "theoretical_occupancy": 1.0
+        }
+      },
+      "cold_l2_graph": {
+        "median_us": {
+          "linear": 106.15467031796773,
+          "unpack_vector+linear": 256.330668926239,
+          "fused_exact": 125.43999652067819
+        },
+        "p95_us": {
+          "linear": 108.67626965045929,
+          "unpack_vector+linear": 278.7327965100606,
+          "fused_exact": 128.6442627509435
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.41413175708800765,
+          "fused_exact": 0.8462585559819322
+        }
+      },
+      "cold_l2_eager": {
+        "median_us": {
+          "linear": 107.66932864983877,
+          "unpack_vector+linear": 250.6106694539388,
+          "fused_exact": 124.25333261489868
+        },
+        "p95_us": {
+          "linear": 113.95039906104405,
+          "unpack_vector+linear": 266.64400398731226,
+          "fused_exact": 127.34853327274323
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.42962787212708015,
+          "fused_exact": 0.8665307109592054
+        }
+      },
+      "warm_l2_graph": {
+        "median_us": {
+          "linear": 106.4939983189106,
+          "unpack_vector+linear": 248.33600223064423,
+          "fused_exact": 108.4819994866848
+        },
+        "p95_us": {
+          "linear": 112.87699937820435,
+          "unpack_vector+linear": 263.1970018148422,
+          "fused_exact": 110.40639877319336
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.42883028381846694,
+          "fused_exact": 0.9816743683082814
+        }
+      },
+      "bandwidth_cold_graph": {
+        "linear": {
+          "effective_native_gbps": 469.196125340607,
+          "physical_read_gbps": 469.196125340607
+        },
+        "unpack_vector+linear": {
+          "effective_native_gbps": 194.30901580619064,
+          "physical_read_gbps": 138.0583953593031
+        },
+        "fused_exact": {
+          "effective_native_gbps": 397.0612355030598,
+          "physical_read_gbps": 282.115767019331
+        }
+      }
+    },
+    "mlp.up_proj": {
+      "shape": [
+        9728,
+        2560
+      ],
+      "strategy": "w16",
+      "layers": [
+        0,
+        7,
+        14,
+        21,
+        28,
+        35
+      ],
+      "bitwise_verified_all_layers_prompts": true,
+      "bytes_summary": {
+        "mean_native_bytes": 49807360.0,
+        "mean_wmap_bytes": 35329119.166666664,
+        "size_reduction": 0.2906847669367205,
+        "mean_escape_rate": 0.028005185043602655,
+        "per_layer": [
+          {
+            "layer": 0,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 599733,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35231420,
+            "escape_rate": 0.024082103528474508
+          },
+          {
+            "layer": 7,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 609240,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35240927,
+            "escape_rate": 0.02446385433799342
+          },
+          {
+            "layer": 14,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 709673,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35341360,
+            "escape_rate": 0.028496712132504112
+          },
+          {
+            "layer": 21,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 724328,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35356015,
+            "escape_rate": 0.029085179379111842
+          },
+          {
+            "layer": 28,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 750629,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35382316,
+            "escape_rate": 0.03014128835577714
+          },
+          {
+            "layer": 35,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 790990,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35422677,
+            "escape_rate": 0.031761972527754936
+          }
+        ]
+      },
+      "kernel_occupancy": {
+        "fused_exact": {
+          "kernel": "fused_exact_w16",
+          "num_regs": 40,
+          "shared_bytes": 0,
+          "max_threads_per_block": 1024,
+          "block_threads": 128,
+          "active_blocks_per_sm": 12,
+          "active_warps_per_sm": 48,
+          "theoretical_occupancy": 1.0
+        }
+      },
+      "cold_l2_graph": {
+        "median_us": {
+          "linear": 106.15467031796773,
+          "unpack_vector+linear": 257.2706639766693,
+          "fused_exact": 126.59200032552084
+        },
+        "p95_us": {
+          "linear": 109.22240167856216,
+          "unpack_vector+linear": 281.38000071048737,
+          "fused_exact": 128.4205342332522
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.4126186354756499,
+          "fused_exact": 0.838557492140102
+        }
+      },
+      "cold_l2_eager": {
+        "median_us": {
+          "linear": 107.52000411351521,
+          "unpack_vector+linear": 250.52266319592795,
+          "fused_exact": 123.55999648571014
+        },
+        "p95_us": {
+          "linear": 109.75573460261027,
+          "unpack_vector+linear": 269.47786808013916,
+          "fused_exact": 125.6277362505595
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.4291827443548543,
+          "fused_exact": 0.8701845837778899
+        }
+      },
+      "warm_l2_graph": {
+        "median_us": {
+          "linear": 106.46199807524681,
+          "unpack_vector+linear": 250.68800151348114,
+          "fused_exact": 110.46399921178818
+        },
+        "p95_us": {
+          "linear": 112.4072004109621,
+          "unpack_vector+linear": 268.62239837646484,
+          "fused_exact": 112.19839751720428
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.424679272372442,
+          "fused_exact": 0.9637709917701921
+        }
+      },
+      "bandwidth_cold_graph": {
+        "linear": {
+          "effective_native_gbps": 469.196125340607,
+          "physical_read_gbps": 469.196125340607
+        },
+        "unpack_vector+linear": {
+          "effective_native_gbps": 193.59906500850326,
+          "physical_read_gbps": 137.3227659173395
+        },
+        "fused_exact": {
+          "effective_native_gbps": 393.4479261874723,
+          "physical_read_gbps": 279.0786074619309
+        }
+      }
+    },
+    "mlp.down_proj": {
+      "shape": [
+        2560,
+        9728
+      ],
+      "strategy": "w32",
+      "layers": [
+        0,
+        7,
+        14,
+        21,
+        28,
+        35
+      ],
+      "bitwise_verified_all_layers_prompts": true,
+      "bytes_summary": {
+        "mean_native_bytes": 49807360.0,
+        "mean_wmap_bytes": 35327498.166666664,
+        "size_reduction": 0.29071731232760245,
+        "mean_escape_rate": 0.027940094261838678,
+        "per_layer": [
+          {
+            "layer": 0,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 681684,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35313371,
+            "escape_rate": 0.02737282200863487
+          },
+          {
+            "layer": 7,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 617808,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35249495,
+            "escape_rate": 0.024807899876644737
+          },
+          {
+            "layer": 14,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 698993,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35330680,
+            "escape_rate": 0.028067859850431743
+          },
+          {
+            "layer": 21,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 693868,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35325555,
+            "escape_rate": 0.02786206697162829
+          },
+          {
+            "layer": 28,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 746384,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35378071,
+            "escape_rate": 0.02997083162006579
+          },
+          {
+            "layer": 35,
+            "native_bytes": 49807360,
+            "common_bytes": 24903680,
+            "codes_bytes": 9338880,
+            "escapes_bytes": 736130,
+            "table_bytes": 7,
+            "offsets_bytes": 389120,
+            "total_wmap_bytes": 35367817,
+            "escape_rate": 0.029559085243626645
+          }
+        ]
+      },
+      "kernel_occupancy": {
+        "fused_exact": {
+          "kernel": "fused_exact_w32",
+          "num_regs": 40,
+          "shared_bytes": 0,
+          "max_threads_per_block": 1024,
+          "block_threads": 128,
+          "active_blocks_per_sm": 12,
+          "active_warps_per_sm": 48,
+          "theoretical_occupancy": 1.0
+        }
+      },
+      "cold_l2_graph": {
+        "median_us": {
+          "linear": 106.495996316274,
+          "unpack_vector+linear": 264.7839983304342,
+          "fused_exact": 203.85733246803284
+        },
+        "p95_us": {
+          "linear": 110.48533022403717,
+          "unpack_vector+linear": 299.5626658201217,
+          "fused_exact": 236.6848011811574
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.4021995172962587,
+          "fused_exact": 0.5224045415828925
+        }
+      },
+      "cold_l2_eager": {
+        "median_us": {
+          "linear": 107.69066214561462,
+          "unpack_vector+linear": 250.59732794761658,
+          "fused_exact": 200.36266247431436
+        },
+        "p95_us": {
+          "linear": 111.71226352453232,
+          "unpack_vector+linear": 258.98106694221497,
+          "fused_exact": 206.62453373273215
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.4297358755881294,
+          "fused_exact": 0.537478693962854
+        }
+      },
+      "warm_l2_graph": {
+        "median_us": {
+          "linear": 106.72000050544739,
+          "unpack_vector+linear": 251.0720044374466,
+          "fused_exact": 108.02600160241127
+        },
+        "p95_us": {
+          "linear": 111.41720265150069,
+          "unpack_vector+linear": 269.7343975305557,
+          "fused_exact": 109.73439700901508
+        },
+        "speedup_vs_linear": {
+          "linear": 1.0,
+          "unpack_vector+linear": 0.42505734856645944,
+          "fused_exact": 0.9879103079111397
+        }
+      },
+      "bandwidth_cold_graph": {
+        "linear": {
+          "effective_native_gbps": 467.6923238699141,
+          "physical_read_gbps": 467.6923238699141
+        },
+        "unpack_vector+linear": {
+          "effective_native_gbps": 188.10562690364495,
+          "physical_read_gbps": 133.42006461651852
+        },
+        "fused_exact": {
+          "effective_native_gbps": 244.32459405310016,
+          "physical_read_gbps": 173.29520473445035
+        }
+      }
+    }
+  }
+}

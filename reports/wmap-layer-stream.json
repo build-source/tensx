@@ -1,0 +1,20 @@
+{
+  "model": "data/Qwen3-4B",
+  "bundle": "data/artifacts/qwen3-4b-wmap",
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "scope": "Diagnóstico de capacidade com streaming de pesos compactos CPU/GPU. Inclui projeções nativas restantes e transferências por chamada.",
+  "seconds": 3.552647343996796,
+  "peak_torch_allocated_bytes": 876695040,
+  "replaced_linears": 252,
+  "layer_calls": 144,
+  "native_transfer_bytes": 1548288,
+  "compact_transfer_bytes": 20702372152,
+  "generated_ids": [
+    [
+      362,
+      1833,
+      51077,
+      22038
+    ]
+  ]
+}

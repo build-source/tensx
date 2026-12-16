@@ -1,0 +1,41 @@
+{
+  "checks": {
+    "portugues": {
+      "input_ids": true,
+      "logits_sha256": true,
+      "decode_logits_sha256": true,
+      "generated_ids": true
+    },
+    "codigo": {
+      "input_ids": true,
+      "logits_sha256": true,
+      "decode_logits_sha256": true,
+      "generated_ids": true
+    },
+    "matematica": {
+      "input_ids": true,
+      "logits_sha256": true,
+      "decode_logits_sha256": true,
+      "generated_ids": true
+    },
+    "json": {
+      "input_ids": true,
+      "logits_sha256": true,
+      "decode_logits_sha256": true,
+      "generated_ids": true
+    }
+  },
+  "eligible": 168,
+  "linears": 196,
+  "timings": {
+    "2048": {
+      "generated_ids_equal": true,
+      "repeats": 3,
+      "tokens": 256,
+      "median_tokens_s": 72.27603769079839
+    }
+  },
+  "candidate": "data/benchmarks/fused-exact/fused_exact.json",
+  "native": "data/benchmarks/cuda-full/native.json",
+  "scope": "Triagem sem pareamento. O hash da decodificação cobre oito posições por prompt."
+}

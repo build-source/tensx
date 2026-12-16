@@ -1,0 +1,79 @@
+{
+  "gpu_before": "name, driver_version, memory.total [MiB], memory.used [MiB], memory.free [MiB]\nNVIDIA GeForce RTX 4070, 620.73.04, 12282 MiB, 8868 MiB, 3055 MiB",
+  "gpu_after": "name, driver_version, memory.total [MiB], memory.used [MiB], memory.free [MiB]\nNVIDIA GeForce RTX 4070, 620.73.04, 12282 MiB, 9015 MiB, 2908 MiB",
+  "cases": {
+    "model.layers.0.mlp.gate_proj.weight": {
+      "native": {
+        "pool_live_bytes": 6305792,
+        "pool_reserved_bytes": 6305792,
+        "array_bytes": 6305792,
+        "global_free_delta_bytes": 13565952
+      },
+      "fused3": {
+        "pool_live_bytes": 4476928,
+        "pool_reserved_bytes": 4476928,
+        "array_bytes": 4475980,
+        "global_free_delta_bytes": 1114112
+      },
+      "fused4": {
+        "pool_live_bytes": 4783616,
+        "pool_reserved_bytes": 4783616,
+        "array_bytes": 4782733,
+        "global_free_delta_bytes": 13565952
+      },
+      "planes3": {
+        "pool_live_bytes": 4820992,
+        "pool_reserved_bytes": 4820992,
+        "array_bytes": 4820044,
+        "global_free_delta_bytes": -983040
+      },
+      "separate_fused3": {
+        "pool_live_bytes": 10768384,
+        "pool_reserved_bytes": 10768384,
+        "array_bytes": 10767436,
+        "global_free_delta_bytes": 12582912
+      },
+      "shape": [
+        3072,
+        1024
+      ]
+    },
+    "lm_head.weight": {
+      "native": {
+        "pool_live_bytes": 67241984,
+        "pool_reserved_bytes": 67241984,
+        "array_bytes": 67241984,
+        "global_free_delta_bytes": 69206016
+      },
+      "fused3": {
+        "pool_live_bytes": 47691264,
+        "pool_reserved_bytes": 47691264,
+        "array_bytes": 47690689,
+        "global_free_delta_bytes": 48234496
+      },
+      "fused4": {
+        "pool_live_bytes": 50995200,
+        "pool_reserved_bytes": 50995200,
+        "array_bytes": 50994646,
+        "global_free_delta_bytes": 52428800
+      },
+      "planes3": {
+        "pool_live_bytes": 51361280,
+        "pool_reserved_bytes": 51361280,
+        "array_bytes": 51360705,
+        "global_free_delta_bytes": 70189056
+      },
+      "separate_fused3": {
+        "pool_live_bytes": 114800128,
+        "pool_reserved_bytes": 114800128,
+        "array_bytes": 114799553,
+        "global_free_delta_bytes": 104857600
+      },
+      "shape": [
+        32768,
+        1024
+      ]
+    }
+  },
+  "method": "Pool CuPy independente por caminho. Inclui entrada, saída e arrays de pesos. Não inclui contexto CUDA, módulos, outros processos ou alocações fora do pool. A variação global de memória pode sofrer interferência de outros processos."
+}

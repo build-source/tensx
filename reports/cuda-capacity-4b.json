@@ -1,0 +1,12 @@
+{
+  "model": "data/Qwen3-4B",
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "gpu_total_bytes": 12500402176,
+  "gpu_free_at_check_bytes": 3082682368,
+  "native_persistent_estimate_bytes": 8044936448,
+  "hybrid_persistent_estimate_bytes": 5953897806,
+  "replaced_linears": 252,
+  "native_fits_persistent_only": false,
+  "hybrid_fits_persistent_only": false,
+  "scope": "Estimativa dos parâmetros e buffers. Exclui cache KV, temporários, contexto CUDA e fragmentação. A disponibilidade pode mudar com outros processos."
+}

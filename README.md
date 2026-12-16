@@ -1,0 +1,209 @@
+# WMap · Compilador Reversível BF16 Sem Perdas + Motor Nativo Rust & CUDA
+
+**WMap** é um compilador de pesos **100% reversível sem perdas** (`.wmap` / codec **WXE1**) e um **motor de inferência nativo em Rust + CUDA C++** (`engine/target/release/wmap`) que executa LLMs modernos diretamente sobre pesos compactados na GPU — **sem quantização lossy, sem Python/PyTorch em runtime e sem restaurar `.safetensors` em disco**.
+
+Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`tools` / `tool_calls` + `thinking` / `reasoning_content`) e com um **Chat Web embutido** em `GET /`.
+
+---
+
+## Destaques Medidos (RTX 4070 12 GiB · i9-13900KS · 125 GiB RAM)
+
+Todos os números abaixo foram medidos em **BF16 100% sem perdas** (zero quantização lossy, restauração SHA-256 byte a byte dos checkpoints originais):
+
+| Modelo | Tamanho BF16 → `.wmap` | Redução em disco | VRAM residente | Velocidade medida (`wmap` Rust+CUDA) | Comparação / Destaque |
+|---|---:|---:|---:|---:|---|
+| **Qwen3-0.6B** | 1,40 GiB → **0,80 GiB** | **-43,73%** *(c/ tied)* | **808,8 MiB** (-28,9%) | **296,87 tok/s** (`L=12`) | **~2,0×** vs PyTorch Graph · **~3,1×** vs PyTorch Eager |
+| **Qwen3-4B** (`L=512`) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.461,5 MiB** (-28,8%) | **63,11 tok/s** (p95: 16,12 ms) | **+55,0%** vs PyTorch Eager (40,73) · **+48,0%** vs Graph (42,65) |
+| **Qwen3-4B** (`L=2048`) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.788 MiB** (3,23 GiB livres) | **60,34 tok/s** (`k=0`) · **116,24 tok/s** (`k=7`) | PyTorch BF16 nativo deu **OOM** em `L=2048` |
+| **Qwen3-4B** (código Rust) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.461,5 MiB** | **87,01 tok/s** (`k=4`) · **97,47 tok/s** (`k=7`) | **2,39×** vs PyTorch Eager · **160/160 IDs idênticos** |
+| **Qwen4-35B-A3B** *(35B MoE + 20B N-gram + 2B MTP + ViT)* | 105,84 GiB → **74,30 GiB** | **-29,80%** *(31,54 GiB salvos)* | **3,15 GiB denso** + **1.220 slots MoE** | **26,13–27,22 tok/s** (`MTP k=1`, 2-stream DMA) | **55B BF16 puro em 12 GiB!** Prefill **16×** · Prefix Cache **RAM 4 conversas (21,5× mais rápido)** · **3D M-RoPE OCR** · **8k QSA GPU** |
+
+Relatórios detalhados, guias, releases, modelos publicados e vídeo demo:
+- **Releases (Binários Linux & Windows prontos para uso):** [github.com/build-source/wmap/releases](https://github.com/build-source/wmap/releases)
+- **Modelos no Hugging Face (BF16 100% sem perdas):** [buildsource/Qwen4-35B-A3B-WMap](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMap) · [buildsource/Qwen3-4B-WMap](https://huggingface.co/buildsource/Qwen3-4B-WMap)
+- **Vídeo Demo do WMap Studio (1440×900 MP4):** [demo_wmap_studio.mp4](reports/demo_wmap_studio.mp4)
+- [Guia de Uso Completo (Chat Web, IDEs/MCP, curl/Python, CLI `wmap`, systemd e Docker)](docs/GUIA_DE_USO.md)
+- [Benchmark Oficial · Qwen4-35B-A3B (Rust + CUDA)](reports/BENCHMARK_QWEN4_35B_A3B.md)
+- [Benchmark Oficial · Qwen3-4B & Qwen3-0.6B (Rust + CUDA v2/v3)](reports/BENCHMARK_RUST_CUDA_4B.md)
+- [Benchmark · Kernels CUDA Otimizados `fused_opt` vs cuBLAS BF16](reports/BENCHMARK_FUSED_OPT.md)
+- [Especificação do formato `.wmap` v1](docs/FORMATO_WMAP_V1.md)
+- [Roadmap Futuro · Rede, Equipe, Nuvem & SaaS](docs/ROADMAP_PRODUCAO_REDE_SAAS.md)
+
+---
+
+## Como Funciona a Arquitetura
+
+### 1. Formato `.wmap` e Codec WXE1 (100% Reversível Sem Perdas)
+- Os pesos BF16 têm expoentes fortemente concentrados em ~7 valores dominantes. O codec **WXE1** separa sinal + mantissa (8 bits contíguos em `common`), codifica os 7 expoentes mais frequentes em **3 bits empacotados** (`codes`) e guarda os expoentes raros literalmente em `escapes`, organizados em **tiles de 256 pesos**.
+- Reduz checkpoints BF16 em **~29,5% a 29,8%** (densos 2D, especialistas MoE 3D e tabelas N-gram), com restauração integral verificada por **SHA-256 byte a byte** (`wmap verify` / `wmap restore`).
+- O compilador nativo em Rust (`wmap compile` com `rayon`) compila **7,5 GiB em 9,08 s** (`0,83 GiB/s`) e os **105,84 GiB do Qwen4-35B-A3B em 4m47s**.
+
+### 2. Kernels CUDA Fundidos em Tempo Real (NVRTC `sm_89`)
+Todos os kernels em [wmap_kernels.cu](engine/crates/wmap-cuda/cuda/wmap_kernels.cu) são compilados via NVRTC diretamente para a arquitetura da GPU ativa (com cache PTX em `/tmp/wmap-ptx-cache`):
+- **Projeções WXE1 exatas:** `fused_opt_w16` (2 linhas/warp, `tbl64` em registradores, ≤ 40 regs, 100% ocupância), `fused_opt_w32` (grid-stride) e `fused_opt_mma16` (Tensor Core `mma.sync.aligned.m16n8k16` para `2048×1024` e `151936×1024`). Em L2 frio na RTX 4070, vencem `F.linear`/cuBLAS BF16 em **todas as 7 projeções do Qwen3-4B (+20,4% no total da camada)** com **0 bits divergentes**.
+- **Projeções WXE1 multi-token sem descompactação:** `fused_opt_w16_b2/b3/b4` e `fused_opt_w32_batch` leem os pesos WXE1 **uma única vez da VRAM** para verificar 2 a 8 tokens especulativos em paralelo (incluindo `lm_head`).
+- **Atenção otimizada:** `gqa_flash_decode_split_bf16` + `reduce` (compartilha cada leitura KV entre as cabeças Q do grupo GQA com 8 splits paralelos nos SMs — **+20,7%** em `L=2048`) e **CUDA Graph nativo** com avanço de `pos`/`seq_len`/`token_id` 100% na GPU.
+- **23 kernels nativos do `Qwen4-35B-A3B` (Texto + Contexto Longo + Visão 3D M-RoPE):** `rmsnorm_qwen4_bf16` (`1 + w` com grupos), `rmsnorm_gated_bf16`, `causal_conv1d_step_bf16`, `gated_delta_rule_step_f32` (**Gated DeltaNet** com estado FP32), `hc_mix_bf16` / `hc_inject_bf16` (**Hyper-Connections 4-stream**), `ple_gate_bf16`, `qsa_qk_norm_partial_rope_kv_bf16`, `qsa_qk_norm_mrope_kv_bf16` (**3D M-RoPE oficial `[11, 11, 10]`** T/H/W para OCR/tabelas/telas), `qsa_attn_gated_bf16`, `qsa_indexer_update_gpu_bf16` + `qsa_indexer_score_bf16` + `qsa_attn_sparse_gated_bf16` (**QSA Indexer 100% GPU** para contexto > 2.048 até 8k+), `moe_router_topk_bf16`, `moe_gate_up_swiglu_bf16`, `mtp_fuse_streams_bf16` e os **5 kernels ViT** (`vit_layernorm_bf16`, `vit_add_bias_bf16`, `vit_gelu_bf16`, `vit_qkv_split_rope_bf16` com Axial 2D RoPE e `vit_mha_bidir_bf16`).
+
+### 3. Motor Híbrido RAM ↔ VRAM para `Qwen4-35B-A3B` (55B BF16 em 12 GiB VRAM)
+- **RTX 4070 VRAM (12 GiB):**
+  - **3,06 GiB** para todos os pesos densos compartilhados (30× DeltaNet, 10× QSA, Hyper-Connections, Shared Experts, Roteadores, PLE proj, `lm_head`, camada MTP `mtp.layers.0`, estados recorrentes e cache KV).
+  - **2-Stream DMA Overlap + Prefill 16× + Slab Pool contíguo (`1.220` slots LRU, partição dedicada de 24 slots para MTP):** um `dma_stream` dedicado com 128 CUDA Events transfere misses PCIe 4.0 em paralelo com a computação dos hits, agrupando especialistas em lotes de até **16 tokens** no prefill (**26,13–27,22 tok/s**, **TTFT 558 ms**, zero `cuMemAlloc`/`cuMemFree`).
+  - **Prefix Cache Multi-Turno (VRAM) + Multi-Conversa (RAM LRU 4 conversas, 0 VRAM extra):** mantém 1 slot ativo na VRAM (`0,12 ms` DtoD) e até **4 conversas completas na RAM DDR5** (estados DeltaNet/PLE/Indexer + fatias KV usadas, ~4 ms PCIe). Mesmo alternando entre duas conversas distintas de ~550 tokens (A → B → A → B), o TTFT cai de **18,4 s → 855 ms** (**21,5× mais rápido!**).
+  - **Visão Multimodal Sob Demanda (*lazy-load*) + 3D M-RoPE oficial (`[11, 11, 10]`):** **0 bytes de VRAM permanente** em modo texto; quando chega uma imagem (`image_url` OpenAI, `images` Ollama, CLI `--image` ou botão 📎 do Chat Web), carrega os 27 blocos ViT em **0,20 s** para RAM, transmite bloco a bloco (~65 MiB de pico de VRAM) e aplica **3D M-RoPE** nas camadas QSA (OCR exato `"WMAP 2026"` em imagem retangular 576×224).
+  - **Produção Hardened v6:** cancelamento instantâneo de geração (`CancelOnDropStream` + botão **Parar** na UI Web), `stop` sequences, `max_completion_tokens`, `response_format: json_object`, erro `400 Bad Request` em estouro de `max_seq`, fila limitada (`--max-queue`, HTTP `503`), autenticação opcional (`--api-key`), shutdown gracioso (`SIGINT`/`SIGTERM`), `GET /health`, `GET /metrics` (Prometheus) e **multi-modelo sob demanda** (`--models-dir`).
+  - **Amostragem Completa (`SamplingParams`):** `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `repetition_penalty` e `seed` em todas as APIs, CLI e Chat Web (mantendo caminho greedy + MTP de zero overhead quando `temperature = 0`).
+- **RAM DDR5 (125 GiB):**
+  - **Tabela N-gram PLE (20B parâmetros, 128 shards) + `embed_tokens`:** **0 bytes de VRAM**, acesso O(1) por linha direto do `.wmap` mapeado via `mmap` (~20 µs na CPU).
+  - **Pré-aquecimento `--prewarm`:** em ~17,5 s (24 threads `rayon`), empacota e pina **100% dos 10.496 especialistas MoE** (~44,5 GiB em `PinnedBuf` page-locked), habilitando **DMA zero-copy PCIe 4.0** direto RAM → VRAM (`cold = 0 ms`, `dma_stage = 58 ms`).
+- **Especulação 100% sem perdas:**
+  - **Qwen3:** especulação por n-grama de contexto (`--spec-k 4..7`, até **97,5 tok/s** em código e **116,2 tok/s** em contexto longo com **0 tokens divergentes**).
+  - **Qwen4:** **MTP nativo (`mtp.layers.0`)** (`--spec-k 1..2`, **73,5% de aceitação** em `k=1`) com agrupamento de especialistas compartilhados entre tokens do lote e **snapshot/rollback DtoD assíncrono** (~0,12 ms) dos estados DeltaNet/PLE.
+
+---
+
+## Estrutura do Repositório
+
+```text
+engine/                       # Motor nativo e compilador em Rust + CUDA C++
+├── Cargo.toml                # Workspace Rust
+└── crates/
+    ├── wmap-format/          # Leitor zero-copy mmap, WXE1 por fatia/linha e compilador rayon
+    │   └── src/{lib.rs,compiler.rs}
+    ├── wmap-cuda/            # Driver API (libcuda), NVRTC, cuBLAS, PinnedBuf e kernels CUDA
+    │   ├── cuda/wmap_kernels.cu
+    │   └── src/lib.rs
+    ├── wmap-model/           # Executores Qwen3 + Qwen4-35B-A3B (MoE LRU, DeltaNet, MTP, QSA, Vision, Sampling)
+    │   └── src/{lib.rs,qwen4.rs,qwen4_mtp.rs,qwen4_vision.rs,sampling.rs}
+    └── wmap-cli/             # Binário único `wmap` (compile, verify, restore, inspect, run, bench, serve)
+        └── src/{main.rs,server.rs,chat_ui.html}
+install.sh                    # Instalador global (~/.local/bin/wmap + ~/.config/systemd/user/wmap.service)
+Dockerfile                    # Container multi-stage CUDA 12.6 standalone (zero Python)
+scripts/package_release.sh    # Empacotador portátil Linux x86_64 (`dist/wmap-linux-x86_64-cuda12.tar.gz`)
+src/wmap/                     # Ferramentas Python/PyTorch de pesquisa, sonda de redução e validação P0/P2
+tests/                        # 24 testes unitários exatos (CPU + CUDA)
+reports/                      # Relatórios oficiais em Markdown e JSONs de benchmark/validação
+docs/                         # Especificação técnica do formato `.wmap` v1
+```
+
+---
+
+## Guia Rápido de Uso
+
+### 1. Compilar e instalar o comando global `wmap` + serviço `systemd`
+Requisitos: Rust (`cargo`), driver NVIDIA CUDA e bibliotecas `libnvrtc.so.12` / `libcublas.so.12` (detectadas automaticamente em `.venv-cuda` ou no sistema).
+
+```bash
+cd /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo
+cd engine && cargo build --release && cd ..
+
+# Instala ~/.local/bin/wmap (funciona de qualquer pasta!) e ~/.config/systemd/user/wmap.service
+./install.sh
+```
+
+### 2. Compilar, verificar e restaurar qualquer modelo Safetensors
+```bash
+# Compilar um checkpoint HuggingFace (único ou sharded, denso ou MoE) para .wmap
+./engine/target/release/wmap compile data/Qwen4-35B-A3B data/artifacts/qwen4-35b-a3b-wmap \
+  --model-id Qwen/Qwen4-35B-A3B --license Apache-2.0
+
+# Inspecionar pacote .wmap
+./engine/target/release/wmap inspect data/artifacts/qwen4-35b-a3b-wmap
+
+# Validar 100% SHA-256 bit a bit de todos os shards, tensores e recursos
+./engine/target/release/wmap verify data/artifacts/qwen4-35b-a3b-wmap
+
+# Restaurar de volta aos .safetensors originais byte a byte
+./engine/target/release/wmap restore data/artifacts/qwen4-35b-a3b-wmap /tmp/restored-model
+```
+
+### 3. Inferência direta no terminal (`wmap run`) e benchmark (`wmap bench`)
+```bash
+# Qwen4-35B-A3B (BF16 sem perdas, --prewarm 100% Pinned + MTP k=1)
+./engine/target/release/wmap run data/artifacts/qwen4-35b-a3b-wmap \
+  --prompt "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>user\nExplique como funciona a memória RAM.<|im_end|>\n<|im_start|>assistant\n<think></think>" \
+  --tokens 256 --max-seq 2048 --expert-cache 1350 --prewarm --spec-k 1
+
+# Qwen3-4B (BF16 sem perdas com especulação n-grama)
+./engine/target/release/wmap run data/artifacts/qwen3-4b-wmap \
+  --prompt "Explique como funciona a memória de um computador." \
+  --tokens 128 --spec-k 4
+
+# Benchmark oficial Qwen3-4B (L=512 ou L=2048)
+./engine/target/release/wmap bench data/artifacts/qwen3-4b-wmap \
+  --length 2048 --tokens 256 --warmups 3 --repeats 10
+```
+
+### 4. Servidor HTTP (`wmap serve`) · Chat Web Multimodal + Ollama + OpenAI + MCP/IDEs
+Após rodar `./install.sh`, você pode chamar `wmap` de **qualquer diretório** (ou gerenciar pelo `systemd --user`):
+
+```bash
+# Produção multi-modelo com Qwen4-35B-A3B carregado na largada + troca sob demanda (--models-dir)
+wmap serve /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts/qwen4-35b-a3b-wmap \
+  --models-dir /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts \
+  --port 11434 --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
+
+# Ou com autenticação obrigatória (Bearer / X-API-Key):
+wmap serve ... --api-key "sua-chave-secreta"
+
+# Gerenciar o serviço permanente systemd --user (já habilitado pelo ./install.sh):
+systemctl --user status|restart|stop wmap
+
+# Empacotar release portátil Linux (binário + libs CUDA, zero Python) ou Docker:
+./scripts/package_release.sh
+docker build -t wmap-server .
+```
+
+#### Endpoints disponíveis
+- **Navegador (Chat Web embutido):** abra `http://127.0.0.1:11434/` (streaming em tempo real, botão **Parar** com cancelamento instantâneo na GPU, seletor multi-modelo, toggle de `<think>`, slider de **Temperatura**, botão 📎 para **anexar imagens** e contador de `tok/s`).
+- **Observabilidade:** `GET /health` (JSON com modelo ativo, modelos disponíveis, fila, VRAM livre/total e uptime) e `GET /metrics` (formato **Prometheus** com requisições, tokens gerados, cancelamentos, fila, VRAM, MoE hit-rate e Prefix Cache hits/tokens poupados).
+- **API Ollama:** `GET /` (`"Ollama is running"`), `GET /api/tags`, `GET /api/ps`, `POST /api/show` (`["completion", "tools", "thinking", "vision"]`), `POST /api/chat`, `POST /api/generate` (aceita JSON sem header obrigatório, `images` em base64, `options.stop`, amostragem completa, `message.thinking` separado e `tools`/`tool_calls`).
+- **API OpenAI / MCP / IDEs (Cursor, Cline, Continue, Roo Code, Open WebUI):**
+  - Base URL: `http://127.0.0.1:11434/v1` · API Key: qualquer string (ou o valor de `--api-key`)
+  - `GET /v1/models`, `POST /v1/chat/completions` (SSE streaming com cancelamento no drop, CORS `*`, `stop`, `max_completion_tokens`, `response_format`, erro `400` em estouro de `max_seq`, erro `503` em fila cheia, `image_url` multimodal com 3D M-RoPE, amostragem completa, `reasoning_content`, `tools` e `finish_reason: "tool_calls"`).
+
+#### Teste rápido via `curl`
+```bash
+# Resposta direta (think=false)
+curl http://127.0.0.1:11434/api/chat -d '{
+  "model": "qwen4-35b-a3b-wmap",
+  "stream": false,
+  "think": false,
+  "messages": [{"role": "user", "content": "Olá! Quem é você?"}]
+}'
+
+# Com raciocínio separado em message.thinking (think=true)
+curl http://127.0.0.1:11434/api/chat -d '{
+  "model": "qwen4-35b-a3b-wmap",
+  "stream": false,
+  "think": true,
+  "messages": [{"role": "user", "content": "Quanto é 17 * 23?"}]
+}'
+```
+
+---
+
+## Validação de Fidelidade e Testes
+
+- **Testes unitários Rust (`wmap-model` / `wmap-format` / `wmap-cuda`):**
+  ```bash
+  cd engine && cargo test --release
+  ```
+- **Testes unitários Python + CUDA (24/24 passando sem warnings):**
+  ```bash
+  PYTHONPATH=src WMAP_TEST_CUDA=1 .venv-cuda/bin/python -W error::DeprecationWarning -m unittest discover -s tests -v
+  ```
+- **Validação profunda de 0 bits divergentes (PyTorch CUDA vs WMap fundido):**
+  - Qwen3-0.6B: [validate-deep-06b-fused-opt-tied.json](reports/validate-deep-06b-fused-opt-tied.json) — 602.832 chamadas fundidas, 0 fallbacks, **0 diffs** em 6 prompts diversos × (255 forçados + 256 livres).
+  - Qwen3-4B: [validate-deep-4b-fused-opt-tied.json](reports/validate-deep-4b-fused-opt-tied.json) — **774.192 chamadas fundidas**, 0 fallbacks, **0 diffs** em logits, camadas e KV cache.
+  - Motor Rust + CUDA Qwen3-4B: **64/64 IDs idênticos** ao PyTorch BF16 nativo (`--spec-k 0` e `--spec-k 4`) e **160/160 IDs idênticos** em refatoração de código (`--spec-k 0`, `4`, `7`).
+  - Kernels CUDA do Qwen4-35B-A3B: todos os 8 blocos (`rmsnorm_qwen4`, `rmsnorm_gated`, `causal_conv1d`, `gated_delta_rule`, `hc_mix/inject`, `ple_gate`, `qsa_rope+attn`, `moe_router_topk`) validados contra a implementação oficial em PyTorch (`0.000000` de diferença no estado FP32 do Gated DeltaNet, Hyper-Connections, PLE, Conv1d e Roteador MoE).
+
+---
+
+## Histórico de Pesquisa (Etapas 0–4 em Python/PyTorch)
+
+As ferramentas originais de pesquisa, sonda de redução cuBLAS/CUTLASS, empacotador Python e benchmark pareado AB/BA permanecem disponíveis em `src/wmap/` e `scripts/`:
+- Plano original: [WMap_Plano_de_Arquitetura.md](WMap_Plano_de_Arquitetura.md)
+- Revisões e proveniência de fontes: [manifests/sources.json](manifests/sources.json)
+- Relatórios históricos preservados em [reports/](reports/) (incluindo `DECISAO_CUDA.md`, `DECISAO_DENSO.md`, `DIAGNOSTICO_PROJECOES.md`, `eval-paired-06b-graph-512.json`, `bench-4b-projections-opt.json`).

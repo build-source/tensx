@@ -1,0 +1,22 @@
+# Artefatos de build Rust e releases empacotadas
+engine/target/
+dist/
+
+# Checkpoints, pacotes .wmap e dados locais pesados
+data/
+
+# Ambientes virtuais Python e caches
+.venv/
+.venv-cuda/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Temporários e sistema
+*.tmp
+*.log
+*.webm
+PROMPT_CONTINUACAO_WMAP.md
+.DS_Store
+/tmp/

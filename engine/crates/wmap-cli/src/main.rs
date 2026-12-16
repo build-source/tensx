@@ -1,0 +1,555 @@
+//! Binário único WMap em Rust + CUDA (`inspect`, `run`, `bench`, `serve`).
+
+mod server;
+
+use anyhow::{anyhow, Result};
+use clap::{Parser, Subcommand};
+use serde_json::json;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use wmap_format::WmapBundle;
+use wmap_model::Qwen3WmapModel;
+
+#[derive(Parser)]
+#[command(name = "wmap", about = "Motor nativo WMap em Rust + CUDA (BF16 reversível sem perdas)")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Compila um checkpoint Safetensors (único ou sharded, denso ou MoE) para .wmap v1 em paralelo (Rust + rayon)
+    Compile {
+        source: PathBuf,
+        dest: PathBuf,
+        #[arg(long)]
+        model_id: Option<String>,
+        #[arg(long)]
+        revision: Option<String>,
+        #[arg(long)]
+        license: Option<String>,
+    },
+    /// Verifica integridade SHA-256 (100% byte-a-byte) de todos os shards, tensores e recursos de um .wmap
+    Verify { bundle: PathBuf },
+    /// Restaura um pacote .wmap de volta para os arquivos Safetensors originais (100% SHA-256)
+    Restore { bundle: PathBuf, dest: PathBuf },
+    /// Inspeciona manifesto, tensores e taxa de compressão de um pacote .wmap
+    Inspect { bundle: PathBuf },
+    /// Executa geração de texto em streaming direto na GPU via Rust + CUDA
+    Run {
+        bundle: PathBuf,
+        #[arg(long, default_value = "Explique como funciona a memória de um computador.")]
+        prompt: String,
+        #[arg(long, default_value_t = 128)]
+        tokens: usize,
+        #[arg(long, default_value_t = 4096)]
+        max_seq: usize,
+        #[arg(long)]
+        verify: bool,
+        #[arg(long)]
+        no_graph: bool,
+        #[arg(long)]
+        no_stop_eos: bool,
+        #[arg(long)]
+        print_ids: bool,
+        #[arg(long, default_value_t = 0)]
+        spec_k: usize,
+        #[arg(long, default_value_t = 1200)]
+        expert_cache: usize,
+        #[arg(long)]
+        prewarm: bool,
+        #[arg(long, default_value_t = 0.0)]
+        temperature: f32,
+        #[arg(long, default_value_t = 1.0)]
+        top_p: f32,
+        #[arg(long, default_value_t = 0)]
+        top_k: usize,
+        #[arg(long, default_value_t = 0.0)]
+        min_p: f32,
+        #[arg(long, default_value_t = 0.0)]
+        presence_penalty: f32,
+        #[arg(long, default_value_t = 1.0)]
+        repetition_penalty: f32,
+        #[arg(long, default_value_t = 42)]
+        seed: u64,
+        #[arg(long)]
+        image: Option<PathBuf>,
+    },
+    /// Mede velocidade (TTFT, tok/s, p95) e VRAM real no motor Rust + CUDA
+    Bench {
+        bundle: PathBuf,
+        #[arg(long, default_value_t = 2048)]
+        length: usize,
+        #[arg(long, default_value_t = 256)]
+        tokens: usize,
+        #[arg(long, default_value_t = 3)]
+        warmups: usize,
+        #[arg(long, default_value_t = 10)]
+        repeats: usize,
+        #[arg(long)]
+        verify: bool,
+        #[arg(long)]
+        no_graph: bool,
+        #[arg(long, default_value_t = 0)]
+        spec_k: usize,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Inicia servidor HTTP compatível com Ollama (/api/chat, /api/generate, /api/tags) e OpenAI (/v1/chat/completions)
+    Serve {
+        /// Caminho do pacote .wmap (opcional se `--models-dir` for informado)
+        bundle: Option<PathBuf>,
+        /// Diretório contendo múltiplos pacotes `.wmap` para servir sob demanda (troca automática pelo campo `model`)
+        #[arg(long)]
+        models_dir: Option<PathBuf>,
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+        #[arg(long, default_value_t = 11434)]
+        port: u16,
+        #[arg(long, default_value_t = 4096)]
+        max_seq: usize,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        verify: bool,
+        #[arg(long, default_value_t = 0)]
+        spec_k: usize,
+        #[arg(long, default_value_t = 1200)]
+        expert_cache: usize,
+        #[arg(long)]
+        prewarm: bool,
+        /// Chave de API opcional (exige `Authorization: Bearer <chave>` ou `X-API-Key` em `/api/*` e `/v1/*`)
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Limite máximo de requisições simultâneas na fila antes de retornar HTTP 503
+        #[arg(long, default_value_t = 8)]
+        max_queue: usize,
+    },
+}
+
+fn median(mut xs: Vec<f64>) -> f64 {
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let n = xs.len();
+    if n % 2 == 1 {
+        xs[n / 2]
+    } else {
+        0.5 * (xs[n / 2 - 1] + xs[n / 2])
+    }
+}
+
+fn percentile(mut xs: Vec<f64>, p: f64) -> f64 {
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let idx = ((p / 100.0) * (xs.len().saturating_sub(1) as f64)).round() as usize;
+    xs[idx.min(xs.len() - 1)]
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Command::Compile {
+            source,
+            dest,
+            model_id,
+            revision,
+            license,
+        } => {
+            let stats = wmap_format::compiler::compile_model(
+                &source,
+                &dest,
+                model_id.as_deref(),
+                revision.as_deref(),
+                license.as_deref(),
+            )?;
+            let red = 100.0 * (1.0 - stats.stored_bytes as f64 / stats.original_bytes.max(1) as f64);
+            let gbps = (stats.original_bytes as f64 / (1024.0 * 1024.0 * 1024.0)) / stats.elapsed_seconds.max(1e-6);
+            println!("Compilação WMap concluída com sucesso:");
+            println!("  destino   : {}", dest.display());
+            println!("  shards    : {}", stats.shards);
+            println!("  tensores  : {} ({} comprimidos WXE1)", stats.tensors, stats.compressed_tensors);
+            println!(
+                "  tamanho   : {:.2} MiB (original {:.2} MiB, redução {:.2}%)",
+                stats.stored_bytes as f64 / (1024.0 * 1024.0),
+                stats.original_bytes as f64 / (1024.0 * 1024.0),
+                red
+            );
+            println!("  tempo     : {:.2}s ({:.2} GiB/s)", stats.elapsed_seconds, gbps);
+        }
+        Command::Verify { bundle } => {
+            let (shards, bytes, secs) = wmap_format::compiler::verify_or_restore(&bundle, None)?;
+            let gbps = (bytes as f64 / (1024.0 * 1024.0 * 1024.0)) / secs.max(1e-6);
+            println!(
+                "VERIFICAÇÃO SHA-256 OK: {} shard(s), {:.2} MiB validados bit a bit em {:.2}s ({:.2} GiB/s)",
+                shards,
+                bytes as f64 / (1024.0 * 1024.0),
+                secs,
+                gbps
+            );
+        }
+        Command::Restore { bundle, dest } => {
+            let (shards, bytes, secs) = wmap_format::compiler::verify_or_restore(&bundle, Some(&dest))?;
+            println!(
+                "RESTAURAÇÃO SHA-256 OK: {} shard(s), {:.2} MiB restaurados em {} ({:.2}s)",
+                shards,
+                bytes as f64 / (1024.0 * 1024.0),
+                dest.display(),
+                secs
+            );
+        }
+        Command::Inspect { bundle } => {
+            let b = WmapBundle::open(&bundle)?;
+            let orig = b.total_original_bytes();
+            let stored = b.total_stored_bytes();
+            let red = 100.0 * (1.0 - stored as f64 / orig.max(1) as f64);
+            println!("Pacote: {}", bundle.display());
+            println!("  model_id : {:?}", b.model_id);
+            println!("  revision : {:?}", b.revision);
+            println!("  shards   : {}", b.shards.len());
+            println!("  tensores : {}", b.tensors.len());
+            println!("  recursos : {}", b.resources.len());
+            println!(
+                "  tamanho  : {:.2} MiB (original {:.2} MiB, redução {:.2}%)",
+                stored as f64 / (1024.0 * 1024.0),
+                orig as f64 / (1024.0 * 1024.0),
+                red
+            );
+        }
+        Command::Run {
+            bundle,
+            prompt,
+            tokens,
+            max_seq,
+            verify,
+            no_graph,
+            no_stop_eos,
+            print_ids,
+            spec_k,
+            expert_cache,
+            prewarm,
+            temperature,
+            top_p,
+            top_k,
+            min_p,
+            presence_penalty,
+            repetition_penalty,
+            seed,
+            image,
+        } => {
+            let sampling = wmap_model::SamplingParams {
+                temperature,
+                top_p,
+                top_k,
+                min_p,
+                presence_penalty,
+                repetition_penalty,
+                seed,
+            };
+            if wmap_model::detect_model_type(&bundle)? == "qwen4_moe" {
+                let model = wmap_model::qwen4::Qwen4WmapModel::load(&bundle, max_seq, expert_cache, verify)?;
+                if prewarm {
+                    let _ = model.prewarm_ram()?;
+                }
+                let (free, total) = model.eng.mem_info()?;
+                eprintln!(
+                    "[wmap-qwen4] GPU: {} (sm_{}{}) | carga: {:.2}s | denso VRAM: {:.1} MiB | cache MoE: {} slots | mtp_k={} | temp={} | livre: {:.1}/{:.1} MiB",
+                    model.eng.device_name,
+                    model.eng.cc.0,
+                    model.eng.cc.1,
+                    model.load_seconds,
+                    model.dense_vram_bytes as f64 / (1024.0 * 1024.0),
+                    expert_cache,
+                    spec_k,
+                    temperature,
+                    free as f64 / (1024.0 * 1024.0),
+                    total as f64 / (1024.0 * 1024.0),
+                );
+                let mut prompt_ids: Vec<u32> = Vec::new();
+                let mut vis_embeds: Vec<Vec<u16>> = Vec::new();
+                let mut img_grids: Vec<(usize, usize)> = Vec::new();
+                if let Some(img_path) = &image {
+                    let raw = std::fs::read(img_path)?;
+                    let (embeds, gh, gw) = model.encode_image_bytes_with_grid(&raw)?;
+                    let prefix_enc = model
+                        .tokenizer
+                        .encode("<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>user\n", false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(prefix_enc.get_ids());
+                    prompt_ids.push(wmap_model::qwen4_vision::VISION_START_TOKEN_ID);
+                    prompt_ids.extend(std::iter::repeat(wmap_model::qwen4_vision::IMAGE_PAD_TOKEN_ID).take(embeds.len()));
+                    prompt_ids.push(wmap_model::qwen4_vision::VISION_END_TOKEN_ID);
+                    let suffix_str = format!("{}<|im_end|>\n<|im_start|>assistant\n<think></think>", prompt);
+                    let suffix_enc = model
+                        .tokenizer
+                        .encode(suffix_str.as_str(), false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(suffix_enc.get_ids());
+                    vis_embeds = embeds;
+                    img_grids.push((gh, gw));
+                } else {
+                    let enc = model
+                        .tokenizer
+                        .encode(prompt.as_str(), false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(enc.get_ids());
+                }
+                let mut acc: Vec<u32> = Vec::new();
+                let mut printed = 0usize;
+                let ve = if vis_embeds.is_empty() { None } else { Some(vis_embeds.as_slice()) };
+                let res = model.generate_mtp_controlled(
+                    &prompt_ids,
+                    ve,
+                    &img_grids,
+                    tokens,
+                    !no_stop_eos,
+                    spec_k,
+                    &sampling,
+                    None,
+                    |tid| {
+                        acc.push(tid);
+                        if let Ok(s) = model.tokenizer.decode(&acc, true) {
+                            let mut end = s.find('\u{FFFD}').unwrap_or(s.len());
+                            while end > 0 && !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            if end > printed && s.is_char_boundary(printed) {
+                                print!("{}", &s[printed..end]);
+                                let _ = io::stdout().flush();
+                                printed = end;
+                            }
+                        }
+                        true
+                    },
+                )?;
+                println!();
+                let dec_toks = res.generated_ids.len().saturating_sub(1);
+                let tps = if res.decode_seconds > 0.0 {
+                    dec_toks as f64 / res.decode_seconds
+                } else {
+                    0.0
+                };
+                let (hits, misses, hr, ram_hits, cold_ms, dma_ms) = model.expert_cache_stats();
+                eprintln!(
+                    "[wmap-qwen4] prompt={} tok | gerados={} tok | TTFT={:.2} ms | decode={:.2} tok/s | mtp={}/{} | MoE cache={}/{} ({:.1}% hit, ram_hits={}, cold={:.0}ms, dma={:.0}ms)",
+                    prompt_ids.len(),
+                    res.generated_ids.len(),
+                    res.prefill_seconds * 1000.0,
+                    tps,
+                    res.spec_accepted,
+                    res.spec_proposed,
+                    hits,
+                    hits + misses,
+                    hr * 100.0,
+                    ram_hits,
+                    cold_ms,
+                    dma_ms,
+                );
+                if print_ids {
+                    println!("IDS={:?}", res.generated_ids);
+                }
+                return Ok(());
+            }
+            let model = Qwen3WmapModel::load(&bundle, max_seq, verify, !no_graph)?;
+            let (free, total) = model.eng.mem_info()?;
+            eprintln!(
+                "[wmap-rust] GPU: {} (sm_{}{}) | carga: {:.2}s | pesos VRAM: {:.1} MiB | KV: {:.1} MiB | livre: {:.1}/{:.1} MiB | graph={} | spec_k={}",
+                model.eng.device_name,
+                model.eng.cc.0,
+                model.eng.cc.1,
+                model.load_seconds,
+                model.weight_vram_bytes as f64 / (1024.0 * 1024.0),
+                model.kv.nbytes() as f64 / (1024.0 * 1024.0),
+                free as f64 / (1024.0 * 1024.0),
+                total as f64 / (1024.0 * 1024.0),
+                !no_graph,
+                spec_k
+            );
+            let enc = model
+                .tokenizer
+                .encode(prompt.as_str(), false)
+                .map_err(|e| anyhow!("{}", e))?;
+            let mut acc: Vec<u32> = Vec::new();
+            let mut printed = 0usize;
+            let res = model.generate_with_sampling(enc.get_ids(), tokens, !no_stop_eos, spec_k, &sampling, |tid| {
+                acc.push(tid);
+                if let Ok(s) = model.tokenizer.decode(&acc, true) {
+                    let mut end = s.find('\u{FFFD}').unwrap_or(s.len());
+                    while end > 0 && !s.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    if end > printed && s.is_char_boundary(printed) {
+                        print!("{}", &s[printed..end]);
+                        let _ = io::stdout().flush();
+                        printed = end;
+                    }
+                }
+            })?;
+            println!();
+            let dec_toks = res.generated_ids.len().saturating_sub(1);
+            let tps = if res.decode_seconds > 0.0 {
+                dec_toks as f64 / res.decode_seconds
+            } else {
+                0.0
+            };
+            eprintln!(
+                "[wmap-rust] prompt={} tok | gerados={} tok | TTFT={:.2} ms | decode={:.2} tok/s | spec={}/{}",
+                enc.get_ids().len(),
+                res.generated_ids.len(),
+                res.prefill_seconds * 1000.0,
+                tps,
+                res.spec_accepted,
+                res.spec_proposed
+            );
+            if print_ids {
+                println!("IDS={:?}", res.generated_ids);
+            }
+        }
+        Command::Bench {
+            bundle,
+            length,
+            tokens,
+            warmups,
+            repeats,
+            verify,
+            no_graph,
+            spec_k,
+            output,
+        } => {
+            let max_seq = length + tokens + 16;
+            let model = Qwen3WmapModel::load(&bundle, max_seq, verify, !no_graph)?;
+            let (free, total) = model.eng.mem_info()?;
+            let rich = "A engenharia de compiladores para redes neurais busca explorar padrões estruturais dos pesos sem alterar a semântica numérica da inferência. Em GPUs modernas, o gargalo durante a decodificação unitária está na largura de banda entre DRAM e multiprocessadores. ";
+            let base = model
+                .tokenizer
+                .encode(rich, false)
+                .map_err(|e| anyhow!("{}", e))?
+                .get_ids()
+                .to_vec();
+            let mut ids = Vec::with_capacity(length);
+            while ids.len() < length {
+                ids.extend_from_slice(&base);
+            }
+            ids.truncate(length);
+
+            for _ in 0..warmups {
+                let _ = model.generate_speculative_greedy(&ids, tokens, false, spec_k, |_| {})?;
+            }
+            let mut pre_ms = Vec::with_capacity(repeats);
+            let mut dec_s = Vec::with_capacity(repeats);
+            let mut all_lats = Vec::with_capacity(repeats * (tokens - 1));
+            let mut last_ids = Vec::new();
+            let mut tot_prop = 0usize;
+            let mut tot_acc = 0usize;
+            for _ in 0..repeats {
+                let r = model.generate_speculative_greedy(&ids, tokens, false, spec_k, |_| {})?;
+                pre_ms.push(r.prefill_seconds * 1000.0);
+                dec_s.push(r.decode_seconds);
+                all_lats.extend_from_slice(&r.token_latencies_ms);
+                tot_prop += r.spec_proposed;
+                tot_acc += r.spec_accepted;
+                last_ids = r.generated_ids;
+            }
+            let ttft_med = median(pre_ms);
+            let dec_med_s = median(dec_s);
+            let decode_tps = (tokens - 1) as f64 / dec_med_s;
+            let prefill_tps = length as f64 / (ttft_med / 1000.0);
+            let p95_ms = percentile(all_lats, 95.0);
+
+            let report = json!({
+                "engine": "wmap-rust-cuda",
+                "bundle": bundle.display().to_string(),
+                "gpu": model.eng.device_name,
+                "cc": [model.eng.cc.0, model.eng.cc.1],
+                "cuda_graph": !no_graph,
+                "spec_k": spec_k,
+                "spec_accepted": tot_acc,
+                "spec_proposed": tot_prop,
+                "load_seconds": model.load_seconds,
+                "weight_vram_bytes": model.weight_vram_bytes,
+                "kv_cache_vram_bytes": model.kv.nbytes(),
+                "free_vram_bytes": free,
+                "total_vram_bytes": total,
+                "length": length,
+                "tokens": tokens,
+                "warmups": warmups,
+                "repeats": repeats,
+                "ttft_median_ms": ttft_med,
+                "prefill_tokens_per_second": prefill_tps,
+                "decode_tokens_per_second": decode_tps,
+                "token_p95_ms": p95_ms,
+                "generated_ids_sample": &last_ids[..last_ids.len().min(32)],
+            });
+            let pretty = serde_json::to_string_pretty(&report)?;
+            println!("{}", pretty);
+            if let Some(out_path) = output {
+                if let Some(parent) = out_path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(out_path, pretty + "\n")?;
+            }
+        }
+        Command::Serve {
+            bundle,
+            models_dir,
+            host,
+            port,
+            max_seq,
+            name,
+            verify,
+            spec_k,
+            expert_cache,
+            prewarm,
+            api_key,
+            max_queue,
+        } => {
+            let srv_cfg = server::ServerConfig {
+                host,
+                port,
+                spec_k,
+                max_seq,
+                expert_cache,
+                prewarm,
+                verify,
+                api_key,
+                max_queue,
+            };
+            let mut catalog: Vec<server::DiscoveredModel> = Vec::new();
+            if let Some(dir) = &models_dir {
+                catalog.extend(server::discover_models_in_dir(dir)?);
+            }
+            let initial_model = if let Some(b_path) = bundle {
+                let model_name = name.unwrap_or_else(|| {
+                    b_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("wmap-model")
+                        .to_string()
+                });
+                let model = wmap_model::AnyWmapModel::load(&b_path, max_seq, verify, true, expert_cache, prewarm)?;
+                let size_bytes = WmapBundle::open(&b_path).map(|b| b.total_stored_bytes()).unwrap_or(0);
+                let family = model.family().to_string();
+                if !catalog.iter().any(|c| c.name == model_name) {
+                    catalog.insert(
+                        0,
+                        server::DiscoveredModel {
+                            name: model_name.clone(),
+                            path: b_path,
+                            size_bytes,
+                            family,
+                        },
+                    );
+                }
+                Some((model_name, model))
+            } else if let Some(first) = catalog.first().cloned() {
+                let model = wmap_model::AnyWmapModel::load(&first.path, max_seq, verify, true, expert_cache, prewarm)?;
+                Some((first.name, model))
+            } else {
+                return Err(anyhow!(
+                    "Informe o caminho de um pacote .wmap ou use `--models-dir <diretorio>`"
+                ));
+            };
+            server::serve_http(initial_model, catalog, srv_cfg).await?;
+        }
+    }
+    Ok(())
+}

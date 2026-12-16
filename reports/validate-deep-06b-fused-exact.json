@@ -1,0 +1,168 @@
+{
+  "status": "passed",
+  "mode": "fused_exact",
+  "model": "data/Qwen3-0.6B",
+  "bundle": "data/artifacts/qwen3-0.6b-bundle.wmap",
+  "forced_steps": 255,
+  "free_tokens": 256,
+  "kv_checkpoints": [
+    0,
+    64,
+    128,
+    255
+  ],
+  "layer_checkpoints": [
+    0,
+    1,
+    63,
+    127,
+    255
+  ],
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4070",
+    "compute_capability": [
+      8,
+      9
+    ],
+    "torch": "2.13.0+cu129",
+    "torch_cuda": "12.9",
+    "cudnn": 92000,
+    "cupy": "14.2.0",
+    "cublas_version": 120903,
+    "cuda_runtime_version": 12090,
+    "cuda_driver_version": 13050,
+    "transformers": "4.57.6",
+    "seed": 42,
+    "deterministic_algorithms": true,
+    "allow_tf32": false,
+    "cublas_workspace_config": ":4096:8",
+    "attn_implementation": "eager",
+    "telemetry": {
+      "gpu_name": "NVIDIA GeForce RTX 4070",
+      "driver_version": "620.73.04",
+      "temperature_c": 46.65,
+      "graphics_clock_mhz": 2490.0,
+      "memory_clock_mhz": 10251.0,
+      "power_draw_w": 8.02,
+      "memory_used_mib": 8935.0,
+      "memory_free_mib": 2988.0,
+      "memory_total_mib": 12282.0
+    }
+  },
+  "checkpoint": {
+    "config.json": "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd",
+    "generation_config.json": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2",
+    "model.safetensors": {
+      "size_bytes": 1503300328,
+      "header_sha256": "399d16f500e925c7e923fe05966c6df6862ab64da60916843119e802f1801bca"
+    }
+  },
+  "native_repeatable": true,
+  "calibrations": {
+    "2048x1024": "mma16",
+    "1024x1024": "w32",
+    "1024x2048": "w16",
+    "3072x1024": "w16",
+    "1024x3072": "w16"
+  },
+  "call_stats": {
+    "replaced_linears": 196,
+    "eligible_fused_exact": 196,
+    "strategies": {
+      "mma16": 28,
+      "w32": 56,
+      "w16": 112
+    },
+    "fused_calls": 599760,
+    "fallback_decode_calls": 0,
+    "prefill_calls": 2352
+  },
+  "checks": {
+    "portugues": {
+      "all_bitwise_equal": true,
+      "input_equal": true,
+      "forced_all_logits_equal": true,
+      "forced_first_diff_step": null,
+      "forced_argmax_equal": true,
+      "forced_kv_equal": true,
+      "forced_layers_equal": true,
+      "free_all_logits_equal": true,
+      "free_first_logit_diff_step": null,
+      "free_tokens_equal": true,
+      "free_first_token_diff_step": null,
+      "free_kv_final_equal": true
+    },
+    "matematica": {
+      "all_bitwise_equal": true,
+      "input_equal": true,
+      "forced_all_logits_equal": true,
+      "forced_first_diff_step": null,
+      "forced_argmax_equal": true,
+      "forced_kv_equal": true,
+      "forced_layers_equal": true,
+      "free_all_logits_equal": true,
+      "free_first_logit_diff_step": null,
+      "free_tokens_equal": true,
+      "free_first_token_diff_step": null,
+      "free_kv_final_equal": true
+    },
+    "codigo": {
+      "all_bitwise_equal": true,
+      "input_equal": true,
+      "forced_all_logits_equal": true,
+      "forced_first_diff_step": null,
+      "forced_argmax_equal": true,
+      "forced_kv_equal": true,
+      "forced_layers_equal": true,
+      "free_all_logits_equal": true,
+      "free_first_logit_diff_step": null,
+      "free_tokens_equal": true,
+      "free_first_token_diff_step": null,
+      "free_kv_final_equal": true
+    },
+    "json": {
+      "all_bitwise_equal": true,
+      "input_equal": true,
+      "forced_all_logits_equal": true,
+      "forced_first_diff_step": null,
+      "forced_argmax_equal": true,
+      "forced_kv_equal": true,
+      "forced_layers_equal": true,
+      "free_all_logits_equal": true,
+      "free_first_logit_diff_step": null,
+      "free_tokens_equal": true,
+      "free_first_token_diff_step": null,
+      "free_kv_final_equal": true
+    },
+    "pouco_repetitivo": {
+      "all_bitwise_equal": true,
+      "input_equal": true,
+      "forced_all_logits_equal": true,
+      "forced_first_diff_step": null,
+      "forced_argmax_equal": true,
+      "forced_kv_equal": true,
+      "forced_layers_equal": true,
+      "free_all_logits_equal": true,
+      "free_first_logit_diff_step": null,
+      "free_tokens_equal": true,
+      "free_first_token_diff_step": null,
+      "free_kv_final_equal": true
+    },
+    "repetitivo": {
+      "all_bitwise_equal": true,
+      "input_equal": true,
+      "forced_all_logits_equal": true,
+      "forced_first_diff_step": null,
+      "forced_argmax_equal": true,
+      "forced_kv_equal": true,
+      "forced_layers_equal": true,
+      "free_all_logits_equal": true,
+      "free_first_logit_diff_step": null,
+      "free_tokens_equal": true,
+      "free_first_token_diff_step": null,
+      "free_kv_final_equal": true
+    }
+  },
+  "first_divergence": null,
+  "first_divergence_diagnosis": null
+}

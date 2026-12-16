@@ -1,0 +1,149 @@
+{
+  "modes": {
+    "native": {
+      "mode": "native",
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "environment": {
+        "gpu": "NVIDIA GeForce RTX 4070",
+        "compute_capability": [
+          8,
+          9
+        ],
+        "torch": "2.13.0+cu129",
+        "torch_cuda": "12.9",
+        "cudnn": 92000,
+        "cupy": "14.2.0",
+        "cublas_version": 120903,
+        "cuda_runtime_version": 12090,
+        "cuda_driver_version": 13050,
+        "transformers": "4.57.6",
+        "seed": 42,
+        "deterministic_algorithms": false,
+        "allow_tf32": false,
+        "cublas_workspace_config": ":4096:8",
+        "attn_implementation": "eager",
+        "telemetry": {
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 40.16,
+          "graphics_clock_mhz": 2805.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 24.55,
+          "memory_used_mib": 10108.0,
+          "memory_free_mib": 1815.0,
+          "memory_total_mib": 12282.0
+        }
+      },
+      "torch_allocated_bytes": 8044955136,
+      "torch_reserved_bytes": 8055160832,
+      "torch_allocated_baseline_bytes": 0,
+      "cupy_pool_live_bytes": 0,
+      "cupy_pool_reserved_bytes": 0,
+      "combined_live_delta_bytes": 8044955136,
+      "global_free_before_bytes": 9995288576,
+      "global_free_after_bytes": 1940127744,
+      "replaced_linears": 0,
+      "eligible_fused_exact": 0,
+      "strategies": {}
+    },
+    "fused_opt": {
+      "mode": "fused_opt",
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "environment": {
+        "gpu": "NVIDIA GeForce RTX 4070",
+        "compute_capability": [
+          8,
+          9
+        ],
+        "torch": "2.13.0+cu129",
+        "torch_cuda": "12.9",
+        "cudnn": 92000,
+        "cupy": "14.2.0",
+        "cublas_version": 120903,
+        "cuda_runtime_version": 12090,
+        "cuda_driver_version": 13050,
+        "transformers": "4.57.6",
+        "seed": 42,
+        "deterministic_algorithms": false,
+        "allow_tf32": false,
+        "cublas_workspace_config": ":4096:8",
+        "attn_implementation": "eager",
+        "telemetry": {
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 42.61,
+          "graphics_clock_mhz": 2490.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 23.61,
+          "memory_used_mib": 8557.0,
+          "memory_free_mib": 3365.0,
+          "memory_total_mib": 12282.0
+        }
+      },
+      "torch_allocated_bytes": 811877888,
+      "torch_reserved_bytes": 840957952,
+      "torch_allocated_baseline_bytes": 0,
+      "cupy_pool_live_bytes": 5175782912,
+      "cupy_pool_reserved_bytes": 5175782912,
+      "combined_live_delta_bytes": 5987660800,
+      "global_free_before_bytes": 9995485184,
+      "global_free_after_bytes": 3527999488,
+      "replaced_linears": 252,
+      "eligible_fused_exact": 252,
+      "strategies": {
+        "w16": 216,
+        "w32": 36
+      }
+    },
+    "fused_opt_tied": {
+      "mode": "fused_opt_tied",
+      "gpu": "NVIDIA GeForce RTX 4070",
+      "environment": {
+        "gpu": "NVIDIA GeForce RTX 4070",
+        "compute_capability": [
+          8,
+          9
+        ],
+        "torch": "2.13.0+cu129",
+        "torch_cuda": "12.9",
+        "cudnn": 92000,
+        "cupy": "14.2.0",
+        "cublas_version": 120903,
+        "cuda_runtime_version": 12090,
+        "cuda_driver_version": 13050,
+        "transformers": "4.57.6",
+        "seed": 42,
+        "deterministic_algorithms": false,
+        "allow_tf32": false,
+        "cublas_workspace_config": ":4096:8",
+        "attn_implementation": "eager",
+        "telemetry": {
+          "gpu_name": "NVIDIA GeForce RTX 4070",
+          "driver_version": "620.73.04",
+          "temperature_c": 43.75,
+          "graphics_clock_mhz": 2490.0,
+          "memory_clock_mhz": 10251.0,
+          "power_draw_w": 23.93,
+          "memory_used_mib": 8846.0,
+          "memory_free_mib": 3077.0,
+          "memory_total_mib": 12282.0
+        }
+      },
+      "torch_allocated_bytes": 33965568,
+      "torch_reserved_bytes": 840957952,
+      "torch_allocated_baseline_bytes": 0,
+      "cupy_pool_live_bytes": 5726575104,
+      "cupy_pool_reserved_bytes": 5736296960,
+      "combined_live_delta_bytes": 5760540672,
+      "global_free_before_bytes": 9922084864,
+      "global_free_after_bytes": 3225616384,
+      "replaced_linears": 253,
+      "eligible_fused_exact": 253,
+      "strategies": {
+        "w16": 217,
+        "w32": 36
+      }
+    }
+  },
+  "scope": "Alocações residentes após carregamento. Exclui contexto CUDA, cache KV e outros processos. Memória global pode sofrer interferência."
+}
