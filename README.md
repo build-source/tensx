@@ -76,7 +76,7 @@ engine/                       # Motor nativo e compilador em Rust + CUDA C++
     ├── wmap-model/           # Executores Qwen3 + Qwen4-35B-A3B (MoE LRU, DeltaNet, MTP, QSA, Vision, Sampling)
     │   └── src/{lib.rs,qwen4.rs,qwen4_mtp.rs,qwen4_vision.rs,sampling.rs}
     └── wmap-cli/             # Binário único `wmap` (compile, verify, restore, inspect, run, bench, serve)
-        └── src/{main.rs,server.rs,storage.rs,chat_ui.html}
+        └── src/{main.rs,server.rs,storage.rs,hub.rs,chat_ui.html}
 install.sh                    # Instalador global a partir do código-fonte (+ systemd user)
 scripts/install-release.sh    # Instalador 1-linha para Linux x86_64 direto das GitHub Releases (`curl | sh`)
 Dockerfile                    # Container multi-stage CUDA 12.6 standalone (zero Python)
@@ -100,8 +100,8 @@ curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/inst
 
 ### Ubuntu / Debian / Mint / Pop!\_OS (`.deb`)
 ```bash
-curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.1.0_amd64.deb
-sudo apt install ./wmap_1.1.0_amd64.deb
+curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.2.0_amd64.deb
+sudo apt install ./wmap_1.2.0_amd64.deb
 wmap --version
 ```
 
