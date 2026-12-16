@@ -19,6 +19,7 @@ futures-util.workspace = true
 tokio-stream.workspace = true
 base64.workspace = true
 rusqlite.workspace = true
+reqwest.workspace = true
 wmap-format = { path = "../wmap-format" }
 wmap-cuda = { path = "../wmap-cuda" }
 wmap-model = { path = "../wmap-model" }

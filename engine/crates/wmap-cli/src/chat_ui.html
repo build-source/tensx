@@ -187,6 +187,12 @@
           </button>
           <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-80 rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
         </div>
+
+        <button id="open-models-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-secondary/50 text-on-surface-variant hover:text-secondary text-[12px] font-medium transition-all shrink-0" title="Baixar ou gerenciar modelos .wmap do Hugging Face">
+          <span class="material-symbols-outlined text-[16px]">cloud_download</span>
+          <span class="hidden md:inline">Modelos</span>
+          <span id="models-dl-badge" class="hidden px-1.5 py-0.5 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] animate-pulse"></span>
+        </button>
       </div>
 
       <!-- Right Controls -->
@@ -418,6 +424,83 @@
     <span id="studio-toast-text"></span>
   </div>
 
+  <!-- Models Manager Modal (Hugging Face Download + Local Delete) -->
+  <div id="models-modal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">deployed_code</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[16px] font-semibold text-on-surface leading-tight">Gerenciador de Modelos WMap</h2>
+            <p id="models-dir-label" class="font-mono text-[11px] text-outline truncate mt-0.5">Carregando pasta local...</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="refresh-models-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Atualizar catálogo do Hugging Face">
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+          </button>
+          <button type="button" id="close-models-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Tabs -->
+      <div class="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-outline-variant/40 bg-surface-container-lowest/60">
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-mfilter="all" class="mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/15 border border-primary/40 text-primary">Todos</button>
+          <button type="button" data-mfilter="installed" class="mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">Instalados</button>
+          <button type="button" data-mfilter="available" class="mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">Disponíveis p/ Baixar</button>
+        </div>
+        <span id="models-count-label" class="font-mono text-[11.5px] text-on-surface-variant"></span>
+      </div>
+
+      <!-- Models List -->
+      <div id="models-modal-list" class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <div class="py-12 text-center text-on-surface-variant text-[13px]">Carregando catálogo do Hugging Face...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Model Confirmation Modal -->
+  <div id="delete-model-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-surface-container border border-error/40 shadow-2xl p-5 flex flex-col gap-4" onclick="event.stopPropagation()">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-error/15 border border-error/35 flex items-center justify-center text-error shrink-0">
+          <span class="material-symbols-outlined text-[22px]">delete_forever</span>
+        </div>
+        <div class="min-w-0">
+          <h3 class="text-[15.5px] font-semibold text-on-surface">Excluir modelo local?</h3>
+          <p id="delete-model-summary" class="text-[13px] text-on-surface-variant mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+
+      <div id="delete-model-active-warn" class="hidden px-3 py-2 rounded-xl bg-error/10 border border-error/30 text-[12px] text-error flex items-center gap-2">
+        <span class="material-symbols-outlined text-[16px] shrink-0">warning</span>
+        <span>Este modelo está ativo na GPU e será descarregado da VRAM automaticamente.</span>
+      </div>
+
+      <p class="text-[12px] text-outline leading-relaxed">
+        Os arquivos locais <span class="font-mono">.wmap</span> serão removidos permanentemente do disco. Você poderá baixá-lo novamente do Hugging Face quando quiser.
+      </p>
+
+      <div id="delete-model-error" class="hidden px-3 py-2 rounded-xl bg-error/15 border border-error/40 text-[12px] text-error"></div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" id="cancel-delete-model" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[13px] font-medium text-on-surface transition-colors">
+          Cancelar
+        </button>
+        <button type="button" id="confirm-delete-model" class="px-4 py-2 rounded-xl bg-error hover:bg-error/90 text-surface-container-lowest text-[13px] font-semibold transition-colors flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[16px]">delete</span>
+          <span>Sim, excluir modelo</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Full-Resolution Image Lightbox Modal -->
   <div id="img-lightbox" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 cursor-zoom-out">
     <button type="button" id="lightbox-close" class="absolute top-4 right-4 p-2 rounded-full bg-surface-container-high/90 border border-outline-variant text-on-surface hover:text-primary transition-colors" title="Fechar (Esc)">
@@ -625,7 +708,13 @@
     }
     document.getElementById('img-lightbox').addEventListener('click', closeLightbox);
     document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+        closeDeleteModelModal();
+        closeModelsModal();
+      }
+    });
 
     function normalizeMessageFromServer(m) {
       return {
@@ -1131,7 +1220,331 @@
         });
         modelDropdown.appendChild(opt);
       });
+
+      const sep = document.createElement('div');
+      sep.className = 'my-1 border-t border-outline-variant/50';
+      modelDropdown.appendChild(sep);
+      const manageBtn = document.createElement('button');
+      manageBtn.type = 'button';
+      manageBtn.className = 'flex items-center justify-between gap-2 w-full px-3 py-2 rounded-lg text-left text-secondary hover:bg-secondary/10 transition-colors';
+      manageBtn.innerHTML = `
+        <span class="flex items-center gap-2 text-[12.5px] font-medium">
+          <span class="material-symbols-outlined text-[16px]">cloud_download</span>
+          Baixar / Gerenciar Modelos
+        </span>
+        <span class="material-symbols-outlined text-[15px]">open_in_new</span>
+      `;
+      manageBtn.addEventListener('click', () => {
+        modelDropdown.classList.add('hidden');
+        openModelsModal();
+      });
+      modelDropdown.appendChild(manageBtn);
     }
+
+    // ---------- Models Manager Modal (Hugging Face Download + Safe Delete) ----------
+    const openModelsBtn = document.getElementById('open-models-btn');
+    const modelsModal = document.getElementById('models-modal');
+    const closeModelsModalBtn = document.getElementById('close-models-modal');
+    const refreshModelsBtn = document.getElementById('refresh-models-btn');
+    const modelsModalList = document.getElementById('models-modal-list');
+    const modelsDirLabel = document.getElementById('models-dir-label');
+    const modelsCountLabel = document.getElementById('models-count-label');
+    const modelsDlBadge = document.getElementById('models-dl-badge');
+
+    const deleteModelModal = document.getElementById('delete-model-modal');
+    const deleteModelSummary = document.getElementById('delete-model-summary');
+    const deleteModelActiveWarn = document.getElementById('delete-model-active-warn');
+    const deleteModelError = document.getElementById('delete-model-error');
+    const cancelDeleteModelBtn = document.getElementById('cancel-delete-model');
+    const confirmDeleteModelBtn = document.getElementById('confirm-delete-model');
+
+    let catalogCache = [];
+    let currentModelFilter = 'all';
+    let pendingDeleteModel = null;
+    let dlPollTimer = null;
+
+    function fmtSizeLong(bytes) {
+      if (!bytes || bytes <= 0) return 'Tamanho sob consulta';
+      if (bytes >= 1024 ** 3) return `${(bytes / (1024 ** 3)).toFixed(2)} GiB`;
+      if (bytes >= 1024 ** 2) return `${(bytes / (1024 ** 2)).toFixed(1)} MiB`;
+      return `${(bytes / 1024).toFixed(1)} KiB`;
+    }
+
+    function fmtSpeed(bps) {
+      if (!bps || bps <= 0) return '';
+      if (bps >= 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+      return `${(bps / 1024).toFixed(0)} KB/s`;
+    }
+
+    function updateHeaderDownloadBadge(downloadsMap) {
+      const activeList = Object.values(downloadsMap || {}).filter(d => d.status === 'starting' || d.status === 'downloading');
+      if (activeList.length === 0) {
+        modelsDlBadge.classList.add('hidden');
+        return false;
+      }
+      const d = activeList[0];
+      const pct = d.bytes_total > 0 ? Math.min(99, Math.round((d.bytes_downloaded / d.bytes_total) * 100)) : 0;
+      modelsDlBadge.textContent = d.bytes_total > 0 ? `${pct}%` : 'Baixando...';
+      modelsDlBadge.classList.remove('hidden');
+      return true;
+    }
+
+    async function fetchCatalogAndRender() {
+      try {
+        const res = await fetch('/api/studio/models/catalog');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        modelsDirLabel.textContent = `Pasta local: ${data.models_dir || ''}`;
+        catalogCache = data.models || [];
+        const dlMap = {};
+        catalogCache.forEach(m => { if (m.download) dlMap[m.id] = m.download; });
+        const hasActive = updateHeaderDownloadBadge(dlMap);
+        renderModelsCatalog();
+        if (hasActive) ensureDownloadPolling();
+      } catch (e) {
+        modelsModalList.innerHTML = `<div class="py-10 text-center text-error text-[13px]">Falha ao carregar catálogo: ${escHtml(e.message)}</div>`;
+      }
+    }
+
+    function renderModelsCatalog() {
+      const installedCnt = catalogCache.filter(m => m.installed).length;
+      modelsCountLabel.textContent = `${installedCnt} instalado(s) · ${catalogCache.length} no catálogo`;
+
+      const filtered = catalogCache.filter(m => {
+        if (currentModelFilter === 'installed') return m.installed;
+        if (currentModelFilter === 'available') return !m.installed;
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        modelsModalList.innerHTML = '<div class="py-10 text-center text-on-surface-variant text-[13px]">Nenhum modelo nesta categoria.</div>';
+        return;
+      }
+
+      modelsModalList.innerHTML = '';
+      filtered.forEach(m => {
+        const dl = m.download;
+        const isDl = dl && (dl.status === 'starting' || dl.status === 'downloading');
+        const dlErr = dl && dl.status === 'error' ? dl.error : null;
+        const pct = isDl && dl.bytes_total > 0 ? Math.min(100, Math.round((dl.bytes_downloaded / dl.bytes_total) * 100)) : 0;
+
+        const card = document.createElement('div');
+        card.className = `p-4 rounded-xl border transition-colors flex flex-col gap-3 ${
+          m.active
+            ? 'bg-primary/8 border-primary/40'
+            : 'bg-surface-container-low/90 border-outline-variant/60 hover:border-outline-variant'
+        }`;
+
+        const statusPill = m.active
+          ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 border border-tertiary/40 text-tertiary text-[11px] font-medium"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>Ativo na GPU</span>'
+          : (m.installed
+            ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/12 border border-primary/30 text-primary text-[11px] font-medium">Instalado</span>'
+            : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container-high border border-outline-variant/60 text-on-surface-variant text-[11px]">Hugging Face</span>');
+
+        const capPill = m.vision
+          ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-secondary/12 border border-secondary/30 text-secondary text-[11px] font-medium"><span class="material-symbols-outlined text-[13px]">visibility</span>Visão + Texto</span>'
+          : '<span class="inline-flex items-center px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant text-[11px]">Texto · BF16</span>';
+
+        const sizeStr = fmtSizeLong(m.installed ? m.installed_size_bytes : m.approx_size_bytes);
+
+        card.innerHTML = `
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex flex-col gap-1 min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[14px] font-semibold text-on-surface">${escHtml(m.id)}</span>
+                ${statusPill}
+                ${capPill}
+                <span class="font-mono text-[11.5px] text-outline">${escHtml(sizeStr)}</span>
+              </div>
+              <p class="text-[12.5px] text-on-surface-variant leading-relaxed">${escHtml(m.description || '')}</p>
+              ${m.hf_url ? `<a href="${escHtml(m.hf_url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 font-mono text-[11px] text-secondary/90 hover:text-secondary hover:underline w-fit mt-0.5">${escHtml(m.repo_id || m.hf_url)}<span class="material-symbols-outlined text-[13px]">open_in_new</span></a>` : ''}
+            </div>
+            <div class="flex items-center gap-2 shrink-0 card-actions"></div>
+          </div>
+          ${isDl ? `
+            <div class="flex flex-col gap-1.5 pt-1 border-t border-outline-variant/40">
+              <div class="flex items-center justify-between text-[11.5px] font-mono">
+                <span class="text-secondary truncate max-w-[65%]">${escHtml(dl.current_file || 'Baixando...')} ${dl.files_total > 0 ? `(${dl.files_done}/${dl.files_total})` : ''}</span>
+                <span class="text-on-surface-variant shrink-0">${pct}% · ${escHtml(fmtSizeLong(dl.bytes_downloaded))}${dl.bytes_total > 0 ? ' / ' + escHtml(fmtSizeLong(dl.bytes_total)) : ''} ${fmtSpeed(dl.speed_bps) ? '· ' + escHtml(fmtSpeed(dl.speed_bps)) : ''}</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-surface-container-lowest overflow-hidden border border-outline-variant/40">
+                <div class="h-full bg-gradient-to-r from-primary to-secondary transition-all duration-300" style="width:${Math.max(2, pct)}%"></div>
+              </div>
+            </div>
+          ` : ''}
+          ${dlErr ? `<div class="px-3 py-1.5 rounded-lg bg-error/12 border border-error/30 text-[12px] text-error">${escHtml(dlErr)}</div>` : ''}
+        `;
+
+        const actions = card.querySelector('.card-actions');
+        if (isDl) {
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'px-3 py-1.5 rounded-lg bg-error/15 hover:bg-error/25 border border-error/40 text-error text-[12px] font-medium transition-colors flex items-center gap-1';
+          cancelBtn.innerHTML = '<span class="material-symbols-outlined text-[15px]">stop_circle</span>Cancelar';
+          cancelBtn.addEventListener('click', () => cancelModelDownload(m.id));
+          actions.appendChild(cancelBtn);
+        } else if (m.installed) {
+          const useBtn = document.createElement('button');
+          useBtn.type = 'button';
+          useBtn.className = 'px-3 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[12px] font-medium transition-colors flex items-center gap-1';
+          useBtn.innerHTML = '<span class="material-symbols-outlined text-[15px]">play_arrow</span>Usar';
+          useBtn.addEventListener('click', () => {
+            selectedModel = m.id;
+            renderModelSelector();
+            closeModelsModal();
+            showToast(`Modelo selecionado: ${m.id}`);
+          });
+          actions.appendChild(useBtn);
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-error/15 border border-outline-variant/60 hover:border-error/40 text-on-surface-variant hover:text-error text-[12px] font-medium transition-colors flex items-center gap-1';
+          delBtn.innerHTML = '<span class="material-symbols-outlined text-[15px]">delete</span>Excluir';
+          delBtn.addEventListener('click', () => openDeleteModelModal(m));
+          actions.appendChild(delBtn);
+        } else if (m.repo_id) {
+          const dlBtn = document.createElement('button');
+          dlBtn.type = 'button';
+          dlBtn.className = 'px-3.5 py-1.5 rounded-lg bg-secondary/18 hover:bg-secondary/28 border border-secondary/45 text-secondary text-[12.5px] font-semibold transition-colors flex items-center gap-1.5';
+          dlBtn.innerHTML = '<span class="material-symbols-outlined text-[16px]">cloud_download</span>Baixar do Hugging Face';
+          dlBtn.addEventListener('click', () => startModelDownload(m));
+          actions.appendChild(dlBtn);
+        }
+
+        modelsModalList.appendChild(card);
+      });
+    }
+
+    async function startModelDownload(m) {
+      try {
+        const res = await fetch('/api/studio/models/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repo_id: m.repo_id, local_name: m.id }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        showToast(`Iniciando download de ${m.id} do Hugging Face...`);
+        await fetchCatalogAndRender();
+        ensureDownloadPolling();
+      } catch (e) {
+        showToast(`Erro ao iniciar download: ${e.message}`);
+      }
+    }
+
+    async function cancelModelDownload(id) {
+      try {
+        await fetch(`/api/studio/models/downloads/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+        showToast(`Cancelando download de ${id}...`);
+        setTimeout(fetchCatalogAndRender, 500);
+      } catch {}
+    }
+
+    function ensureDownloadPolling() {
+      if (dlPollTimer) return;
+      dlPollTimer = setInterval(async () => {
+        try {
+          const res = await fetch('/api/studio/models/downloads');
+          if (!res.ok) return;
+          const data = await res.json();
+          const dlMap = data.downloads || {};
+          const stillActive = updateHeaderDownloadBadge(dlMap);
+
+          let justFinished = false;
+          catalogCache.forEach(m => {
+            const prev = m.download?.status;
+            const next = dlMap[m.id]?.status;
+            if ((prev === 'starting' || prev === 'downloading') && next === 'done') {
+              justFinished = true;
+              showToast(`Modelo ${m.id} baixado e pronto para uso!`);
+            }
+            if (dlMap[m.id]) m.download = dlMap[m.id];
+          });
+
+          if (justFinished) {
+            await loadModels();
+            await fetchCatalogAndRender();
+          } else if (!modelsModal.classList.contains('hidden')) {
+            renderModelsCatalog();
+          }
+
+          if (!stillActive) {
+            clearInterval(dlPollTimer);
+            dlPollTimer = null;
+            if (!modelsModal.classList.contains('hidden')) {
+              await fetchCatalogAndRender();
+            }
+          }
+        } catch {}
+      }, 900);
+    }
+
+    function openModelsModal() {
+      modelsModal.classList.remove('hidden');
+      fetchCatalogAndRender();
+    }
+    function closeModelsModal() {
+      modelsModal.classList.add('hidden');
+    }
+
+    function openDeleteModelModal(m) {
+      pendingDeleteModel = m;
+      const sz = fmtSizeLong(m.installed_size_bytes || m.approx_size_bytes);
+      deleteModelSummary.innerHTML = `Tem certeza que deseja excluir <span class="font-mono font-semibold text-on-surface">${escHtml(m.id)}</span> (${escHtml(sz)})?`;
+      if (m.active) deleteModelActiveWarn.classList.remove('hidden');
+      else deleteModelActiveWarn.classList.add('hidden');
+      deleteModelError.classList.add('hidden');
+      confirmDeleteModelBtn.disabled = false;
+      confirmDeleteModelBtn.querySelector('span:last-child').textContent = 'Sim, excluir modelo';
+      deleteModelModal.classList.remove('hidden');
+    }
+    function closeDeleteModelModal() {
+      deleteModelModal.classList.add('hidden');
+      pendingDeleteModel = null;
+    }
+
+    confirmDeleteModelBtn.addEventListener('click', async () => {
+      if (!pendingDeleteModel) return;
+      const target = pendingDeleteModel;
+      confirmDeleteModelBtn.disabled = true;
+      confirmDeleteModelBtn.querySelector('span:last-child').textContent = 'Excluindo...';
+      deleteModelError.classList.add('hidden');
+      try {
+        const res = await fetch(`/api/studio/models/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        closeDeleteModelModal();
+        showToast(`Modelo ${target.id} excluído do disco.`);
+        await loadModels();
+        await fetchCatalogAndRender();
+        pollTelemetry();
+      } catch (e) {
+        deleteModelError.textContent = e.message;
+        deleteModelError.classList.remove('hidden');
+        confirmDeleteModelBtn.disabled = false;
+        confirmDeleteModelBtn.querySelector('span:last-child').textContent = 'Sim, excluir modelo';
+      }
+    });
+
+    openModelsBtn.addEventListener('click', openModelsModal);
+    closeModelsModalBtn.addEventListener('click', closeModelsModal);
+    modelsModal.addEventListener('click', closeModelsModal);
+    refreshModelsBtn.addEventListener('click', fetchCatalogAndRender);
+    cancelDeleteModelBtn.addEventListener('click', closeDeleteModelModal);
+    deleteModelModal.addEventListener('click', closeDeleteModelModal);
+
+    document.querySelectorAll('.mfilter-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentModelFilter = btn.dataset.mfilter || 'all';
+        document.querySelectorAll('.mfilter-btn').forEach(b => {
+          const active = b === btn;
+          b.className = active
+            ? 'mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/15 border border-primary/40 text-primary'
+            : 'mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface';
+        });
+        renderModelsCatalog();
+      });
+    });
 
     modelBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1302,12 +1715,19 @@
         try { health = await healthSettled.value.json(); } catch {}
       }
       availableModels = tags.models || [];
-      if (health.active_model) {
+      const stillExists = availableModels.some(m => m.name === selectedModel);
+      if (health.active_model && availableModels.some(m => m.name === health.active_model)) {
         selectedModel = health.active_model;
-      } else if (availableModels[0]) {
+      } else if (!stillExists && availableModels[0]) {
         selectedModel = availableModels[0].name;
+      } else if (availableModels.length === 0) {
+        selectedModel = '';
       }
       if (availableModels.length > 0) {
+        renderModelSelector();
+      } else if (health.status === 'ok') {
+        selectedModelNameEl.textContent = 'Nenhum modelo';
+        selectedModelTagEl.textContent = 'Baixar';
         renderModelSelector();
       } else {
         selectedModelNameEl.textContent = 'Offline';

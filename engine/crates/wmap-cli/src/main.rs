@@ -1,5 +1,6 @@
 //! Binário único WMap em Rust + CUDA (`inspect`, `run`, `bench`, `serve`).
 
+mod hub;
 mod server;
 mod storage;
 
@@ -507,6 +508,16 @@ async fn main() -> Result<()> {
             max_queue,
             db_path,
         } => {
+            let effective_models_dir = models_dir
+                .clone()
+                .or_else(|| bundle.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())))
+                .unwrap_or_else(|| {
+                    storage::default_db_path()
+                        .parent()
+                        .map(|p| p.join("models"))
+                        .unwrap_or_else(|| PathBuf::from("models"))
+                });
+            let _ = std::fs::create_dir_all(&effective_models_dir);
             let srv_cfg = server::ServerConfig {
                 host,
                 port,
@@ -518,10 +529,11 @@ async fn main() -> Result<()> {
                 api_key,
                 max_queue,
                 db_path,
+                models_dir: effective_models_dir.clone(),
             };
             let mut catalog: Vec<server::DiscoveredModel> = Vec::new();
-            if let Some(dir) = &models_dir {
-                catalog.extend(server::discover_models_in_dir(dir)?);
+            if let Ok(found) = server::discover_models_in_dir(&effective_models_dir) {
+                catalog.extend(found);
             }
             let initial_model = if let Some(b_path) = bundle {
                 let model_name = name.unwrap_or_else(|| {
@@ -550,9 +562,11 @@ async fn main() -> Result<()> {
                 let model = wmap_model::AnyWmapModel::load(&first.path, max_seq, verify, true, expert_cache, prewarm)?;
                 Some((first.name, model))
             } else {
-                return Err(anyhow!(
-                    "Informe o caminho de um pacote .wmap ou use `--models-dir <diretorio>`"
-                ));
+                eprintln!(
+                    "[wmap-server] Nenhum modelo .wmap encontrado em {} — abra o WMap Studio para baixar do Hugging Face.",
+                    effective_models_dir.display()
+                );
+                None
             };
             server::serve_http(initial_model, catalog, srv_cfg).await?;
         }

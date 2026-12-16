@@ -4,6 +4,10 @@
 //! autenticação opcional (`--api-key`), shutdown gracioso (`SIGINT`/`SIGTERM`), multi-modelo sob demanda (`--models-dir`)
 //! e Chat Web multimodal com botão Parar embutido em `GET /`.
 
+use crate::hub::{
+    download_hf_model, fetch_remote_catalog, safe_delete_model_path, sanitize_model_name,
+    DownloadManager,
+};
 use crate::storage::{default_db_path, StudioDb, UpsertConversationInput};
 use anyhow::{anyhow, bail, Result};
 use axum::body::Bytes;
@@ -12,7 +16,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, options, post};
+use axum::routing::{delete, get, options, post};
 use axum::{Json, Router};
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
@@ -22,7 +26,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
@@ -46,6 +50,7 @@ pub struct ServerConfig {
     pub api_key: Option<String>,
     pub max_queue: usize,
     pub db_path: Option<PathBuf>,
+    pub models_dir: PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -110,45 +115,72 @@ pub struct ServerMetrics {
 
 pub struct AppState {
     pub cfg: ServerConfig,
-    pub catalog: BTreeMap<String, DiscoveredModel>,
-    pub default_model: String,
+    pub catalog: RwLock<BTreeMap<String, DiscoveredModel>>,
+    pub default_model: RwLock<String>,
     pub active: Mutex<ActiveModelSlot>,
     pub queue_sem: Arc<Semaphore>,
     pub metrics: ServerMetrics,
     pub db: Arc<StudioDb>,
+    pub downloads: Arc<DownloadManager>,
 }
 
 impl AppState {
+    /// Reescaneia `cfg.models_dir` e atualiza o catálogo dinâmico sem reiniciar o servidor.
+    pub fn rescan_catalog(&self) -> Vec<DiscoveredModel> {
+        let found = discover_models_in_dir(&self.cfg.models_dir).unwrap_or_default();
+        let mut cat = self.catalog.write().unwrap_or_else(|e| e.into_inner());
+        cat.clear();
+        for item in &found {
+            cat.insert(item.name.clone(), item.clone());
+        }
+        let mut def = self.default_model.write().unwrap_or_else(|e| e.into_inner());
+        if def.is_empty() || !cat.contains_key(def.as_str()) {
+            *def = cat.keys().next().cloned().unwrap_or_default();
+        }
+        found
+    }
+
     /// Garante que o modelo solicitado esteja carregado na GPU (fazendo unload + load limpo em modo `--models-dir`).
     fn ensure_model_loaded<'a>(
         &self,
         slot: &'a mut ActiveModelSlot,
         requested: Option<&str>,
     ) -> Result<(&'a AnyWmapModel, String)> {
-        let target = match requested.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(req_name) if self.catalog.contains_key(req_name) => req_name.to_string(),
-            Some(req_name) if self.catalog.len() == 1 => {
-                // Em modo single-model, tolera nomes de cliente (ex.: "qwen4:latest") mantendo o modelo único ativo
-                let _ = req_name;
-                self.default_model.clone()
+        let (target, info_opt) = {
+            let cat = self.catalog.read().unwrap_or_else(|e| e.into_inner());
+            if cat.is_empty() {
+                bail!("Nenhum modelo .wmap instalado. Use o botão 'Modelos' no WMap Studio para baixar do Hugging Face.");
             }
-            Some(req_name) => {
-                bail!(
-                    "Modelo '{}' não encontrado. Disponíveis: {}",
-                    req_name,
-                    self.catalog.keys().cloned().collect::<Vec<_>>().join(", ")
-                );
-            }
-            None => self.default_model.clone(),
+            let def = self.default_model.read().unwrap_or_else(|e| e.into_inner()).clone();
+            let t = match requested.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(req_name) if cat.contains_key(req_name) => req_name.to_string(),
+                Some(req_name) if cat.len() == 1 => {
+                    let _ = req_name;
+                    cat.keys().next().cloned().unwrap_or(def)
+                }
+                Some(req_name) => {
+                    bail!(
+                        "Modelo '{}' não encontrado. Disponíveis: {}",
+                        req_name,
+                        cat.keys().cloned().collect::<Vec<_>>().join(", ")
+                    );
+                }
+                None => {
+                    if !def.is_empty() && cat.contains_key(&def) {
+                        def
+                    } else {
+                        cat.keys().next().cloned().unwrap_or_default()
+                    }
+                }
+            };
+            let info = cat.get(&t).cloned();
+            (t, info)
         };
 
         if slot.model.is_none() || slot.name != target {
             // Libera o modelo anterior ANTES de alocar o próximo para não estourar os 12 GiB de VRAM!
             slot.model = None;
-            let info = self
-                .catalog
-                .get(&target)
-                .ok_or_else(|| anyhow!("Modelo '{}' ausente no catálogo", target))?;
+            let info = info_opt.ok_or_else(|| anyhow!("Modelo '{}' ausente no catálogo", target))?;
             eprintln!("[wmap-server] Carregando modelo '{}' ({})...", info.name, info.path.display());
             let loaded = AnyWmapModel::load(
                 &info.path,
@@ -883,7 +915,13 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
             .unwrap_or((state.cfg.max_seq, Default::default()));
         (slot.name.clone(), ms, mm)
     };
-    let available: Vec<String> = state.catalog.keys().cloned().collect();
+    let available: Vec<String> = state
+        .catalog
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .cloned()
+        .collect();
     let storage_stats = state.db.stats().ok();
     Json(json!({
         "status": "ok",
@@ -1015,6 +1053,216 @@ async fn studio_stats(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
+// ---------- WMap Studio Models Manager (Hugging Face Download + Delete) ----------
+
+async fn studio_models_catalog(State(state): State<Arc<AppState>>) -> Response {
+    state.rescan_catalog();
+    let remote = fetch_remote_catalog().await;
+    let installed_map: BTreeMap<String, DiscoveredModel> = state
+        .catalog
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let active_name = {
+        let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.model.is_some() {
+            slot.name.clone()
+        } else {
+            String::new()
+        }
+    };
+    let downloads = state.downloads.snapshot();
+
+    let mut seen = std::collections::HashSet::new();
+    let mut models_out = Vec::new();
+
+    for entry in remote {
+        seen.insert(entry.id.clone());
+        let local = installed_map.get(&entry.id);
+        let dl = downloads.get(&entry.id).cloned();
+        models_out.push(json!({
+            "id": entry.id,
+            "repo_id": entry.repo_id,
+            "display_name": entry.display_name,
+            "params": entry.params,
+            "family": local.map(|l| l.family.clone()).unwrap_or(entry.family),
+            "vision": entry.vision,
+            "approx_size_bytes": local.map(|l| l.size_bytes).unwrap_or(entry.approx_size_bytes),
+            "installed_size_bytes": local.map(|l| l.size_bytes),
+            "description": entry.description,
+            "hf_url": entry.hf_url,
+            "installed": local.is_some(),
+            "active": local.is_some() && active_name == entry.id,
+            "download": dl
+        }));
+    }
+
+    // Inclui modelos locais personalizados que não estão no catálogo oficial do Hugging Face
+    for (name, local) in installed_map {
+        if seen.contains(&name) {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        let vision = local.family == "qwen4_moe" || lower.contains("qwen4") || lower.contains("vl");
+        let dl = downloads.get(&name).cloned();
+        models_out.push(json!({
+            "id": name,
+            "repo_id": Value::Null,
+            "display_name": name,
+            "params": if vision { "Local · Visão" } else { "Local · BF16" },
+            "family": local.family,
+            "vision": vision,
+            "approx_size_bytes": local.size_bytes,
+            "installed_size_bytes": local.size_bytes,
+            "description": "Modelo .wmap local encontrado na pasta configurada.",
+            "hf_url": Value::Null,
+            "installed": true,
+            "active": active_name == name,
+            "download": dl
+        }));
+    }
+
+    Json(json!({
+        "models_dir": state.cfg.models_dir.display().to_string(),
+        "active_model": active_name,
+        "models": models_out
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct DownloadModelReq {
+    repo_id: String,
+    local_name: Option<String>,
+}
+
+async fn studio_download_model(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<DownloadModelReq>,
+) -> Response {
+    let repo_id = req.repo_id.trim().to_string();
+    let default_name = repo_id
+        .split('/')
+        .last()
+        .unwrap_or("wmap-model")
+        .to_lowercase();
+    let raw_name = req.local_name.unwrap_or(default_name);
+    let local_name = match sanitize_model_name(&raw_name) {
+        Ok(n) => n,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response();
+        }
+    };
+
+    let cancel = match state.downloads.start_job(&local_name, &repo_id) {
+        Ok(c) => c,
+        Err(e) => {
+            return (StatusCode::CONFLICT, Json(json!({ "error": e.to_string() }))).into_response();
+        }
+    };
+
+    let state_bg = Arc::clone(&state);
+    let name_bg = local_name.clone();
+    let repo_bg = repo_id.clone();
+    tokio::spawn(async move {
+        let models_dir = state_bg.cfg.models_dir.clone();
+        let mgr = Arc::clone(&state_bg.downloads);
+        match download_hf_model(models_dir, name_bg.clone(), repo_bg, mgr, cancel).await {
+            Ok(path) => {
+                eprintln!("[wmap-hub] Modelo '{}' baixado com sucesso em {}", name_bg, path.display());
+                state_bg.rescan_catalog();
+            }
+            Err(e) => {
+                eprintln!("[wmap-hub] Download '{}' encerrado: {}", name_bg, e);
+            }
+        }
+    });
+
+    Json(json!({
+        "started": true,
+        "id": local_name,
+        "repo_id": repo_id
+    }))
+    .into_response()
+}
+
+async fn studio_list_downloads(State(state): State<Arc<AppState>>) -> Response {
+    Json(json!({ "downloads": state.downloads.snapshot() })).into_response()
+}
+
+async fn studio_cancel_download(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let ok = state.downloads.cancel(&id);
+    Json(json!({ "cancelled": ok, "id": id })).into_response()
+}
+
+async fn studio_delete_model(
+    State(state): State<Arc<AppState>>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    let clean_name = match sanitize_model_name(&name) {
+        Ok(n) => n,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response();
+        }
+    };
+    if state.downloads.is_active(&clean_name) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Cancele o download em andamento antes de excluir este modelo." })),
+        )
+            .into_response();
+    }
+    if state.metrics.queue_in_flight.load(Ordering::Relaxed) > 0 {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Há uma geração em andamento na GPU. Interrompa ou aguarde antes de excluir." })),
+        )
+            .into_response();
+    }
+
+    let target_path = {
+        let cat = state.catalog.read().unwrap_or_else(|e| e.into_inner());
+        cat.get(&clean_name).map(|d| d.path.clone())
+    };
+    let Some(path) = target_path else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("Modelo '{}' não está instalado.", clean_name) })),
+        )
+            .into_response();
+    };
+
+    // Descarrega o modelo da GPU se ele estiver ativo antes de remover os arquivos mmap do disco
+    {
+        let mut slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.name == clean_name {
+            slot.model = None;
+            slot.name.clear();
+            eprintln!("[wmap-hub] Modelo '{}' descarregado da VRAM para exclusão.", clean_name);
+        }
+    }
+
+    if let Err(e) = safe_delete_model_path(&state.cfg.models_dir, &path) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha ao excluir modelo: {}", e) })),
+        )
+            .into_response();
+    }
+
+    eprintln!("[wmap-hub] Modelo '{}' removido de {}", clean_name, path.display());
+    let remaining = state.rescan_catalog();
+    Json(json!({
+        "deleted": true,
+        "id": clean_name,
+        "remaining_models": remaining.into_iter().map(|m| m.name).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
 async fn metrics_handler(State(state): State<Arc<AppState>>) -> Response {
     let mm = {
         let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -1083,6 +1331,8 @@ async fn metrics_handler(State(state): State<Arc<AppState>>) -> Response {
 async fn api_tags(State(state): State<Arc<AppState>>) -> Json<Value> {
     let models: Vec<TagModel> = state
         .catalog
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
         .values()
         .map(|d| TagModel {
             name: d.name.clone(),
@@ -1139,6 +1389,8 @@ async fn api_show(State(state): State<Arc<AppState>>) -> Json<Value> {
 async fn v1_models(State(state): State<Arc<AppState>>) -> Json<Value> {
     let data: Vec<Value> = state
         .catalog
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
         .values()
         .map(|d| {
             json!({
@@ -1903,9 +2155,6 @@ pub async fn serve_http(
     catalog: Vec<DiscoveredModel>,
     cfg: ServerConfig,
 ) -> Result<()> {
-    if catalog.is_empty() {
-        bail!("Nenhum modelo .wmap disponível para servir");
-    }
     let mut cat_map = BTreeMap::new();
     for item in catalog {
         cat_map.insert(item.name.clone(), item);
@@ -1919,7 +2168,7 @@ pub async fn serve_http(
             },
         ),
         None => {
-            let first = cat_map.keys().next().unwrap().clone();
+            let first = cat_map.keys().next().cloned().unwrap_or_default();
             (
                 first.clone(),
                 ActiveModelSlot {
@@ -1933,7 +2182,11 @@ pub async fn serve_http(
     let addr = format!("{}:{}", cfg.host, cfg.port);
     let auth_label = if cfg.api_key.is_some() { "ativa" } else { "desativada" };
     let spec_k = cfg.spec_k;
-    let model_list = cat_map.keys().cloned().collect::<Vec<_>>().join(", ");
+    let model_list = if cat_map.is_empty() {
+        "(nenhum — baixe via WMap Studio)".to_string()
+    } else {
+        cat_map.keys().cloned().collect::<Vec<_>>().join(", ")
+    };
 
     let db_path = cfg.db_path.clone().unwrap_or_else(default_db_path);
     let db = Arc::new(StudioDb::open(&db_path)?);
@@ -1941,8 +2194,8 @@ pub async fn serve_http(
 
     let state = Arc::new(AppState {
         cfg,
-        catalog: cat_map,
-        default_model,
+        catalog: RwLock::new(cat_map),
+        default_model: RwLock::new(default_model),
         active: Mutex::new(active_slot),
         queue_sem: Arc::new(Semaphore::new(max_queue)),
         metrics: ServerMetrics {
@@ -1954,6 +2207,7 @@ pub async fn serve_http(
             queue_in_flight: AtomicUsize::new(0),
         },
         db,
+        downloads: Arc::new(DownloadManager::default()),
     });
 
     let app = Router::new()
@@ -1974,6 +2228,11 @@ pub async fn serve_http(
         )
         .route("/api/studio/attachments/:id", get(studio_get_attachment))
         .route("/api/studio/stats", get(studio_stats))
+        .route("/api/studio/models/catalog", get(studio_models_catalog))
+        .route("/api/studio/models/download", post(studio_download_model))
+        .route("/api/studio/models/downloads", get(studio_list_downloads))
+        .route("/api/studio/models/downloads/:id/cancel", post(studio_cancel_download))
+        .route("/api/studio/models/:name", delete(studio_delete_model))
         .route("/v1/models", get(v1_models))
         .route("/v1/chat/completions", post(v1_chat_completions))
         .route("/*path", options(|| async { StatusCode::NO_CONTENT }))
