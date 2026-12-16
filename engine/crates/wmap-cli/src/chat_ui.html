@@ -412,6 +412,12 @@
     </div>
   </div>
 
+  <!-- Subtle Toast Notification -->
+  <div id="studio-toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-surface-container-high/95 border border-secondary/40 text-[12.5px] text-on-surface shadow-xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
+    <span class="material-symbols-outlined text-[16px] text-secondary">auto_awesome</span>
+    <span id="studio-toast-text"></span>
+  </div>
+
   <!-- Full-Resolution Image Lightbox Modal -->
   <div id="img-lightbox" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 cursor-zoom-out">
     <button type="button" id="lightbox-close" class="absolute top-4 right-4 p-2 rounded-full bg-surface-container-high/90 border border-outline-variant text-on-surface hover:text-primary transition-colors" title="Fechar (Esc)">
@@ -488,12 +494,48 @@
       return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    function supportsVision(m) {
+      if (!m) return false;
+      const fam = (m.details?.family || '').toLowerCase();
+      const n = (m.name || '').toLowerCase();
+      return fam === 'qwen4_moe' || n.includes('qwen4') || n.includes('vl') || n.includes('vision');
+    }
+
+    function findVisionModel() {
+      return availableModels.find(m => supportsVision(m)) || null;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const box = document.getElementById('studio-toast');
+      const txt = document.getElementById('studio-toast-text');
+      if (!box || !txt) return;
+      txt.textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => box.classList.add('hidden'), 3600);
+    }
+
+    function ensureVisionModelIfNeeded() {
+      const cur = availableModels.find(m => m.name === selectedModel);
+      if (supportsVision(cur)) return true;
+      const vm = findVisionModel();
+      if (vm) {
+        selectedModel = vm.name;
+        renderModelSelector();
+        showToast(`Alternado para ${vm.name} (suporte a imagens/visão)`);
+        return true;
+      }
+      return false;
+    }
+
     function modelBadgeFor(m) {
       const n = (m.name || '').toLowerCase();
-      if (n.includes('35b') || m.details?.family === 'qwen4_moe') return { tag: '35B MoE · BF16', color: 'text-secondary' };
-      if (n.includes('4b')) return { tag: '4B Dense · BF16', color: 'text-tertiary' };
-      if (n.includes('0.6b')) return { tag: '0.6B Ultra-Fast', color: 'text-primary' };
-      return { tag: 'BF16 Lossless', color: 'text-tertiary' };
+      const vis = supportsVision(m);
+      if (n.includes('35b') || vis) return { tag: '35B MoE · Visão', color: 'text-secondary', vision: true };
+      if (n.includes('4b')) return { tag: '4B · Texto', color: 'text-tertiary', vision: false };
+      if (n.includes('0.6b')) return { tag: '0.6B · Texto', color: 'text-primary', vision: false };
+      return { tag: 'BF16 · Texto', color: 'text-tertiary', vision: false };
     }
 
     // Safe lightweight Markdown + Code Block renderer (zero external deps!)
@@ -1059,7 +1101,12 @@
       const b = modelBadgeFor(cur);
       selectedModelNameEl.textContent = cur.name;
       selectedModelTagEl.textContent = b.tag;
-      welcomeSubtitle.textContent = `${cur.name} · 100% BF16 Sem Perdas · Motor Rust + CUDA local`;
+      welcomeSubtitle.textContent = `${cur.name} · ${b.vision ? 'Multimodal Visão + Texto' : 'Somente Texto'} · 100% BF16 Sem Perdas`;
+
+      const vm = findVisionModel();
+      attachBtn.title = b.vision
+        ? 'Anexar imagem (Vision / OCR)'
+        : (vm ? `Anexar imagem (alterna automaticamente para ${vm.name})` : 'Modelo atual não suporta imagens');
 
       modelDropdown.innerHTML = '';
       availableModels.forEach(m => {
@@ -1072,7 +1119,10 @@
         }`;
         opt.innerHTML = `
           <span class="font-mono text-[12.5px] truncate">${escHtml(m.name)}</span>
-          <span class="text-[11px] font-medium ${mb.color} shrink-0">${mb.tag}</span>
+          <span class="inline-flex items-center gap-1 text-[11px] font-medium ${mb.color} shrink-0">
+            ${mb.vision ? '<span class="material-symbols-outlined text-[13px]">visibility</span>' : ''}
+            ${mb.tag}
+          </span>
         `;
         opt.addEventListener('click', () => {
           selectedModel = m.name;
@@ -1092,6 +1142,7 @@
     // ---------- Image Attachment (Click, Paste & Drag-Drop) ----------
     function handleImageFile(file) {
       if (!file || !file.type.startsWith('image/')) return;
+      ensureVisionModelIfNeeded();
       const reader = new FileReader();
       reader.onload = () => {
         const dataUrl = reader.result;
@@ -1346,6 +1397,12 @@
           }
         }
         apiMessages.push(o);
+      }
+
+      // Se a conversa contém imagem (nova ou salva no SQLite) e o usuário estava num modelo só-texto, alterna para o modelo com Visão
+      const hasAnyImage = apiMessages.some(m => Array.isArray(m.images) && m.images.length > 0);
+      if (hasAnyImage) {
+        ensureVisionModelIfNeeded();
       }
 
       activeAbort = new AbortController();
