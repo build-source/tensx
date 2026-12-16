@@ -105,8 +105,8 @@ curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/inst
 
 **Opção B — Pacote `.deb` (Ubuntu, Debian, Linux Mint, Pop!\_OS — inclui ícone e janela desktop `WMap Studio` no menu de aplicativos):**
 ```bash
-curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.3.1_amd64.deb
-sudo apt install ./wmap_1.3.1_amd64.deb
+curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.3.2_amd64.deb
+sudo apt install ./wmap_1.3.2_amd64.deb
 wmap --version
 ```
 *(Depois de instalar o `.deb`, basta clicar em **WMap Studio** no menu de aplicativos do Linux — ou rodar `wmap-studio` — para abrir em uma janela dedicada! E o endereço `http://127.0.0.1:11434/` continua acessível simultaneamente no navegador e nas APIs Ollama/OpenAI.)*
@@ -118,7 +118,7 @@ wmap --version
 ### 2. Instalar no Windows (x86\_64)
 
 **Opção A — Instalador gráfico `.exe` (Next → Next → Instalar, cria atalho `WMap Studio` + opção de iniciar com o Windows):**
-- Baixe **`wmap-setup-1.3.1-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
+- Baixe **`wmap-setup-1.3.2-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
 - Já inclui opção de adicionar `wmap` ao `PATH`, criar atalho **WMap Studio** no Menu Iniciar / Área de Trabalho e iniciar automaticamente com o Windows.
 
 **Opção B — Comando único no PowerShell (instala, adiciona ao `PATH` e cria o atalho `WMap Studio`):**
