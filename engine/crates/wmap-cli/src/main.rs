@@ -722,6 +722,12 @@ async fn launch_studio_window(
 
 fn open_studio_ui(url: &str, prefer_browser: bool) {
     let app_arg = format!("--app={}", url);
+    let profile_dir = storage::default_db_path()
+        .parent()
+        .map(|p| p.join("studio-profile"))
+        .unwrap_or_else(|| PathBuf::from("studio-profile"));
+    let _ = std::fs::create_dir_all(&profile_dir);
+    let profile_arg = format!("--user-data-dir={}", profile_dir.display());
 
     #[cfg(windows)]
     {
@@ -743,7 +749,13 @@ fn open_studio_ui(url: &str, prefer_browser: bool) {
             for bin in &candidates {
                 if bin.is_file() {
                     if std::process::Command::new(bin)
-                        .args([app_arg.as_str(), "--window-size=1360,860", "--no-first-run"])
+                        .args([
+                            app_arg.as_str(),
+                            profile_arg.as_str(),
+                            "--window-size=1360,860",
+                            "--no-first-run",
+                            "--no-default-browser-check",
+                        ])
                         .stdin(std::process::Stdio::null())
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
@@ -756,7 +768,13 @@ fn open_studio_ui(url: &str, prefer_browser: bool) {
             }
             for bin in ["msedge.exe", "chrome.exe", "brave.exe"] {
                 if std::process::Command::new(bin)
-                    .args([app_arg.as_str(), "--window-size=1360,860", "--no-first-run"])
+                    .args([
+                        app_arg.as_str(),
+                        profile_arg.as_str(),
+                        "--window-size=1360,860",
+                        "--no-first-run",
+                        "--no-default-browser-check",
+                    ])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
@@ -790,9 +808,12 @@ fn open_studio_ui(url: &str, prefer_browser: bool) {
                 if std::process::Command::new(bin)
                     .args([
                         app_arg.as_str(),
-                        "--class=WMapStudio",
+                        profile_arg.as_str(),
+                        "--class=wmap-studio",
+                        "--name=wmap-studio",
                         "--window-size=1360,860",
                         "--no-first-run",
+                        "--no-default-browser-check",
                     ])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
