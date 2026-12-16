@@ -1377,32 +1377,47 @@
       if (temp > 0) { opts.top_p = topP; opts.top_k = 20; }
       if (stopSequences.length > 0) { opts.stop = stopSequences; }
 
-      // Monta payload limpo para /api/chat (reidrata imagens salvas no SQLite se o usuário continuar a conversa após F5)
+      // Se a ÚLTIMA mensagem enviada agora traz uma imagem, garante modelo com Visão;
+      // se o usuário escolheu manualmente um modelo só-texto (Qwen3) e enviou texto em uma conversa que teve imagem antes,
+      // respeita o modelo escolhido e omite os pixels antigos do payload (mantendo as imagens intactas no chat/SQLite).
+      const historyMsgs = conv.messages.slice(0, -1);
+      const lastUserMsg = historyMsgs[historyMsgs.length - 1];
+      const latestHasImage = !!(lastUserMsg && (
+        (lastUserMsg.images && lastUserMsg.images.length > 0) ||
+        (Array.isArray(lastUserMsg.attachments) && lastUserMsg.attachments.length > 0)
+      ));
+      if (latestHasImage) {
+        ensureVisionModelIfNeeded();
+      }
+      const curModelObj = availableModels.find(m => m.name === selectedModel);
+      const modelCanSee = supportsVision(curModelObj);
+
+      // Monta payload limpo para /api/chat (reidrata imagens do SQLite apenas quando o modelo ativo suporta Visão)
       const apiMessages = [];
-      for (const m of conv.messages.slice(0, -1)) {
-        const o = { role: m.role, content: m.content };
-        if (m.images && m.images.length) {
-          o.images = m.images;
-        } else if (Array.isArray(m.attachments) && m.attachments.length > 0) {
-          const loaded = [];
-          for (const att of m.attachments) {
-            if (att.url) {
-              const b64 = await attachmentUrlToBase64(att.url);
-              if (b64) loaded.push(b64);
+      for (const m of historyMsgs) {
+        let contentText = m.content || '';
+        const o = { role: m.role, content: contentText };
+        if (modelCanSee) {
+          if (m.images && m.images.length) {
+            o.images = m.images;
+          } else if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+            const loaded = [];
+            for (const att of m.attachments) {
+              if (att.url) {
+                const b64 = await attachmentUrlToBase64(att.url);
+                if (b64) loaded.push(b64);
+              }
+            }
+            if (loaded.length > 0) {
+              m.images = loaded;
+              o.images = loaded;
             }
           }
-          if (loaded.length > 0) {
-            m.images = loaded;
-            o.images = loaded;
-          }
+        } else if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+          const names = m.attachments.map(a => a.filename || 'imagem').join(', ');
+          o.content = `[Imagem anexada anteriormente: ${names}]\n${contentText}`;
         }
         apiMessages.push(o);
-      }
-
-      // Se a conversa contém imagem (nova ou salva no SQLite) e o usuário estava num modelo só-texto, alterna para o modelo com Visão
-      const hasAnyImage = apiMessages.some(m => Array.isArray(m.images) && m.images.length > 0);
-      if (hasAnyImage) {
-        ensureVisionModelIfNeeded();
       }
 
       activeAbort = new AbortController();
