@@ -78,7 +78,8 @@ engine/                       # Motor nativo e compilador em Rust + CUDA C++
     └── wmap-cli/             # Binário único `wmap` (compile, verify, restore, inspect, run, bench, serve)
         └── src/{main.rs,server.rs,storage.rs,hub.rs,chat_ui.html}
 install.sh                    # Instalador global a partir do código-fonte (+ systemd user)
-scripts/install-release.sh    # Instalador 1-linha para Linux x86_64 direto das GitHub Releases (`curl | sh`)
+scripts/install-release.sh    # Instalador 1-linha Linux x86_64 direto das Releases (`curl | sh`, suporta `--autostart`)
+scripts/install-release.ps1   # Instalador 1-linha Windows x86_64 direto das Releases (`irm | iex`, suporta início automático)
 Dockerfile                    # Container multi-stage CUDA 12.6 standalone (zero Python)
 scripts/package_release.sh    # Empacotador portátil Linux x86_64 (`dist/wmap-linux-x86_64-cuda12.tar.gz`)
 src/wmap/                     # Ferramentas Python/PyTorch de pesquisa, sonda de redução e validação P0/P2
@@ -89,35 +90,99 @@ docs/                         # Especificação técnica do formato `.wmap` v1
 
 ---
 
-## Instalação Rápida (Binários Prontos — Zero Compilação)
+## Instalação Rápida (Linux & Windows — Sem Baixar o Código)
 
-Baixe direto das **[GitHub Releases](https://github.com/build-source/wmap/releases)** — binário único em Rust com SQLite local e **WMap Studio** embutidos:
+Não precisa clonar o repositório, nem instalar Rust ou Python. O binário único **`wmap`** já vem com o **motor Rust + CUDA**, o **WMap Studio** (interface web), o banco **SQLite local** e o **Gerenciador de Modelos do Hugging Face** embutidos.
 
-### Linux (1 linha — estilo Ollama, qualquer distro)
+> **Pré-requisito de GPU:** placa NVIDIA com driver atualizado + bibliotecas CUDA 12 (`libcublas.so.12` / `libnvrtc.so.12` no Linux ou `cublas64_12.dll` / `nvrtc64_120_0.dll` no Windows).
+
+### 1. Instalar no Linux
+
+**Opção A — Comando único (qualquer distro Linux x86\_64, estilo Ollama):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh
 ```
 
-### Ubuntu / Debian / Mint / Pop!\_OS (`.deb`)
+**Opção B — Pacote `.deb` (Ubuntu, Debian, Linux Mint, Pop!\_OS):**
 ```bash
 curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.2.0_amd64.deb
 sudo apt install ./wmap_1.2.0_amd64.deb
 wmap --version
 ```
 
-### Linux portátil (`.tar.gz`) e Windows (`.zip`)
-- **Linux x86\_64:** baixe `wmap-linux-x86_64.tar.gz`, extraia e rode `./wmap serve ...`
-- **Windows x86\_64:** baixe `wmap-windows-x86_64.zip`, extraia e rode `.\wmap.exe serve ...`
+**Opção C — Download manual (`.tar.gz`):** baixe `wmap-linux-x86_64.tar.gz` nas [GitHub Releases](https://github.com/build-source/wmap/releases), extraia e execute `./wmap serve`.
 
 ---
 
-## Guia Rápido de Uso
+### 2. Instalar no Windows (x86\_64)
+
+**Opção A — Comando único no PowerShell (instala e configura o `PATH` automaticamente):**
+```powershell
+irm https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.ps1 | iex
+```
+
+**Opção B — Download manual (`.zip`):** baixe `wmap-windows-x86_64.zip` nas [GitHub Releases](https://github.com/build-source/wmap/releases), extraia a pasta e execute `.\wmap.exe serve`.
+
+---
+
+### 3. Como Iniciar e Usar (Linux e Windows)
+
+1. **Inicie o servidor** no terminal / PowerShell:
+   ```bash
+   wmap serve
+   ```
+   *(Opcional: para usar uma pasta específica de modelos, rode `wmap serve --models-dir ./meus-modelos --port 11434`.)*
+2. **Abra o WMap Studio no navegador:**
+   - Acesse **http://127.0.0.1:11434/**
+3. **Baixe seus modelos com 1 clique:**
+   - Clique no botão **Modelos** no topo da tela para ver o catálogo do Hugging Face (`qwen3-0.6b-wmap`, `qwen3-4b-wmap`, `qwen4-35b-a3b-wmap`), acompanhar o download em tempo real ou excluir modelos locais com confirmação segura.
+   - Assim que o download termina, o modelo já aparece automaticamente no seletor e nas APIs Ollama/OpenAI sem reiniciar o servidor!
+
+---
+
+### 4. Iniciar Automaticamente junto com o Sistema (Opcional)
+
+#### No Linux (`systemd --user` — 1 comando)
+- **Se ainda vai instalar** (instala o `wmap` e já ativa o serviço automático):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh -s -- --autostart
+  ```
+- **Se já instalou via `.deb`** (apenas cria e ativa o serviço `wmap.service`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh -s -- --only-autostart
+  ```
+- **Comandos úteis no Linux:**
+  ```bash
+  systemctl --user status wmap          # ver status
+  journalctl --user -u wmap -f          # ver logs ao vivo
+  systemctl --user restart wmap         # reiniciar
+  systemctl --user disable --now wmap   # desativar início automático
+  ```
+  *(Opcional para manter ativo antes mesmo do login gráfico: `sudo loginctl enable-linger "$USER"`.)*
+
+#### No Windows (Agendador de Tarefas via PowerShell — 1 comando)
+- **Instalar já com início automático ao fazer login no Windows** (roda em segundo plano, sem janela preta aberta):
+  ```powershell
+  $env:WMAP_AUTOSTART=1; irm https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.ps1 | iex
+  ```
+- **Comandos úteis no Windows (PowerShell):**
+  ```powershell
+  Get-ScheduledTask -TaskName WMapServer                         # ver status
+  Stop-ScheduledTask -TaskName WMapServer                        # parar agora
+  Start-ScheduledTask -TaskName WMapServer                       # iniciar agora
+  Unregister-ScheduledTask -TaskName WMapServer -Confirm:$false  # desativar início automático
+  ```
+
+---
+
+## Guia para Desenvolvedores (Compilar do Código-Fonte)
 
 ### 1. Compilar do código-fonte e instalar `wmap` + serviço `systemd`
 Requisitos: Rust (`cargo`), driver NVIDIA CUDA e bibliotecas `libnvrtc.so.12` / `libcublas.so.12` (detectadas automaticamente em `.venv-cuda` ou no sistema).
 
 ```bash
-cd /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo
+git clone https://github.com/build-source/wmap.git
+cd wmap
 cd engine && cargo build --release && cd ..
 
 # Instala ~/.local/bin/wmap (funciona de qualquer pasta!) e ~/.config/systemd/user/wmap.service
@@ -162,8 +227,8 @@ Após rodar `./install.sh`, você pode chamar `wmap` de **qualquer diretório** 
 
 ```bash
 # Produção multi-modelo com Qwen4-35B-A3B carregado na largada + troca sob demanda (--models-dir)
-wmap serve /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts/qwen4-35b-a3b-wmap \
-  --models-dir /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts \
+wmap serve ./models/qwen4-35b-a3b-wmap \
+  --models-dir ./models \
   --port 11434 --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
 
 # Ou com autenticação obrigatória (Bearer / X-API-Key):
