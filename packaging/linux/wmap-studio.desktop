@@ -10,4 +10,4 @@ Terminal=false
 Categories=Development;
 Keywords=AI;LLM;Qwen;Ollama;CUDA;WMap;Chat;Vision;
 StartupNotify=true
-StartupWMClass=wmap-studio
+StartupWMClass=chrome-127.0.0.1__-Default
