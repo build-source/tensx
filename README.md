@@ -103,12 +103,13 @@ Não precisa clonar o repositório, nem instalar Rust ou Python. O binário úni
 curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh
 ```
 
-**Opção B — Pacote `.deb` (Ubuntu, Debian, Linux Mint, Pop!\_OS):**
+**Opção B — Pacote `.deb` (Ubuntu, Debian, Linux Mint, Pop!\_OS — inclui ícone e janela desktop `WMap Studio` no menu de aplicativos):**
 ```bash
-curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.2.0_amd64.deb
-sudo apt install ./wmap_1.2.0_amd64.deb
+curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.3.0_amd64.deb
+sudo apt install ./wmap_1.3.0_amd64.deb
 wmap --version
 ```
+*(Depois de instalar o `.deb`, basta clicar em **WMap Studio** no menu de aplicativos do Linux — ou rodar `wmap-studio` — para abrir em uma janela dedicada! E o endereço `http://127.0.0.1:11434/` continua acessível simultaneamente no navegador e nas APIs Ollama/OpenAI.)*
 
 **Opção C — Download manual (`.tar.gz`):** baixe `wmap-linux-x86_64.tar.gz` nas [GitHub Releases](https://github.com/build-source/wmap/releases), extraia e execute `./wmap serve`.
 
@@ -116,25 +117,37 @@ wmap --version
 
 ### 2. Instalar no Windows (x86\_64)
 
-**Opção A — Comando único no PowerShell (instala e configura o `PATH` automaticamente):**
+**Opção A — Instalador gráfico `.exe` (Next → Next → Instalar, cria atalho `WMap Studio` + opção de iniciar com o Windows):**
+- Baixe **`wmap-setup-1.3.0-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
+- Já inclui opção de adicionar `wmap` ao `PATH`, criar atalho **WMap Studio** no Menu Iniciar / Área de Trabalho e iniciar automaticamente com o Windows.
+
+**Opção B — Comando único no PowerShell (instala, adiciona ao `PATH` e cria o atalho `WMap Studio`):**
 ```powershell
 irm https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.ps1 | iex
 ```
 
-**Opção B — Download manual (`.zip`):** baixe `wmap-windows-x86_64.zip` nas [GitHub Releases](https://github.com/build-source/wmap/releases), extraia a pasta e execute `.\wmap.exe serve`.
+**Opção C — Download portátil (`.zip`):** baixe `wmap-windows-x86_64.zip` nas [GitHub Releases](https://github.com/build-source/wmap/releases), extraia e rode `wmap.exe studio` (janela) ou `wmap.exe serve` (terminal).
 
 ---
 
-### 3. Como Iniciar e Usar (Linux e Windows)
+### 3. Como Iniciar e Usar — Janela Desktop, Terminal ou Navegador (Linux & Windows)
 
-1. **Inicie o servidor** no terminal / PowerShell:
+Você escolhe como abrir — todos compartilham o mesmo servidor, GPU e banco SQLite local:
+1. **Como Janela Desktop (sem barra de endereço):**
+   - **Ícone do sistema:** clique em **WMap Studio** no Menu de Aplicativos (Linux `.deb`) ou Menu Iniciar / Área de Trabalho (Windows `.exe` / PowerShell);
+   - **Ou pela linha de comando (Linux e Windows):**
+     ```bash
+     wmap studio
+     ```
+     *(Se o servidor ainda não estiver ativo, `wmap studio` sobe o motor em segundo plano automaticamente e abre a janela!)*
+2. **Pelo Terminal / PowerShell (modo servidor):**
    ```bash
    wmap serve
    ```
    *(Opcional: para usar uma pasta específica de modelos, rode `wmap serve --models-dir ./meus-modelos --port 11434`.)*
-2. **Abra o WMap Studio no navegador:**
-   - Acesse **http://127.0.0.1:11434/**
-3. **Baixe seus modelos com 1 clique:**
+3. **Pelo Navegador (quando quiser):**
+   - Abra **http://127.0.0.1:11434/** em qualquer navegador.
+4. **Baixe seus modelos com 1 clique:**
    - Clique no botão **Modelos** no topo da tela para ver o catálogo do Hugging Face (`qwen3-0.6b-wmap`, `qwen3-4b-wmap`, `qwen4-35b-a3b-wmap`), acompanhar o download em tempo real ou excluir modelos locais com confirmação segura.
    - Assim que o download termina, o modelo já aparece automaticamente no seletor e nas APIs Ollama/OpenAI sem reiniciar o servidor!
 

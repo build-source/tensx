@@ -131,6 +131,23 @@ enum Command {
         #[arg(long)]
         db_path: Option<PathBuf>,
     },
+    /// Abre o WMap Studio como janela desktop dedicada (inicia o servidor em segundo plano se necessário)
+    Studio {
+        /// Diretório contendo pacotes `.wmap`
+        #[arg(long)]
+        models_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = 11434)]
+        port: u16,
+        #[arg(long, default_value_t = 4096)]
+        max_seq: usize,
+        #[arg(long, default_value_t = 1)]
+        spec_k: usize,
+        #[arg(long, default_value_t = 1220)]
+        expert_cache: usize,
+        /// Apenas abre no navegador padrão em vez de janela dedicada (--app)
+        #[arg(long)]
+        browser: bool,
+    },
 }
 
 fn median(mut xs: Vec<f64>) -> f64 {
@@ -570,6 +587,228 @@ async fn main() -> Result<()> {
             };
             server::serve_http(initial_model, catalog, srv_cfg).await?;
         }
+        Command::Studio {
+            models_dir,
+            port,
+            max_seq,
+            spec_k,
+            expert_cache,
+            browser,
+        } => {
+            launch_studio_window(models_dir, port, max_seq, spec_k, expert_cache, browser).await?;
+        }
     }
     Ok(())
+}
+
+async fn is_server_healthy(port: u16) -> bool {
+    let url = format!("http://127.0.0.1:{}/health", port);
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(900))
+        .build()
+    else {
+        return false;
+    };
+    matches!(client.get(&url).send().await, Ok(r) if r.status().is_success())
+}
+
+async fn launch_studio_window(
+    models_dir: Option<PathBuf>,
+    port: u16,
+    max_seq: usize,
+    spec_k: usize,
+    expert_cache: usize,
+    prefer_browser: bool,
+) -> Result<()> {
+    let url = format!("http://127.0.0.1:{}/", port);
+    if !is_server_healthy(port).await {
+        let effective_models_dir = models_dir.unwrap_or_else(|| {
+            storage::default_db_path()
+                .parent()
+                .map(|p| p.join("models"))
+                .unwrap_or_else(|| PathBuf::from("models"))
+        });
+        let _ = std::fs::create_dir_all(&effective_models_dir);
+
+        let log_path = storage::default_db_path()
+            .parent()
+            .map(|p| p.join("wmap-studio.log"))
+            .unwrap_or_else(|| PathBuf::from("wmap-studio.log"));
+        if let Some(parent) = log_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let mut started_via_systemd = false;
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(out) = std::process::Command::new("systemctl")
+                .args(["--user", "list-unit-files", "wmap.service"])
+                .output()
+            {
+                if String::from_utf8_lossy(&out.stdout).contains("wmap.service") {
+                    if let Ok(st) = std::process::Command::new("systemctl")
+                        .args(["--user", "start", "wmap.service"])
+                        .status()
+                    {
+                        started_via_systemd = st.success();
+                    }
+                }
+            }
+        }
+
+        if !started_via_systemd {
+            let exe = std::env::current_exe()?;
+            let log_out = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)
+                .ok();
+            let log_err = log_out.as_ref().and_then(|f| f.try_clone().ok());
+
+            let mut cmd = std::process::Command::new(exe);
+            cmd.args([
+                "serve",
+                "--models-dir",
+                &effective_models_dir.display().to_string(),
+                "--port",
+                &port.to_string(),
+                "--max-seq",
+                &max_seq.to_string(),
+                "--expert-cache",
+                &expert_cache.to_string(),
+                "--prewarm",
+                "--spec-k",
+                &spec_k.to_string(),
+                "--max-queue",
+                "8",
+            ])
+            .stdin(std::process::Stdio::null());
+
+            if let Some(f) = log_out {
+                cmd.stdout(std::process::Stdio::from(f));
+            } else {
+                cmd.stdout(std::process::Stdio::null());
+            }
+            if let Some(f) = log_err {
+                cmd.stderr(std::process::Stdio::from(f));
+            } else {
+                cmd.stderr(std::process::Stdio::null());
+            }
+
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                const DETACHED_PROCESS: u32 = 0x0000_0008;
+                cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+            }
+
+            let _ = cmd.spawn()?;
+        }
+
+        // Aguarda o servidor responder (até ~25s)
+        for _ in 0..50 {
+            if is_server_healthy(port).await {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    }
+
+    open_studio_ui(&url, prefer_browser);
+    println!("WMap Studio aberto em {}", url);
+    Ok(())
+}
+
+fn open_studio_ui(url: &str, prefer_browser: bool) {
+    let app_arg = format!("--app={}", url);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        if !prefer_browser {
+            let mut candidates: Vec<PathBuf> = vec![
+                PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+                PathBuf::from(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+                PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                PathBuf::from(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
+                PathBuf::from(r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe"),
+            ];
+            if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                candidates.push(PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe"));
+                candidates.push(PathBuf::from(&local).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"));
+            }
+            for bin in &candidates {
+                if bin.is_file() {
+                    if std::process::Command::new(bin)
+                        .args([app_arg.as_str(), "--window-size=1360,860", "--no-first-run"])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .is_ok()
+                    {
+                        return;
+                    }
+                }
+            }
+            for bin in ["msedge.exe", "chrome.exe", "brave.exe"] {
+                if std::process::Command::new(bin)
+                    .args([app_arg.as_str(), "--window-size=1360,860", "--no-first-run"])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .is_ok()
+                {
+                    return;
+                }
+            }
+        }
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+
+    #[cfg(not(windows))]
+    {
+        if !prefer_browser {
+            for bin in [
+                "google-chrome",
+                "google-chrome-stable",
+                "chromium",
+                "chromium-browser",
+                "brave-browser",
+                "microsoft-edge",
+                "microsoft-edge-stable",
+                "vivaldi",
+                "vivaldi-stable",
+            ] {
+                if std::process::Command::new(bin)
+                    .args([
+                        app_arg.as_str(),
+                        "--class=WMapStudio",
+                        "--window-size=1360,860",
+                        "--no-first-run",
+                    ])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .is_ok()
+                {
+                    return;
+                }
+            }
+        }
+        let _ = std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
 }

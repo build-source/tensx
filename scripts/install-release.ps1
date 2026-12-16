@@ -48,8 +48,28 @@ try {
 
     $ExeDest = Join-Path $InstallDir "wmap.exe"
     Copy-Item (Join-Path $TmpDir "wmap-windows-x86_64\wmap.exe") $ExeDest -Force
+    Copy-Item (Join-Path $TmpDir "wmap-windows-x86_64\wmap-studio.vbs") (Join-Path $InstallDir "wmap-studio.vbs") -Force -ErrorAction SilentlyContinue
+    Copy-Item (Join-Path $TmpDir "wmap-windows-x86_64\wmap-server-bg.vbs") (Join-Path $InstallDir "wmap-server-bg.vbs") -Force -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $TmpDir "wmap-windows-x86_64\LICENSE") (Join-Path $InstallDir "LICENSE") -Force -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $TmpDir "wmap-windows-x86_64\GUIA_DE_USO.md") (Join-Path $InstallDir "GUIA_DE_USO.md") -Force -ErrorAction SilentlyContinue
+
+    # Cria atalho "WMap Studio" no Menu Iniciar do Windows (abre como janela desktop)
+    try {
+        $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+        $Wsh = New-Object -ComObject WScript.Shell
+        $Shortcut = $Wsh.CreateShortcut((Join-Path $StartMenuDir "WMap Studio.lnk"))
+        $VbsPath = Join-Path $InstallDir "wmap-studio.vbs"
+        if (Test-Path $VbsPath) {
+            $Shortcut.TargetPath = "$env:SystemRoot\System32\wscript.exe"
+            $Shortcut.Arguments = "`"$VbsPath`""
+        } else {
+            $Shortcut.TargetPath = $ExeDest
+            $Shortcut.Arguments = "studio"
+        }
+        $Shortcut.WorkingDirectory = $InstallDir
+        $Shortcut.Description = "Abrir WMap Studio (janela desktop)"
+        $Shortcut.Save()
+    } catch {}
 
     # Adiciona ao PATH do usuário (persistente + sessão atual)
     $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -85,9 +105,11 @@ try {
     } else {
         Write-Host ""
         Write-Host "Como começar agora (abra um novo PowerShell se necessário):" -ForegroundColor Cyan
-        Write-Host "  1. Inicie o servidor + WMap Studio:"
+        Write-Host "  1. Abrir em janela desktop (sobe o servidor automaticamente):"
+        Write-Host "     wmap studio"
+        Write-Host "     (ou clique em 'WMap Studio' no Menu Iniciar!)"
+        Write-Host "  2. Ou rodar no terminal e abrir http://127.0.0.1:$Port/ :"
         Write-Host "     wmap serve"
-        Write-Host "  2. Abra no navegador: http://127.0.0.1:$Port/"
         Write-Host "  3. Clique em 'Modelos' no topo para baixar modelos .wmap direto do Hugging Face!"
     }
 } finally {

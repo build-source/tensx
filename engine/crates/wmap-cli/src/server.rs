@@ -37,6 +37,7 @@ use wmap_model::qwen4_vision::{
 use wmap_model::{AnyWmapModel, SamplingParams};
 
 const CHAT_UI_HTML: &str = include_str!("chat_ui.html");
+const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-studio.svg");
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -867,7 +868,12 @@ async fn auth_middleware(
         return next.run(req).await;
     };
     let path = req.uri().path();
-    if req.method() == Method::OPTIONS || path == "/" || path == "/health" {
+    if req.method() == Method::OPTIONS
+        || path == "/"
+        || path == "/health"
+        || path == "/icon.svg"
+        || path == "/manifest.json"
+    {
         return next.run(req).await;
     }
     let bearer_ok = req
@@ -890,6 +896,44 @@ async fn auth_middleware(
         )
             .into_response()
     }
+}
+
+async fn icon_svg_handler() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        STUDIO_ICON_SVG,
+    )
+        .into_response()
+}
+
+async fn manifest_json_handler() -> Response {
+    let body = json!({
+        "name": "WMap Studio",
+        "short_name": "WMap Studio",
+        "description": "Motor nativo Rust + CUDA BF16 sem perdas e Chat Web Multimodal",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#10141a",
+        "theme_color": "#10141a",
+        "icons": [
+            {
+                "src": "/icon.svg",
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable"
+            }
+        ]
+    });
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/manifest+json; charset=utf-8")],
+        body.to_string(),
+    )
+        .into_response()
 }
 
 /// Rota raiz `GET /`: navegador recebe Chat Web embutido; clientes Ollama/curl recebem "Ollama is running".
@@ -2212,6 +2256,8 @@ pub async fn serve_http(
 
     let app = Router::new()
         .route("/", get(root_handler))
+        .route("/icon.svg", get(icon_svg_handler))
+        .route("/manifest.json", get(manifest_json_handler))
         .route("/health", get(health_handler))
         .route("/metrics", get(metrics_handler))
         .route("/api/tags", get(api_tags))

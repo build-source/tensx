@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+# Lançador de janela desktop do WMap Studio (usa `wmap studio` embutido)
+set -eu
+
+if command -v wmap >/dev/null 2>&1; then
+  exec wmap studio "$@"
+elif [ -x "/usr/bin/wmap" ]; then
+  exec /usr/bin/wmap studio "$@"
+elif [ -x "$HOME/.local/bin/wmap" ]; then
+  exec "$HOME/.local/bin/wmap" studio "$@"
+else
+  echo "Erro: executável 'wmap' não encontrado." >&2
+  exit 1
+fi
