@@ -2297,17 +2297,19 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmap-cli"
-version = "1.3.2"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
  "clap",
  "futures-util",
+ "hex",
  "reqwest",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-stream",
  "wmap-cuda",
@@ -2317,7 +2319,7 @@ dependencies = [
 
 [[package]]
 name = "wmap-cuda"
-version = "1.3.2"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -2328,7 +2330,7 @@ dependencies = [
 
 [[package]]
 name = "wmap-format"
-version = "1.3.2"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -2341,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "wmap-model"
-version = "1.3.2"
+version = "1.4.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

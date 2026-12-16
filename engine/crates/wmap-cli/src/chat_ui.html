@@ -106,11 +106,19 @@
             <span class="material-symbols-outlined text-primary text-[18px]" style="font-variation-settings:'FILL' 1;">deployed_code</span>
           </div>
           <div class="flex flex-col">
-            <span class="text-[15px] font-semibold text-on-surface tracking-tight leading-none">WMap Studio</span>
-            <span class="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/20 border border-tertiary/25 text-tertiary text-[10.5px] font-medium w-fit">
-              <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
-              BF16 Lossless
-            </span>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[15px] font-semibold text-on-surface tracking-tight leading-none">WMap Studio</span>
+            </div>
+            <div class="mt-1 flex items-center gap-1.5 flex-wrap">
+              <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-tertiary-container/20 border border-tertiary/25 text-tertiary text-[10.5px] font-medium w-fit">
+                <span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+                BF16 Lossless
+              </span>
+              <button id="studio-version-btn" type="button" class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-container-high hover:bg-primary/15 border border-outline-variant/60 hover:border-primary/40 text-on-surface-variant hover:text-primary font-mono text-[10.5px] transition-colors" title="Versão instalada · clique para verificar atualizações">
+                <span id="studio-version-text">v...</span>
+                <span id="studio-update-dot" class="hidden w-1.5 h-1.5 rounded-full bg-secondary animate-pulse"></span>
+              </button>
+            </div>
           </div>
         </div>
         <button id="collapse-sidebar-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Recolher barra lateral">
@@ -195,6 +203,11 @@
           <span class="material-symbols-outlined text-[16px]">cloud_download</span>
           <span class="hidden md:inline">Modelos</span>
           <span id="models-dl-badge" class="hidden px-1.5 py-0.5 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] animate-pulse"></span>
+        </button>
+
+        <button id="header-update-btn" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/45 text-secondary text-[12px] font-semibold transition-all shrink-0 shadow-[0_0_16px_rgba(83,221,252,0.18)]" title="Nova versão do WMap disponível no GitHub Releases">
+          <span class="material-symbols-outlined text-[16px]">system_update_alt</span>
+          <span id="header-update-label" class="hidden sm:inline">Atualizar</span>
         </button>
       </div>
 
@@ -425,6 +438,80 @@
   <div id="studio-toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-surface-container-high/95 border border-secondary/40 text-[12.5px] text-on-surface shadow-xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
     <span class="material-symbols-outlined text-[16px] text-secondary">auto_awesome</span>
     <span id="studio-toast-text"></span>
+  </div>
+
+  <!-- Update WMap Studio Modal -->
+  <div id="update-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary">
+            <span class="material-symbols-outlined text-[20px]">system_update_alt</span>
+          </div>
+          <div>
+            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight">Atualizações do WMap Studio</h2>
+            <p class="font-mono text-[11px] text-outline mt-0.5">GitHub Releases · build-source/wmap</p>
+          </div>
+        </div>
+        <button type="button" id="close-update-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-4">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/55">
+            <span class="text-[11px] text-outline uppercase tracking-wider">Instalada</span>
+            <div id="upd-cur-ver" class="font-mono text-[16px] font-semibold text-on-surface mt-0.5">v--</div>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/55">
+            <span class="text-[11px] text-outline uppercase tracking-wider">Última Release</span>
+            <div id="upd-latest-ver" class="font-mono text-[16px] font-semibold text-secondary mt-0.5">Verificando...</div>
+          </div>
+        </div>
+
+        <div id="upd-status-banner" class="p-3 rounded-xl bg-surface-container-lowest/90 border border-outline-variant/55 text-[13px] text-on-surface-variant leading-relaxed">
+          Consultando GitHub Releases...
+        </div>
+
+        <!-- Progress area (shown during self-update) -->
+        <div id="upd-progress-wrap" class="hidden flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-low border border-secondary/35">
+          <div class="flex items-center justify-between text-[12px] font-mono">
+            <span id="upd-progress-msg" class="text-secondary truncate">Preparando...</span>
+            <span id="upd-progress-pct" class="text-on-surface-variant shrink-0">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-surface-container-lowest overflow-hidden">
+            <div id="upd-progress-bar" class="h-full bg-gradient-to-r from-primary to-secondary transition-all duration-300" style="width:5%"></div>
+          </div>
+        </div>
+
+        <!-- Root .deb manual command box (shown only when binary is root-owned /usr/bin/wmap) -->
+        <div id="upd-deb-box" class="hidden flex flex-col gap-2 p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/65">
+          <span class="text-[12px] text-on-surface-variant">Instalação de sistema via <span class="font-mono">.deb</span> detectada (<span id="upd-exe-path" class="font-mono text-outline"></span>). Execute no terminal:</span>
+          <div class="flex items-start gap-2">
+            <pre id="upd-deb-cmd" class="flex-1 text-[11.5px] font-mono text-tertiary bg-black/30 p-2.5 rounded-lg overflow-x-auto whitespace-pre-wrap"></pre>
+            <button type="button" id="copy-deb-cmd" class="px-2.5 py-2 rounded-lg bg-surface-container-high hover:bg-primary/20 border border-outline-variant/60 text-[11.5px] text-on-surface shrink-0">Copiar</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-2">
+            <button type="button" id="recheck-update-btn" class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[12.5px] font-medium text-on-surface transition-colors flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">refresh</span>
+              Verificar agora
+            </button>
+            <a id="upd-release-link" href="https://github.com/build-source/wmap/releases" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-[12.5px] text-secondary hover:underline flex items-center gap-1">
+              Ver Release
+              <span class="material-symbols-outlined text-[14px]">open_in_new</span>
+            </a>
+          </div>
+          <button type="button" id="apply-update-btn" class="hidden px-4 py-2 rounded-xl bg-secondary hover:bg-secondary/90 text-surface-container-lowest text-[13px] font-semibold transition-colors items-center gap-1.5">
+            <span class="material-symbols-outlined text-[17px]">download</span>
+            <span>Instalar atualização</span>
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Models Manager Modal (Hugging Face Download + Local Delete) -->
@@ -716,6 +803,7 @@
         closeLightbox();
         closeDeleteModelModal();
         closeModelsModal();
+        closeUpdateModal();
       }
     });
 
@@ -1672,6 +1760,10 @@
           document.getElementById('vram-bar').style.width = `${pct}%`;
           document.getElementById('engine-tag').textContent = `Rust + CUDA · MTP k=${h.spec_k ?? 1}`;
           document.getElementById('uptime-tag').textContent = fmtUptime(h.uptime_seconds);
+          if (h.version) {
+            const vEl = document.getElementById('studio-version-text');
+            if (vEl) vEl.textContent = `v${h.version}`;
+          }
           document.getElementById('stat-queue').textContent = `${h.queue_in_flight ?? 0} / ${h.queue_max ?? 8}`;
           if (h.storage) {
             const st = h.storage;
@@ -1992,11 +2084,213 @@
       await runAssistantTurn(conv);
     });
 
+    // ---------- Version & Self-Update Modal (GitHub Releases) ----------
+    const studioVersionBtn = document.getElementById('studio-version-btn');
+    const studioVersionText = document.getElementById('studio-version-text');
+    const studioUpdateDot = document.getElementById('studio-update-dot');
+    const headerUpdateBtn = document.getElementById('header-update-btn');
+    const headerUpdateLabel = document.getElementById('header-update-label');
+
+    const updateModal = document.getElementById('update-modal');
+    const closeUpdateModalBtn = document.getElementById('close-update-modal');
+    const recheckUpdateBtn = document.getElementById('recheck-update-btn');
+    const applyUpdateBtn = document.getElementById('apply-update-btn');
+    const updCurVer = document.getElementById('upd-cur-ver');
+    const updLatestVer = document.getElementById('upd-latest-ver');
+    const updStatusBanner = document.getElementById('upd-status-banner');
+    const updProgressWrap = document.getElementById('upd-progress-wrap');
+    const updProgressMsg = document.getElementById('upd-progress-msg');
+    const updProgressPct = document.getElementById('upd-progress-pct');
+    const updProgressBar = document.getElementById('upd-progress-bar');
+    const updDebBox = document.getElementById('upd-deb-box');
+    const updExePath = document.getElementById('upd-exe-path');
+    const updDebCmd = document.getElementById('upd-deb-cmd');
+    const copyDebCmdBtn = document.getElementById('copy-deb-cmd');
+    const updReleaseLink = document.getElementById('upd-release-link');
+
+    let latestUpdateInfo = null;
+    let updatePollTimer = null;
+
+    function renderUpdateState(info) {
+      if (!info) return;
+      latestUpdateInfo = info;
+      studioVersionText.textContent = `v${info.current_version}`;
+      updCurVer.textContent = `v${info.current_version}`;
+      updLatestVer.textContent = info.check_error ? 'Erro' : `v${info.latest_version}`;
+      updReleaseLink.href = info.release_url || 'https://github.com/build-source/wmap/releases';
+
+      if (info.check_error) {
+        updStatusBanner.className = 'p-3 rounded-xl bg-error/10 border border-error/35 text-[13px] text-error leading-relaxed';
+        updStatusBanner.textContent = `Não foi possível verificar atualizações agora: ${info.check_error}`;
+        applyUpdateBtn.classList.add('hidden');
+        applyUpdateBtn.classList.remove('flex');
+        updDebBox.classList.add('hidden');
+        return;
+      }
+
+      if (info.update_available) {
+        studioUpdateDot.classList.remove('hidden');
+        headerUpdateBtn.classList.remove('hidden');
+        headerUpdateBtn.classList.add('flex');
+        headerUpdateLabel.textContent = `Atualizar v${info.latest_version}`;
+        updStatusBanner.className = 'p-3 rounded-xl bg-secondary/10 border border-secondary/40 text-[13px] text-on-surface leading-relaxed';
+        updStatusBanner.innerHTML = `Nova versão <span class="font-mono font-semibold text-secondary">v${escHtml(info.latest_version)}</span> disponível nas GitHub Releases (você está na <span class="font-mono">v${escHtml(info.current_version)}</span>).`;
+
+        if (info.can_self_update && info.asset_url) {
+          applyUpdateBtn.classList.remove('hidden');
+          applyUpdateBtn.classList.add('flex');
+          applyUpdateBtn.disabled = false;
+          applyUpdateBtn.querySelector('span:last-child').textContent = `Instalar v${info.latest_version}`;
+          updDebBox.classList.add('hidden');
+        } else {
+          applyUpdateBtn.classList.add('hidden');
+          applyUpdateBtn.classList.remove('flex');
+          updDebBox.classList.remove('hidden');
+          updExePath.textContent = info.exe_path || '/usr/bin/wmap';
+          const debUrl = info.deb_url || `https://github.com/build-source/wmap/releases/latest/download/wmap_${info.latest_version}_amd64.deb`;
+          const debName = debUrl.split('/').pop();
+          updDebCmd.textContent = `curl -fLO ${debUrl}\nsudo apt install ./${debName}`;
+        }
+      } else {
+        studioUpdateDot.classList.add('hidden');
+        headerUpdateBtn.classList.add('hidden');
+        headerUpdateBtn.classList.remove('flex');
+        applyUpdateBtn.classList.add('hidden');
+        applyUpdateBtn.classList.remove('flex');
+        updDebBox.classList.add('hidden');
+        updStatusBanner.className = 'p-3 rounded-xl bg-tertiary/10 border border-tertiary/35 text-[13px] text-tertiary leading-relaxed flex items-center gap-2';
+        updStatusBanner.innerHTML = `<span class="material-symbols-outlined text-[18px]">check_circle</span><span>Você já está na versão mais recente do WMap Studio (<span class="font-mono font-semibold">v${escHtml(info.current_version)}</span>).</span>`;
+      }
+    }
+
+    async function checkForUpdates(force = false, silent = true) {
+      if (!silent) {
+        updLatestVer.textContent = 'Verificando...';
+        updStatusBanner.className = 'p-3 rounded-xl bg-surface-container-lowest/90 border border-outline-variant/55 text-[13px] text-on-surface-variant';
+        updStatusBanner.textContent = 'Consultando GitHub Releases...';
+      }
+      try {
+        const res = await fetch(`/api/studio/update/check${force ? '?force=true' : ''}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        renderUpdateState(data.info);
+        if (data.job && ['downloading', 'verifying', 'installing', 'restarting'].includes(data.job.state)) {
+          startUpdatePolling(data.info?.current_version || '');
+        }
+      } catch (e) {
+        if (!silent) {
+          updStatusBanner.textContent = `Erro ao verificar atualizações: ${e.message}`;
+        }
+      }
+    }
+
+    function startUpdatePolling(oldVersion) {
+      updProgressWrap.classList.remove('hidden');
+      applyUpdateBtn.disabled = true;
+      applyUpdateBtn.querySelector('span:last-child').textContent = 'Atualizando...';
+      if (updatePollTimer) clearInterval(updatePollTimer);
+
+      let sawRestart = false;
+      updatePollTimer = setInterval(async () => {
+        try {
+          const res = await fetch('/api/studio/update/status');
+          if (!res.ok) throw new Error('restarting');
+          const data = await res.json();
+          if (sawRestart && data.current_version && data.current_version !== oldVersion) {
+            clearInterval(updatePollTimer);
+            updatePollTimer = null;
+            updProgressMsg.textContent = `Atualizado para v${data.current_version}! Recarregando...`;
+            updProgressPct.textContent = '100%';
+            updProgressBar.style.width = '100%';
+            setTimeout(() => window.location.reload(), 900);
+            return;
+          }
+          const job = data.job || {};
+          updProgressMsg.textContent = job.message || job.state || 'Atualizando...';
+          if (job.state === 'downloading' && job.bytes_total > 0) {
+            const pct = Math.min(95, Math.round((job.bytes_downloaded / job.bytes_total) * 100));
+            updProgressPct.textContent = `${pct}%`;
+            updProgressBar.style.width = `${Math.max(5, pct)}%`;
+          } else if (job.state === 'verifying') {
+            updProgressPct.textContent = '96%';
+            updProgressBar.style.width = '96%';
+          } else if (job.state === 'installing') {
+            updProgressPct.textContent = '98%';
+            updProgressBar.style.width = '98%';
+          } else if (job.state === 'restarting') {
+            sawRestart = true;
+            updProgressPct.textContent = '99%';
+            updProgressBar.style.width = '99%';
+          } else if (job.state === 'error') {
+            clearInterval(updatePollTimer);
+            updatePollTimer = null;
+            updStatusBanner.className = 'p-3 rounded-xl bg-error/12 border border-error/40 text-[13px] text-error';
+            updStatusBanner.textContent = `Erro ao atualizar: ${job.error || 'falha desconhecida'}`;
+            applyUpdateBtn.disabled = false;
+            applyUpdateBtn.querySelector('span:last-child').textContent = 'Tentar novamente';
+          }
+        } catch {
+          // Conexão cai momentaneamente durante o restart do servidor
+          sawRestart = true;
+          updProgressMsg.textContent = 'Servidor reiniciando na nova versão...';
+          updProgressPct.textContent = '99%';
+          updProgressBar.style.width = '99%';
+        }
+      }, 900);
+    }
+
+    async function applySelfUpdate() {
+      const oldVer = latestUpdateInfo?.current_version || '';
+      applyUpdateBtn.disabled = true;
+      applyUpdateBtn.querySelector('span:last-child').textContent = 'Iniciando...';
+      updProgressWrap.classList.remove('hidden');
+      updProgressMsg.textContent = 'Iniciando download da atualização...';
+      try {
+        const res = await fetch('/api/studio/update/apply', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.started) {
+          startUpdatePolling(oldVer);
+        } else {
+          showToast(data.message || 'Nenhuma atualização pendente.');
+          updProgressWrap.classList.add('hidden');
+          applyUpdateBtn.disabled = false;
+        }
+      } catch (e) {
+        updStatusBanner.className = 'p-3 rounded-xl bg-error/12 border border-error/40 text-[13px] text-error';
+        updStatusBanner.textContent = e.message;
+        updProgressWrap.classList.add('hidden');
+        applyUpdateBtn.disabled = false;
+        applyUpdateBtn.querySelector('span:last-child').textContent = 'Instalar atualização';
+      }
+    }
+
+    function openUpdateModal() {
+      updateModal.classList.remove('hidden');
+      checkForUpdates(true, false);
+    }
+    function closeUpdateModal() {
+      updateModal.classList.add('hidden');
+    }
+
+    studioVersionBtn.addEventListener('click', openUpdateModal);
+    headerUpdateBtn.addEventListener('click', openUpdateModal);
+    closeUpdateModalBtn.addEventListener('click', closeUpdateModal);
+    updateModal.addEventListener('click', closeUpdateModal);
+    recheckUpdateBtn.addEventListener('click', () => checkForUpdates(true, false));
+    applyUpdateBtn.addEventListener('click', applySelfUpdate);
+    copyDebCmdBtn.addEventListener('click', () => {
+      navigator.clipboard?.writeText(updDebCmd.textContent || '');
+      copyDebCmdBtn.textContent = 'Copiado!';
+      setTimeout(() => { copyDebCmdBtn.textContent = 'Copiar'; }, 1500);
+    });
+
     // ---------- Boot ----------
     setThink(false);
     loadConversations();
     loadModels();
     pollTelemetry();
+    checkForUpdates(false, true);
     setInterval(pollTelemetry, 5000);
   </script>
 </body>

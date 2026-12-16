@@ -3,6 +3,7 @@
 mod hub;
 mod server;
 mod storage;
+mod updater;
 
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};

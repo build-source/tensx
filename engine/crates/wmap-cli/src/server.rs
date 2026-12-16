@@ -9,9 +9,10 @@ use crate::hub::{
     DownloadManager,
 };
 use crate::storage::{default_db_path, StudioDb, UpsertConversationInput};
+use crate::updater::{perform_self_update, UpdateManager, CURRENT_VERSION};
 use anyhow::{anyhow, bail, Result};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -123,6 +124,7 @@ pub struct AppState {
     pub metrics: ServerMetrics,
     pub db: Arc<StudioDb>,
     pub downloads: Arc<DownloadManager>,
+    pub updater: Arc<UpdateManager>,
 }
 
 impl AppState {
@@ -969,6 +971,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let storage_stats = state.db.stats().ok();
     Json(json!({
         "status": "ok",
+        "version": CURRENT_VERSION,
         "active_model": active_name,
         "available_models": available,
         "max_seq": max_seq,
@@ -1303,6 +1306,106 @@ async fn studio_delete_model(
         "deleted": true,
         "id": clean_name,
         "remaining_models": remaining.into_iter().map(|m| m.name).collect::<Vec<_>>()
+    }))
+    .into_response()
+}
+
+// ---------- WMap Studio Version & Self-Updater (GitHub Releases) ----------
+
+#[derive(Debug, Deserialize)]
+struct UpdateCheckQuery {
+    #[serde(default)]
+    force: bool,
+}
+
+async fn studio_update_check(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<UpdateCheckQuery>,
+) -> Response {
+    let info = state.updater.check(q.force).await;
+    let job = state.updater.job_status();
+    Json(json!({
+        "info": info,
+        "job": job
+    }))
+    .into_response()
+}
+
+async fn studio_update_status(State(state): State<Arc<AppState>>) -> Response {
+    Json(json!({
+        "current_version": CURRENT_VERSION,
+        "job": state.updater.job_status()
+    }))
+    .into_response()
+}
+
+async fn studio_update_apply(State(state): State<Arc<AppState>>) -> Response {
+    if state.updater.is_busy() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Atualização já está em andamento." })),
+        )
+            .into_response();
+    }
+    if state.metrics.queue_in_flight.load(Ordering::Relaxed) > 0 {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Há uma geração ativa na GPU. Aguarde ou interrompa antes de atualizar." })),
+        )
+            .into_response();
+    }
+
+    let info = state.updater.check(true).await;
+    if let Some(err) = info.check_error {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "error": err })),
+        )
+            .into_response();
+    }
+    if !info.update_available {
+        return Json(json!({
+            "started": false,
+            "message": format!("Você já está na versão mais recente (v{}).", info.current_version)
+        }))
+        .into_response();
+    }
+    if !info.can_self_update {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "Instalação de sistema (.deb em /usr/bin/wmap) requer sudo apt install para atualizar.",
+                "info": info
+            })),
+        )
+            .into_response();
+    }
+
+    let mgr = Arc::clone(&state.updater);
+    let target_ver = info.latest_version.clone();
+    mgr.set_job(|st| {
+        st.state = "downloading".to_string();
+        st.target_version = target_ver.clone();
+        st.bytes_downloaded = 0;
+        st.bytes_total = 0;
+        st.message = format!("Iniciando download da v{}...", target_ver);
+        st.error = None;
+    });
+
+    tokio::spawn(async move {
+        if let Err(e) = perform_self_update(Arc::clone(&mgr), info).await {
+            eprintln!("[wmap-updater] Falha na atualização: {}", e);
+            mgr.set_job(|st| {
+                st.state = "error".to_string();
+                st.error = Some(e.to_string());
+                st.message = "Falha na atualização".to_string();
+            });
+        }
+    });
+
+    Json(json!({
+        "started": true,
+        "target_version": target_ver
     }))
     .into_response()
 }
@@ -2252,6 +2355,7 @@ pub async fn serve_http(
         },
         db,
         downloads: Arc::new(DownloadManager::default()),
+        updater: Arc::new(UpdateManager::default()),
     });
 
     let app = Router::new()
@@ -2279,6 +2383,9 @@ pub async fn serve_http(
         .route("/api/studio/models/downloads", get(studio_list_downloads))
         .route("/api/studio/models/downloads/:id/cancel", post(studio_cancel_download))
         .route("/api/studio/models/:name", delete(studio_delete_model))
+        .route("/api/studio/update/check", get(studio_update_check))
+        .route("/api/studio/update/status", get(studio_update_status))
+        .route("/api/studio/update/apply", post(studio_update_apply))
         .route("/v1/models", get(v1_models))
         .route("/v1/chat/completions", post(v1_chat_completions))
         .route("/*path", options(|| async { StatusCode::NO_CONTENT }))
