@@ -1053,6 +1053,42 @@ impl Wxe1GpuView {
         ];
         unsafe { eng.launch(eng.k_fused_w32_batch, g as u32, 128, &mut params) }
     }
+
+    pub fn matmul_prefill(
+        &self,
+        eng: &CudaEngine,
+        x_ptr: CuDevicePtr,
+        out_ptr: CuDevicePtr,
+        scratch: &DeviceBuf,
+        t: usize,
+    ) -> Result<()> {
+        if t == 1 {
+            return self.matvec(eng, x_ptr, out_ptr);
+        }
+        if t <= 8 {
+            return self.matmul_small_batch(eng, x_ptr, out_ptr, t);
+        }
+        let tiles = (self.rows * self.cols / 256) as i32;
+        let gx = ((tiles + 3) / 4) as u32;
+        let mut p0 = self.common;
+        let mut p1 = self.codes;
+        let mut p2 = self.escapes;
+        let mut p3 = self.table;
+        let mut p4 = self.offsets;
+        let mut sp = scratch.ptr;
+        let mut t_i = tiles;
+        let mut params: [*mut c_void; 7] = [
+            &mut p0 as *mut _ as *mut c_void,
+            &mut p1 as *mut _ as *mut c_void,
+            &mut p2 as *mut _ as *mut c_void,
+            &mut p3 as *mut _ as *mut c_void,
+            &mut p4 as *mut _ as *mut c_void,
+            &mut sp as *mut _ as *mut c_void,
+            &mut t_i as *mut _ as *mut c_void,
+        ];
+        unsafe { eng.launch(eng.k_unpack_vector, gx, 128, &mut params)? };
+        eng.bf16_gemm_nt(x_ptr, scratch.ptr, out_ptr, t as i32, self.rows as i32, self.cols as i32)
+    }
 }
 
 pub struct CudaGraphExec {
@@ -1088,6 +1124,18 @@ pub struct Wxe1GpuTensor {
 }
 
 impl Wxe1GpuTensor {
+    pub fn as_view(&self) -> Wxe1GpuView {
+        Wxe1GpuView {
+            rows: self.rows,
+            cols: self.cols,
+            common: self.common.ptr,
+            codes: self.codes.ptr,
+            escapes: self.escapes.ptr,
+            table: self.table.ptr,
+            offsets: self.offsets.ptr,
+        }
+    }
+
     pub fn nbytes(&self) -> usize {
         self.common.bytes
             + self.codes.bytes

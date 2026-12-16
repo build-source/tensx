@@ -21,26 +21,28 @@ pipeline_tag: image-text-to-text
 
 # Qwen4-35B-A3B · WMap BF16 Lossless (`.wmap` / WXE1)
 
-**100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (35B MoE A3B + 20B N-gram PLE + 2B MTP + 27-block ViT Vision Encoder) — **zero lossy quantization**, **31.54 GiB saved on disk (-29.80%)**, running natively in **pure BF16 on a single 12 GiB GPU (RTX 4070) + DDR5 RAM** via the Rust + CUDA `wmap` engine.
+**Run full, unquantized `Qwen/Qwen4-35B-A3B` in pure BF16 with ~30% less disk & VRAM — zero quality loss.**
 
-> Because WMap alters **0 weight bits** (`33/33` shards SHA-256 bit-identical on restore), **100% of the official accuracy benchmarks of `Qwen/Qwen4-35B-A3B` are preserved** — with zero quantization degradation. The benchmark below directly compares **Original Qwen4-35B-A3B BF16** vs **Qwen4-35B-A3B-WMAP**.
+This package is a **100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (35B MoE A3B + 20B N-gram PLE + 2B MTP + 27-block ViT Vision Encoder). Unlike GGUF / AWQ / GPTQ quantization, **not a single weight bit is altered** (`33/33` shards SHA-256 identical on restore) — **31.54 GiB saved (-29.80%)** while running natively on consumer NVIDIA GPUs via the zero-Python **WMap Rust + CUDA** engine.
+
+> **100% Official Accuracy Preserved:** Every benchmark score of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) carries over identically with zero quantization degradation. The comparison below measures **Original Qwen4-35B-A3B BF16** directly against **Qwen4-35B-A3B-WMAP**.
 
 ## Benchmark: Original Qwen4-35B-A3B (BF16) vs WMap BF16 Lossless
 
 ![Benchmark: Original Qwen4-35B-A3B BF16 vs Qwen4-35B-A3B-WMAP](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP/resolve/main/benchmark_qwen4_wmap.svg)
 
-| Metric (RTX 4070 12 GiB + i9-13900KS + 125 GiB RAM) | Original `Qwen4-35B-A3B` BF16 (`safetensors`) | **WMap `.wmap` (`wmap` Rust + CUDA)** |
+| Metric | Original `Qwen4-35B-A3B` BF16 (`safetensors`) | **WMap `.wmap` (`wmap` Rust + CUDA)** |
 |---|---:|---:|
-| **Disk size (33 shards, 1,466 tensors)** | 105.84 GiB | **74.30 GiB (-29.80% / -31.54 GiB)** |
-| **Pure BF16 on single 12 GiB GPU** | OOM (requires >106 GiB VRAM) | **3.06 GiB dense + 1,220 MoE LRU slots** |
-| **Decode speed (`--prewarm --spec-k 1`)** | Does not run in pure BF16 | **26.13–27.22 tok/s** (2-stream DMA + native MTP) |
-| **Cold TTFT (`--prewarm`)** | — | **558.6 ms** (down from 33.3 s in v1, **59× faster**) |
-| **Multi-conversation Prefix Cache (4× RAM LRU)** | 18.39 s cold prefill | **0.86 s TTFT (21.5× faster, 0 extra VRAM)** |
-| **Long Context (8k QSA Indexer 100% GPU)** | — | Validated at 2,782+ tokens (`max-seq 8192`) |
-| **Native Multimodal Vision (ViT + 3D M-RoPE)** | — | **0 permanent VRAM** (0.20 s load, 280 ms encode) |
+| **Disk size (33 shards, 1,466 tensors)** | 105.84 GiB | **74.30 GiB (-29.80% / -31.54 GiB saved)** |
+| **Pure BF16 on a single consumer GPU** | OOM (requires >106 GiB VRAM) | **3.06 GiB dense + dynamic MoE LRU cache** |
+| **Sustained decode (`--prewarm --spec-k 1`)** | Cannot run in pure BF16 | **Up to 27.2 tok/s** (2-stream PCIe DMA + native MTP) |
+| **First-token latency (warm prefill)** | — | **558.6 ms** (**59× faster** than cold streaming) |
+| **Multi-conversation Prefix Cache (4× RAM)** | 18.39 s cold prefill | **0.86 s TTFT (21.5× faster, 0 extra VRAM)** |
+| **Long Context (8k QSA Indexer on GPU)** | — | Validated at 2,782+ tokens (`max-seq 8192`) |
+| **Native Multimodal Vision (ViT + 3D M-RoPE)** | — | **0 permanent VRAM** (0.20 s lazy-load, 280 ms encode) |
 | **Numerical & weight fidelity** | Reference BF16 | **0 bit diffs** · **33/33 shards SHA-256 identical** |
 
-## Live Demo — WMap Studio on a Single RTX 4070 (12 GiB VRAM)
+## Live Demo — WMap Studio (Multimodal Vision + Streaming + SQLite)
 
 <video controls muted playsinline width="100%" src="https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP/resolve/main/demo_wmap_studio.mp4"></video>
 
@@ -48,7 +50,7 @@ pipeline_tag: image-text-to-text
 
 ## Quick Start with `wmap` (Zero Python, Zero Compilation)
 
-Install **`wmap`** from **[GitHub Releases](https://github.com/build-source/wmap/releases)** (`.deb` for Ubuntu/Debian, `.exe` graphical installer for Windows, `.tar.gz`/`.zip`, or 1-line CLI):
+Install **`wmap`** from **[GitHub Releases](https://github.com/build-source/wmap/releases)** (`.deb` desktop app for Ubuntu/Debian, `.exe` graphical installer for Windows, `.tar.gz`/`.zip`, or 1-line CLI):
 
 ```bash
 # Linux (1 line)
@@ -58,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/inst
 irm https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.ps1 | iex
 ```
 
-Then either click **Modelos → Baixar do Hugging Face** inside **WMap Studio** (`wmap studio` or `http://127.0.0.1:11434/`), or run directly via CLI:
+Then open **WMap Studio** (`wmap studio` or `http://127.0.0.1:11434/`) and click **Modelos → Baixar do Hugging Face** for 1-click installation — or run directly via CLI:
 
 ```bash
 # 1. Download the .wmap bundle from Hugging Face

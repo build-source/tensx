@@ -952,14 +952,14 @@ async fn root_handler(headers: HeaderMap) -> Response {
 }
 
 async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let (active_name, max_seq, metrics) = {
+    let (active_name, max_seq, gpu_name, metrics) = {
         let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-        let (ms, mm) = slot
+        let (ms, gn, mm) = slot
             .model
             .as_ref()
-            .map(|m| (m.max_seq(), m.metrics_snapshot()))
-            .unwrap_or((state.cfg.max_seq, Default::default()));
-        (slot.name.clone(), ms, mm)
+            .map(|m| (m.max_seq(), m.gpu_name().to_string(), m.metrics_snapshot()))
+            .unwrap_or((state.cfg.max_seq, "NVIDIA CUDA".to_string(), Default::default()));
+        (slot.name.clone(), ms, gn, mm)
     };
     let available: Vec<String> = state
         .catalog
@@ -972,6 +972,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({
         "status": "ok",
         "version": CURRENT_VERSION,
+        "gpu_name": gpu_name,
         "active_model": active_name,
         "available_models": available,
         "max_seq": max_seq,

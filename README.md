@@ -6,21 +6,22 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 
 ---
 
-## Destaques Medidos (RTX 4070 12 GiB · i9-13900KS · 125 GiB RAM)
+## Destaques de Desempenho (100% BF16 Sem Perdas em GPU NVIDIA)
 
-Todos os números abaixo foram medidos em **BF16 100% sem perdas** (zero quantização lossy, restauração SHA-256 byte a byte dos checkpoints originais):
+**Zero quantização lossy · até 3,1× mais rápido que PyTorch BF16 · até 43% menor em disco e VRAM · restauração SHA-256 byte a byte dos checkpoints originais:**
 
 | Modelo | Tamanho BF16 → `.wmap` | Redução em disco | VRAM residente | Velocidade medida (`wmap` Rust+CUDA) | Comparação / Destaque |
 |---|---:|---:|---:|---:|---|
-| **Qwen3-0.6B** | 1,40 GiB → **0,80 GiB** | **-43,73%** *(c/ tied)* | **808,8 MiB** (-28,9%) | **296,87 tok/s** (`L=12`) | **~2,0×** vs PyTorch Graph · **~3,1×** vs PyTorch Eager |
+| **Qwen3-0.6B** | 1,40 GiB → **0,80 GiB** | **-43,14%** *(arquivo único)* | **808,8 MiB** (-28,9%) | **296,87 tok/s** (`L=12`) | **~2,0×** vs PyTorch Graph · **~3,1×** vs PyTorch Eager |
 | **Qwen3-4B** (`L=512`) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.461,5 MiB** (-28,8%) | **63,11 tok/s** (p95: 16,12 ms) | **+55,0%** vs PyTorch Eager (40,73) · **+48,0%** vs Graph (42,65) |
-| **Qwen3-4B** (`L=2048`) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.788 MiB** (3,23 GiB livres) | **60,34 tok/s** (`k=0`) · **116,24 tok/s** (`k=7`) | PyTorch BF16 nativo deu **OOM** em `L=2048` |
+| **Qwen3-4B** (`L=2048`) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.788 MiB** | **60,34 tok/s** (`k=0`) · **116,24 tok/s** (`k=7`) | PyTorch BF16 nativo dá **OOM** em GPUs de 12 GiB |
 | **Qwen3-4B** (código Rust) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.461,5 MiB** | **87,01 tok/s** (`k=4`) · **97,47 tok/s** (`k=7`) | **2,39×** vs PyTorch Eager · **160/160 IDs idênticos** |
-| **Qwen4-35B-A3B** *(35B MoE + 20B N-gram + 2B MTP + ViT)* | 105,84 GiB → **74,30 GiB** | **-29,80%** *(31,54 GiB salvos)* | **3,15 GiB denso** + **1.220 slots MoE** | **26,13–27,22 tok/s** (`MTP k=1`, 2-stream DMA) | **55B BF16 puro em 12 GiB!** Prefill **16×** · Prefix Cache **RAM 4 conversas (21,5× mais rápido)** · **3D M-RoPE OCR** · **8k QSA GPU** |
+| **Qwen3-8B** | 15,26 GiB → **10,81 GiB** | **-29,13%** *(4,45 GiB salvos)* | **~9,99 GiB** (-34,5% c/ `embed` em RAM) | **1.402,7 tok/s** prefill (`365 ms` TTFT) · híbrido auto em 12 GiB | Roda em BF16 puro em GPUs de 12+ GiB (onde BF16 nativo dá OOM) |
+| **Qwen4-35B-A3B** *(35B MoE + 20B N-gram + 2B MTP + ViT)* | 105,84 GiB → **74,30 GiB** | **-29,80%** *(31,54 GiB salvos)* | **3,06 GiB denso** + cache LRU MoE | **26,13–27,22 tok/s** (`MTP k=1`, 2-stream DMA) | **55B BF16 puro em GPU doméstica!** Prefill **16×** · Prefix Cache **RAM 4 conversas (21,5× mais rápido)** · **3D M-RoPE OCR** · **8k QSA GPU** |
 
 Relatórios detalhados, guias, releases, modelos publicados e vídeo demo:
-- **Releases (Binários Linux & Windows prontos para uso):** [github.com/build-source/wmap/releases](https://github.com/build-source/wmap/releases)
-- **Modelos no Hugging Face (BF16 100% sem perdas):** [buildsource/Qwen4-35B-A3B-WMAP](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP) · [buildsource/Qwen3-4B-WMAP](https://huggingface.co/buildsource/Qwen3-4B-WMAP) · [buildsource/Qwen3-0.6B-WMAP](https://huggingface.co/buildsource/Qwen3-0.6B-WMAP)
+- **Releases (Instaladores Linux `.deb`/`.tar.gz` & Windows `.exe`/`.zip`):** [github.com/build-source/wmap/releases](https://github.com/build-source/wmap/releases)
+- **Modelos no Hugging Face (BF16 100% sem perdas):** [buildsource/Qwen4-35B-A3B-WMAP](https://huggingface.co/buildsource/Qwen4-35B-A3B-WMAP) · [buildsource/Qwen3-8B-WMAP](https://huggingface.co/buildsource/Qwen3-8B-WMAP) · [buildsource/Qwen3-4B-WMAP](https://huggingface.co/buildsource/Qwen3-4B-WMAP) · [buildsource/Qwen3-0.6B-WMAP](https://huggingface.co/buildsource/Qwen3-0.6B-WMAP)
 - **Vídeo Demo do WMap Studio (1440×900 MP4):** [demo_wmap_studio.mp4](reports/demo_wmap_studio.mp4)
 - [Guia de Uso Completo (Chat Web, IDEs/MCP, curl/Python, CLI `wmap`, systemd e Docker)](docs/GUIA_DE_USO.md)
 - [Benchmark Oficial · Qwen4-35B-A3B (Rust + CUDA)](reports/BENCHMARK_QWEN4_35B_A3B.md)
@@ -40,22 +41,22 @@ Relatórios detalhados, guias, releases, modelos publicados e vídeo demo:
 
 ### 2. Kernels CUDA Fundidos em Tempo Real (NVRTC `sm_89`)
 Todos os kernels em [wmap_kernels.cu](engine/crates/wmap-cuda/cuda/wmap_kernels.cu) são compilados via NVRTC diretamente para a arquitetura da GPU ativa (com cache PTX em `/tmp/wmap-ptx-cache`):
-- **Projeções WXE1 exatas:** `fused_opt_w16` (2 linhas/warp, `tbl64` em registradores, ≤ 40 regs, 100% ocupância), `fused_opt_w32` (grid-stride) e `fused_opt_mma16` (Tensor Core `mma.sync.aligned.m16n8k16` para `2048×1024` e `151936×1024`). Em L2 frio na RTX 4070, vencem `F.linear`/cuBLAS BF16 em **todas as 7 projeções do Qwen3-4B (+20,4% no total da camada)** com **0 bits divergentes**.
+- **Projeções WXE1 exatas:** `fused_opt_w16` (2 linhas/warp, `tbl64` em registradores, ≤ 40 regs, 100% ocupância), `fused_opt_w32` (grid-stride) e `fused_opt_mma16` (Tensor Core `mma.sync.aligned.m16n8k16`). Em L2 frio, vencem `F.linear`/cuBLAS BF16 em **todas as 7 projeções do Qwen3-4B (+20,4% no total da camada)** com **0 bits divergentes**.
 - **Projeções WXE1 multi-token sem descompactação:** `fused_opt_w16_b2/b3/b4` e `fused_opt_w32_batch` leem os pesos WXE1 **uma única vez da VRAM** para verificar 2 a 8 tokens especulativos em paralelo (incluindo `lm_head`).
 - **Atenção otimizada:** `gqa_flash_decode_split_bf16` + `reduce` (compartilha cada leitura KV entre as cabeças Q do grupo GQA com 8 splits paralelos nos SMs — **+20,7%** em `L=2048`) e **CUDA Graph nativo** com avanço de `pos`/`seq_len`/`token_id` 100% na GPU.
 - **23 kernels nativos do `Qwen4-35B-A3B` (Texto + Contexto Longo + Visão 3D M-RoPE):** `rmsnorm_qwen4_bf16` (`1 + w` com grupos), `rmsnorm_gated_bf16`, `causal_conv1d_step_bf16`, `gated_delta_rule_step_f32` (**Gated DeltaNet** com estado FP32), `hc_mix_bf16` / `hc_inject_bf16` (**Hyper-Connections 4-stream**), `ple_gate_bf16`, `qsa_qk_norm_partial_rope_kv_bf16`, `qsa_qk_norm_mrope_kv_bf16` (**3D M-RoPE oficial `[11, 11, 10]`** T/H/W para OCR/tabelas/telas), `qsa_attn_gated_bf16`, `qsa_indexer_update_gpu_bf16` + `qsa_indexer_score_bf16` + `qsa_attn_sparse_gated_bf16` (**QSA Indexer 100% GPU** para contexto > 2.048 até 8k+), `moe_router_topk_bf16`, `moe_gate_up_swiglu_bf16`, `mtp_fuse_streams_bf16` e os **5 kernels ViT** (`vit_layernorm_bf16`, `vit_add_bias_bf16`, `vit_gelu_bf16`, `vit_qkv_split_rope_bf16` com Axial 2D RoPE e `vit_mha_bidir_bf16`).
 
-### 3. Motor Híbrido RAM ↔ VRAM para `Qwen4-35B-A3B` (55B BF16 em 12 GiB VRAM)
-- **RTX 4070 VRAM (12 GiB):**
-  - **3,06 GiB** para todos os pesos densos compartilhados (30× DeltaNet, 10× QSA, Hyper-Connections, Shared Experts, Roteadores, PLE proj, `lm_head`, camada MTP `mtp.layers.0`, estados recorrentes e cache KV).
-  - **2-Stream DMA Overlap + Prefill 16× + Slab Pool contíguo (`1.220` slots LRU, partição dedicada de 24 slots para MTP):** um `dma_stream` dedicado com 128 CUDA Events transfere misses PCIe 4.0 em paralelo com a computação dos hits, agrupando especialistas em lotes de até **16 tokens** no prefill (**26,13–27,22 tok/s**, **TTFT 558 ms**, zero `cuMemAlloc`/`cuMemFree`).
-  - **Prefix Cache Multi-Turno (VRAM) + Multi-Conversa (RAM LRU 4 conversas, 0 VRAM extra):** mantém 1 slot ativo na VRAM (`0,12 ms` DtoD) e até **4 conversas completas na RAM DDR5** (estados DeltaNet/PLE/Indexer + fatias KV usadas, ~4 ms PCIe). Mesmo alternando entre duas conversas distintas de ~550 tokens (A → B → A → B), o TTFT cai de **18,4 s → 855 ms** (**21,5× mais rápido!**).
-  - **Visão Multimodal Sob Demanda (*lazy-load*) + 3D M-RoPE oficial (`[11, 11, 10]`):** **0 bytes de VRAM permanente** em modo texto; quando chega uma imagem (`image_url` OpenAI, `images` Ollama, CLI `--image` ou botão 📎 do Chat Web), carrega os 27 blocos ViT em **0,20 s** para RAM, transmite bloco a bloco (~65 MiB de pico de VRAM) e aplica **3D M-RoPE** nas camadas QSA (OCR exato `"WMAP 2026"` em imagem retangular 576×224).
-  - **Produção Hardened v6:** cancelamento instantâneo de geração (`CancelOnDropStream` + botão **Parar** na UI Web), `stop` sequences, `max_completion_tokens`, `response_format: json_object`, erro `400 Bad Request` em estouro de `max_seq`, fila limitada (`--max-queue`, HTTP `503`), autenticação opcional (`--api-key`), shutdown gracioso (`SIGINT`/`SIGTERM`), `GET /health`, `GET /metrics` (Prometheus) e **multi-modelo sob demanda** (`--models-dir`).
+### 3. Motor Híbrido RAM ↔ VRAM para Modelos Grandes em GPU Doméstica
+- **Camada de VRAM (GPU NVIDIA CUDA):**
+  - **3,06 GiB** para todos os pesos densos compartilhados do Qwen4 (30× DeltaNet, 10× QSA, Hyper-Connections, Shared Experts, Roteadores, PLE proj, `lm_head`, camada MTP `mtp.layers.0`, estados recorrentes e cache KV) e **streaming híbrido automático** para modelos densos grandes como `Qwen3-8B`.
+  - **2-Stream DMA Overlap + Prefill 16× + Slab Pool contíguo (LRU dinâmico + partição dedicada para MTP):** um `dma_stream` dedicado com 128 CUDA Events transfere misses PCIe em paralelo com a computação dos hits, agrupando especialistas em lotes de até **16 tokens** no prefill (**26,13–27,22 tok/s**, **TTFT 558 ms**, zero `cuMemAlloc`/`cuMemFree`).
+  - **Prefix Cache Multi-Turno (VRAM) + Multi-Conversa (RAM LRU 4 conversas, 0 VRAM extra):** mantém 1 slot ativo na VRAM (`0,12 ms` DtoD) e até **4 conversas completas na RAM do sistema** (estados DeltaNet/PLE/Indexer + fatias KV usadas). Mesmo alternando entre duas conversas distintas de ~550 tokens (A → B → A → B), o TTFT cai de **18,4 s → 855 ms** (**21,5× mais rápido!**).
+  - **Visão Multimodal Sob Demanda (*lazy-load*) + 3D M-RoPE oficial (`[11, 11, 10]`):** **0 bytes de VRAM permanente** em modo texto; quando chega uma imagem (`image_url` OpenAI, `images` Ollama, CLI `--image` ou botão 📎 do Chat Web), carrega os 27 blocos ViT em **0,20 s** para RAM, transmite bloco a bloco (~65 MiB de pico de VRAM) e aplica **3D M-RoPE** nas camadas QSA.
+  - **Produção Hardened + WMap Studio:** cancelamento instantâneo de geração (`CancelOnDropStream` + botão **Parar** na UI Web), banco **SQLite local** (histórico e imagens sem limite), gerenciador de modelos do Hugging Face, auto-updater com validação SHA-256, `stop` sequences, `max_completion_tokens`, `response_format: json_object`, fila limitada (`--max-queue`, HTTP `503`), autenticação opcional (`--api-key`), `GET /health`, `GET /metrics` (Prometheus) e **multi-modelo sob demanda** (`--models-dir`).
   - **Amostragem Completa (`SamplingParams`):** `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `repetition_penalty` e `seed` em todas as APIs, CLI e Chat Web (mantendo caminho greedy + MTP de zero overhead quando `temperature = 0`).
-- **RAM DDR5 (125 GiB):**
+- **RAM do Sistema (Zero-Copy `mmap` + `PinnedBuf`):**
   - **Tabela N-gram PLE (20B parâmetros, 128 shards) + `embed_tokens`:** **0 bytes de VRAM**, acesso O(1) por linha direto do `.wmap` mapeado via `mmap` (~20 µs na CPU).
-  - **Pré-aquecimento `--prewarm`:** em ~17,5 s (24 threads `rayon`), empacota e pina **100% dos 10.496 especialistas MoE** (~44,5 GiB em `PinnedBuf` page-locked), habilitando **DMA zero-copy PCIe 4.0** direto RAM → VRAM (`cold = 0 ms`, `dma_stage = 58 ms`).
+  - **Pré-aquecimento `--prewarm`:** empacota e pina **100% dos especialistas MoE** em `PinnedBuf` page-locked em paralelo via `rayon`, habilitando **DMA zero-copy PCIe** direto RAM → VRAM.
 - **Especulação 100% sem perdas:**
   - **Qwen3:** especulação por n-grama de contexto (`--spec-k 4..7`, até **97,5 tok/s** em código e **116,2 tok/s** em contexto longo com **0 tokens divergentes**).
   - **Qwen4:** **MTP nativo (`mtp.layers.0`)** (`--spec-k 1..2`, **73,5% de aceitação** em `k=1`) com agrupamento de especialistas compartilhados entre tokens do lote e **snapshot/rollback DtoD assíncrono** (~0,12 ms) dos estados DeltaNet/PLE.

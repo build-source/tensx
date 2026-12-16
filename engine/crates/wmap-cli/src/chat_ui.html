@@ -614,6 +614,7 @@
     let pendingImg = null; // { dataUrl, base64, name, size }
     let activeAbort = null;
     let isGenerating = false;
+    let detectedGpuName = 'GPU CUDA';
 
     // ---------- DOM Refs ----------
     const sidebar = document.getElementById('left-sidebar');
@@ -706,6 +707,7 @@
       const n = (m.name || '').toLowerCase();
       const vis = supportsVision(m);
       if (n.includes('35b') || vis) return { tag: '35B MoE · Visão', color: 'text-secondary', vision: true };
+      if (n.includes('8b')) return { tag: '8B · Texto', color: 'text-tertiary', vision: false };
       if (n.includes('4b')) return { tag: '4B · Texto', color: 'text-tertiary', vision: false };
       if (n.includes('0.6b')) return { tag: '0.6B · Texto', color: 'text-primary', vision: false };
       return { tag: 'BF16 · Texto', color: 'text-tertiary', vision: false };
@@ -1752,7 +1754,10 @@
           const h = await hRes.value.json();
           dot.className = 'w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.75)] shrink-0';
           if (drawerDot) drawerDot.className = 'w-1.5 h-1.5 rounded-full bg-tertiary';
-          document.getElementById('gpu-status-text').textContent = 'Online · RTX 4070';
+          if (h.gpu_name) {
+            detectedGpuName = h.gpu_name.replace(/^NVIDIA\s+GeForce\s+/i, '').replace(/^NVIDIA\s+/i, '');
+          }
+          document.getElementById('gpu-status-text').textContent = `Online · ${detectedGpuName}`;
           const totGib = (h.vram_total_mb || 0) / 1024;
           const usedGib = Math.max(0, (h.vram_total_mb || 0) - (h.vram_free_mb || 0)) / 1024;
           const pct = totGib > 0 ? Math.min(100, Math.round((usedGib / totGib) * 100)) : 0;
@@ -1881,7 +1886,7 @@
       conv.messages.push(assistantMsg);
       const ui = buildAssistantBlock(assistantMsg, true);
       messagesFeed.appendChild(ui.root);
-      ui.mdBody.innerHTML = '<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na RTX 4070...</span>';
+      ui.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na ${escHtml(detectedGpuName)}...</span>`;
       chatScroll.scrollTop = chatScroll.scrollHeight;
 
       const t0 = performance.now();

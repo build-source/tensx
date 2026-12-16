@@ -133,6 +133,17 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
             hf_url: Some("https://huggingface.co/buildsource/Qwen3-4B-WMAP".to_string()),
         },
         CatalogEntry {
+            id: "qwen3-8b-wmap".to_string(),
+            repo_id: Some("buildsource/Qwen3-8B-WMAP".to_string()),
+            display_name: "Qwen3-8B WMap".to_string(),
+            params: "8B Dense".to_string(),
+            family: "qwen3".to_string(),
+            vision: false,
+            approx_size_bytes: 11_550_000_000,
+            description: "Modelo denso 8B 100% BF16 sem perdas (~15,26 GiB → ~10,8 GiB) rodando 100% residente em 12 GiB VRAM com embed_tokens em RAM.".to_string(),
+            hf_url: Some("https://huggingface.co/buildsource/Qwen3-8B-WMAP".to_string()),
+        },
+        CatalogEntry {
             id: "qwen4-35b-a3b-wmap".to_string(),
             repo_id: Some("buildsource/Qwen4-35B-A3B-WMAP".to_string()),
             display_name: "Qwen4-35B-A3B WMap (Visão + MoE)".to_string(),
@@ -219,8 +230,9 @@ pub async fn fetch_remote_catalog() -> Vec<CatalogEntry> {
     out.sort_by_key(|e| match e.id.as_str() {
         "qwen3-0.6b-wmap" => (0, e.id.clone()),
         "qwen3-4b-wmap" => (1, e.id.clone()),
-        "qwen4-35b-a3b-wmap" => (2, e.id.clone()),
-        _ => (3, e.id.clone()),
+        "qwen3-8b-wmap" => (2, e.id.clone()),
+        "qwen4-35b-a3b-wmap" => (3, e.id.clone()),
+        _ => (4, e.id.clone()),
     });
     out
 }

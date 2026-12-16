@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 480" width="1120" height="480">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#121826"/>
+    </linearGradient>
+    <linearGradient id="wmapBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="greenBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+  <rect width="1120" height="480" rx="18" fill="url(#bg)" stroke="#263042" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="46" fill="#f1f5f9" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Qwen3-8B Original (BF16) vs Qwen3-8B-WMAP (100% BF16 Lossless)</text>
+  <text x="36" y="70" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13">-29.13% smaller on disk · -34.5% less GPU weight VRAM · Automatic Hybrid VRAM + Pinned RAM · 0 bit diffs</text>
+
+  <!-- Card 1: Disk Size -->
+  <rect x="36" y="94" width="510" height="162" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
+  <text x="58" y="122" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">1. Disk Footprint (5 Shards · 399 Tensors)</text>
+  <text x="58" y="140" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Lower is better · 4.45 GiB saved · 100% SHA-256 reversible</text>
+
+  <text x="58" y="176" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">Original Qwen3-8B BF16</text>
+  <rect x="216" y="162" width="234" height="20" rx="6" fill="#475569"/>
+  <text x="458" y="177" fill="#cbd5e1" font-family="JetBrains Mono, monospace" font-size="12.5">15.26 GiB</text>
+
+  <text x="58" y="216" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">WMap (.wmap / WXE1)</text>
+  <rect x="216" y="202" width="166" height="20" rx="6" fill="url(#greenBar)"/>
+  <text x="390" y="217" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">10.81 GiB (-29.1%)</text>
+
+  <!-- Card 2: Pure BF16 VRAM & 12 GB GPU Execution -->
+  <rect x="574" y="94" width="510" height="162" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
+  <text x="596" y="122" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">2. GPU Weight VRAM &amp; 12 GB Compatibility</text>
+  <text x="596" y="140" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Untied embed_tokens in zero-copy RAM + Auto Hybrid DMA</text>
+
+  <text x="596" y="176" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">Original BF16 (12 GB)</text>
+  <rect x="756" y="162" width="224" height="20" rx="6" fill="#3f1d27" stroke="#f43f5e" stroke-opacity="0.55" stroke-dasharray="4 3"/>
+  <text x="768" y="176" fill="#fda4af" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="600">OOM — needs &gt;16 GiB VRAM</text>
+
+  <text x="596" y="216" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">WMap GPU Weights</text>
+  <rect x="756" y="202" width="148" height="20" rx="6" fill="url(#wmapBar)"/>
+  <text x="912" y="217" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">~9.99 GiB (-34.5%)</text>
+
+  <!-- Card 3: Prefill & Load Speed -->
+  <rect x="36" y="276" width="510" height="150" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
+  <text x="58" y="304" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">3. Startup &amp; Prompt Processing (Pure BF16)</text>
+  <text x="58" y="336" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">Zero-Copy mmap Load:</tspan> <tspan font-weight="700" fill="#34d399">2.82 s</tspan> (no safetensors restore)</text>
+  <text x="58" y="364" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">Prefill Throughput (L=512):</tspan> <tspan font-weight="700" fill="#34d399">1,402.7 tok/s</tspan> (TTFT 365 ms)</text>
+  <text x="58" y="392" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#a5b4fc">Adaptive Memory:</tspan> 100% resident (16+ GB) · Auto-hybrid (12 GB)</text>
+
+  <!-- Card 4: Exact Validation -->
+  <rect x="574" y="276" width="510" height="150" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
+  <text x="596" y="304" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">4. Exact Bit-Level Guarantees</text>
+  <text x="596" y="336" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#34d399">SHA-256 Verified:</tspan> 5/5 shards · 15,622.6 MiB verified in 19.8 s</text>
+  <text x="596" y="364" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">327 WXE1 Tensors:</tspan> zero lossy quantization · 0 bits altered</text>
+  <text x="596" y="392" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#f8fafc">100% Original Quality:</tspan> identical to official Qwen/Qwen3-8B</text>
+
+  <!-- Footer -->
+  <text x="36" y="458" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="11">github.com/build-source/wmap · huggingface.co/buildsource/Qwen3-8B-WMAP · WMap Rust + CUDA Engine</text>
+</svg>

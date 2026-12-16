@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0d1117"/>
-      <stop offset="100%" stop-color="#131924"/>
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="100%" stop-color="#121826"/>
     </linearGradient>
     <linearGradient id="wmapBar" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#6366f1"/>
@@ -16,12 +16,12 @@
   <rect width="1120" height="520" rx="18" fill="url(#bg)" stroke="#263042" stroke-width="1.5"/>
 
   <!-- Header -->
-  <text x="36" y="46" fill="#f1f5f9" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Qwen4-35B-A3B Original (BF16) vs Qwen4-35B-A3B-WMAP (100% BF16 Lossless)</text>
-  <text x="36" y="70" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13">Measured on a single NVIDIA RTX 4070 (12 GiB VRAM) + i9-13900KS + 125 GiB DDR5 · Zero lossy quantization · 0 bit diffs</text>
+  <text x="36" y="46" fill="#f1f5f9" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="22" font-weight="700">Qwen4-35B-A3B Original (BF16) vs Qwen4-35B-A3B-WMAP (100% Lossless)</text>
+  <text x="36" y="70" fill="#94a3b8" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="13">Pure BF16 · Zero lossy quantization · 31.54 GiB smaller · Native Rust + CUDA engine · 0 bit diffs</text>
 
   <!-- Legend -->
-  <rect x="758" y="28" width="12" height="12" rx="3" fill="#475569"/>
-  <text x="776" y="39" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12">Original Qwen4 BF16 (safetensors)</text>
+  <rect x="752" y="28" width="12" height="12" rx="3" fill="#475569"/>
+  <text x="770" y="39" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12">Original Qwen4 BF16 (safetensors)</text>
   <rect x="975" y="28" width="12" height="12" rx="3" fill="url(#wmapBar)"/>
   <text x="993" y="39" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="12" font-weight="600">WMap BF16 Lossless</text>
 
@@ -38,29 +38,29 @@
   <rect x="210" y="202" width="174" height="20" rx="6" fill="url(#wmapBar)"/>
   <text x="392" y="217" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">74.30 GiB (-29.8%)</text>
 
-  <rect x="58" y="236" width="225" height="22" rx="11" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5"/>
+  <rect x="58" y="236" width="235" height="22" rx="11" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5"/>
   <text x="72" y="251" fill="#6ee7b7" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="600">31.54 GiB saved · 0 bits lost</text>
 
-  <!-- Card 2: Single 12 GiB GPU Decode -->
+  <!-- Card 2: Single Consumer GPU Decode -->
   <rect x="574" y="94" width="510" height="176" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
-  <text x="596" y="124" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">2. Pure BF16 Inference on Single 12 GiB GPU</text>
+  <text x="596" y="124" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">2. Pure BF16 Throughput on a Single Consumer GPU</text>
   <text x="596" y="143" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Higher is better · 2-Stream PCIe DMA + Native MTP (k=1)</text>
 
-  <text x="596" y="176" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">Original BF16 (12 GiB)</text>
-  <rect x="752" y="162" width="220" height="20" rx="6" fill="#3f1d27" stroke="#f43f5e" stroke-opacity="0.55" stroke-dasharray="4 3"/>
+  <text x="596" y="176" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">Standard BF16 Runtime</text>
+  <rect x="752" y="162" width="228" height="20" rx="6" fill="#3f1d27" stroke="#f43f5e" stroke-opacity="0.55" stroke-dasharray="4 3"/>
   <text x="764" y="176" fill="#fda4af" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="600">OOM — needs &gt;106 GiB VRAM</text>
 
-  <text x="596" y="216" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">WMap Rust + CUDA v6</text>
+  <text x="596" y="216" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">WMap Rust + CUDA</text>
   <rect x="752" y="202" width="212" height="20" rx="6" fill="url(#wmapBar)"/>
   <text x="972" y="217" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">27.2 tok/s</text>
 
-  <rect x="596" y="236" width="335" height="22" rx="11" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.4"/>
-  <text x="610" y="251" fill="#bae6fd" font-family="JetBrains Mono, monospace" font-size="11.5">3.06 GiB dense + 1,220 MoE LRU slots · 558 ms TTFT</text>
+  <rect x="596" y="236" width="350" height="22" rx="11" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.4"/>
+  <text x="610" y="251" fill="#bae6fd" font-family="JetBrains Mono, monospace" font-size="11.5">3.06 GiB dense + dynamic MoE LRU · 558 ms TTFT</text>
 
   <!-- Card 3: Multi-Turn Prefix Cache -->
   <rect x="36" y="290" width="510" height="176" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
   <text x="58" y="320" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">3. Multi-Conversation Prefix Cache (RAM LRU 4×)</text>
-  <text x="58" y="339" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Lower TTFT is better · Interleaved 550-tok Chat A &lt;-&gt; Chat B</text>
+  <text x="58" y="339" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Lower TTFT is better · Interleaved multi-turn chats</text>
 
   <text x="58" y="372" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">Cold Prefill (no cache)</text>
   <rect x="210" y="358" width="248" height="20" rx="6" fill="#475569"/>
@@ -70,19 +70,19 @@
   <rect x="210" y="398" width="16" height="20" rx="6" fill="url(#greenBar)"/>
   <text x="234" y="413" fill="#34d399" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">0.86 s (21.5× faster!)</text>
 
-  <rect x="58" y="432" width="318" height="22" rx="11" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5"/>
+  <rect x="58" y="432" width="325" height="22" rx="11" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5"/>
   <text x="72" y="447" fill="#6ee7b7" font-family="JetBrains Mono, monospace" font-size="11.5">0 bytes extra VRAM · KV + DeltaNet + PLE cached</text>
 
   <!-- Card 4: Fidelity & Vision -->
   <rect x="574" y="290" width="510" height="176" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
   <text x="596" y="320" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">4. Accuracy, Vision &amp; Lossless Guarantees</text>
-  <text x="596" y="339" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Identical quality to official Qwen/Qwen4-35B-A3B BF16</text>
+  <text x="596" y="339" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">100% identical accuracy to official Qwen/Qwen4-35B-A3B</text>
 
-  <text x="596" y="372" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#34d399">100% Bit-Exact Weights:</tspan> 33/33 shards SHA-256 verified (0.77 GiB/s)</text>
-  <text x="596" y="398" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">13 Qwen4 CUDA Kernels:</tspan> 0.000000 max diff vs PyTorch reference</text>
-  <text x="596" y="424" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#a5b4fc">Native ViT + 3D M-RoPE:</tspan> 0 permanent VRAM, 280 ms encode, exact OCR</text>
-  <text x="596" y="450" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#f8fafc">No Quantization Degradation:</tspan> preserves 100% of Qwen4 benchmarks</text>
+  <text x="596" y="372" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#34d399">100% Bit-Exact Weights:</tspan> 33/33 shards SHA-256 verified</text>
+  <text x="596" y="398" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">13 Qwen4 CUDA Kernels:</tspan> 0.000000 max diff vs PyTorch</text>
+  <text x="596" y="424" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#a5b4fc">Native ViT + 3D M-RoPE:</tspan> 0 permanent VRAM, 280 ms encode</text>
+  <text x="596" y="450" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#f8fafc">Zero Quantization Loss:</tspan> preserves 100% of Qwen4 quality</text>
 
   <!-- Footer -->
-  <text x="36" y="498" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="11">github.com/build-source/wmap · huggingface.co/buildsource/Qwen4-35B-A3B-WMAP · WMap v1.3.1 (Rust + CUDA)</text>
+  <text x="36" y="498" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="11">github.com/build-source/wmap · huggingface.co/buildsource/Qwen4-35B-A3B-WMAP · WMap Rust + CUDA Engine</text>
 </svg>

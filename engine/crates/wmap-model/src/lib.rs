@@ -27,8 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokenizers::Tokenizer;
-use wmap_cuda::{CuDevicePtr, CudaEngine, CudaGraphExec, DeviceBuf, Wxe1GpuTensor};
-use wmap_format::{WmapBundle, Wxe1Parts};
+use wmap_cuda::{CuDevicePtr, CudaEngine, CudaGraphExec, DeviceBuf, PinnedBuf, Wxe1GpuTensor, Wxe1GpuView};
+use wmap_format::{WmapBundle, Wxe1FrameIndex, Wxe1Parts};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Qwen3Config {
@@ -77,18 +77,170 @@ impl Qwen3Config {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct SlabTensorDesc {
+    rows: usize,
+    cols: usize,
+    common_off: usize,
+    codes_off: usize,
+    escapes_off: usize,
+    table_off: usize,
+    offsets_off: usize,
+}
+
+impl SlabTensorDesc {
+    fn to_view(self, base: CuDevicePtr) -> Wxe1GpuView {
+        Wxe1GpuView {
+            rows: self.rows,
+            cols: self.cols,
+            common: base + self.common_off as u64,
+            codes: base + self.codes_off as u64,
+            escapes: base + self.escapes_off as u64,
+            table: base + self.table_off as u64,
+            offsets: base + self.offsets_off as u64,
+        }
+    }
+}
+
+fn align256(n: usize) -> usize {
+    (n + 255) & !255
+}
+
+fn wxe1_parts_slab_bytes(parts: &Wxe1Parts) -> usize {
+    align256(parts.common.len().max(1))
+        + align256(parts.codes.len().max(1))
+        + align256(parts.escapes.len().max(1))
+        + align256(parts.table.len().max(1))
+        + align256((parts.offsets.len() * 4).max(4))
+}
+
+fn pack_layer_to_pinned(eng: &CudaEngine, cl: &CpuLayer) -> Result<(PinnedBuf, usize, [SlabTensorDesc; 7])> {
+    let projs: [&Wxe1Parts; 7] = [
+        &cl.q_proj,
+        &cl.k_proj,
+        &cl.v_proj,
+        &cl.o_proj,
+        &cl.gate_proj,
+        &cl.up_proj,
+        &cl.down_proj,
+    ];
+    let total_bytes: usize = projs.iter().map(|p| wxe1_parts_slab_bytes(p)).sum();
+    let mut pinned = eng.alloc_pinned(total_bytes)?;
+    let dst = pinned.as_mut_slice();
+    let mut cursor = 0usize;
+    let mut descs = [SlabTensorDesc {
+        rows: 0,
+        cols: 0,
+        common_off: 0,
+        codes_off: 0,
+        escapes_off: 0,
+        table_off: 0,
+        offsets_off: 0,
+    }; 7];
+
+    for (i, p) in projs.iter().enumerate() {
+        let common_off = cursor;
+        dst[cursor..cursor + p.common.len()].copy_from_slice(&p.common);
+        cursor += align256(p.common.len().max(1));
+
+        let codes_off = cursor;
+        dst[cursor..cursor + p.codes.len()].copy_from_slice(&p.codes);
+        cursor += align256(p.codes.len().max(1));
+
+        let escapes_off = cursor;
+        if !p.escapes.is_empty() {
+            dst[cursor..cursor + p.escapes.len()].copy_from_slice(&p.escapes);
+        }
+        cursor += align256(p.escapes.len().max(1));
+
+        let table_off = cursor;
+        dst[cursor..cursor + p.table.len()].copy_from_slice(&p.table);
+        cursor += align256(p.table.len().max(1));
+
+        let offsets_off = cursor;
+        let off_bytes: &[u8] = unsafe {
+            std::slice::from_raw_parts(p.offsets.as_ptr() as *const u8, p.offsets.len() * 4)
+        };
+        dst[cursor..cursor + off_bytes.len()].copy_from_slice(off_bytes);
+        cursor += align256(off_bytes.len().max(4));
+
+        descs[i] = SlabTensorDesc {
+            rows: p.shape[0],
+            cols: p.shape[1],
+            common_off,
+            codes_off,
+            escapes_off,
+            table_off,
+            offsets_off,
+        };
+    }
+    Ok((pinned, total_bytes, descs))
+}
+
+enum Qwen3LayerWeights {
+    Gpu {
+        q_proj: Wxe1GpuTensor,
+        k_proj: Wxe1GpuTensor,
+        v_proj: Wxe1GpuTensor,
+        o_proj: Wxe1GpuTensor,
+        gate_proj: Wxe1GpuTensor,
+        up_proj: Wxe1GpuTensor,
+        down_proj: Wxe1GpuTensor,
+    },
+    PinnedRam {
+        pinned: PinnedBuf,
+        total_bytes: usize,
+        descs: [SlabTensorDesc; 7],
+    },
+}
+
 pub struct Qwen3Layer {
     pub input_layernorm: DeviceBuf,
     pub post_attention_layernorm: DeviceBuf,
     pub q_norm: DeviceBuf,
     pub k_norm: DeviceBuf,
-    pub q_proj: Wxe1GpuTensor,
-    pub k_proj: Wxe1GpuTensor,
-    pub v_proj: Wxe1GpuTensor,
-    pub o_proj: Wxe1GpuTensor,
-    pub gate_proj: Wxe1GpuTensor,
-    pub up_proj: Wxe1GpuTensor,
-    pub down_proj: Wxe1GpuTensor,
+    weights: Qwen3LayerWeights,
+}
+
+impl Qwen3Layer {
+    fn resolve_views(&self, eng: &CudaEngine, stage_slab: Option<&DeviceBuf>) -> Result<[Wxe1GpuView; 7]> {
+        match &self.weights {
+            Qwen3LayerWeights::Gpu {
+                q_proj,
+                k_proj,
+                v_proj,
+                o_proj,
+                gate_proj,
+                up_proj,
+                down_proj,
+            } => Ok([
+                q_proj.as_view(),
+                k_proj.as_view(),
+                v_proj.as_view(),
+                o_proj.as_view(),
+                gate_proj.as_view(),
+                up_proj.as_view(),
+                down_proj.as_view(),
+            ]),
+            Qwen3LayerWeights::PinnedRam {
+                pinned,
+                total_bytes,
+                descs,
+            } => {
+                let slab = stage_slab.ok_or_else(|| anyhow!("Staging slab ausente para camada em RAM"))?;
+                eng.copy_htod_async(slab.ptr, pinned.ptr, *total_bytes)?;
+                Ok([
+                    descs[0].to_view(slab.ptr),
+                    descs[1].to_view(slab.ptr),
+                    descs[2].to_view(slab.ptr),
+                    descs[3].to_view(slab.ptr),
+                    descs[4].to_view(slab.ptr),
+                    descs[5].to_view(slab.ptr),
+                    descs[6].to_view(slab.ptr),
+                ])
+            }
+        }
+    }
 }
 
 pub struct KvCache {
@@ -169,10 +321,15 @@ impl DecodeBuffers {
 pub struct Qwen3WmapModel {
     pub cfg: Qwen3Config,
     pub tokenizer: Tokenizer,
-    /// Representação única WXE1 compartilhada por `embed_tokens` e `lm_head` (zero duplicação!).
+    /// Cabeça `lm_head` em VRAM (WXE1). Em modelos tied (0.6B/4B) também serve `embed_tokens`.
     pub tied_head: Wxe1GpuTensor,
+    /// Em modelos untied (`tie_word_embeddings=false`, ex.: Qwen3-8B), `embed_tokens` fica em RAM via mmap (0 VRAM!).
+    embed_cpu: Option<(WmapBundle, Wxe1FrameIndex)>,
     pub final_norm: DeviceBuf,
     pub layers: Vec<Qwen3Layer>,
+    /// Slab reutilizável em VRAM para camadas em Pinned RAM (streaming híbrido automático em GPUs menores).
+    stage_slab: Option<DeviceBuf>,
+    pub streamed_layers_count: usize,
     /// Scratch BF16 reutilizável (maior matriz linear) para prefill via cuBLAS Tensor Core.
     pub prefill_scratch: DeviceBuf,
     pub kv: KvCache,
@@ -217,16 +374,24 @@ impl Qwen3WmapModel {
 
         let eng = CudaEngine::new(0)?;
 
-        // Resolve cabeça/embedding compartilhada (em 0.6B: lm_head.weight; em 4B: model.embed_tokens.weight)
-        let head_name = if bundle.segment("lm_head.weight").is_some_and(|s| s.codec == "exponent3") {
-            "lm_head.weight"
-        } else if bundle
+        // Resolve lm_head e embed_tokens:
+        // - tied (0.6B/4B): um único WXE1 em VRAM para ambos
+        // - untied (8B/14B): lm_head em VRAM + embed_tokens indexado em RAM via mmap (poupa ~1 GiB VRAM!)
+        let has_lm_head = bundle.segment("lm_head.weight").is_some_and(|s| s.codec == "exponent3");
+        let has_embed = bundle
             .segment("model.embed_tokens.weight")
-            .is_some_and(|s| s.codec == "exponent3")
-        {
+            .is_some_and(|s| s.codec == "exponent3");
+        let head_name = if has_lm_head {
+            "lm_head.weight"
+        } else if has_embed {
             "model.embed_tokens.weight"
         } else {
             bail!("Não foi encontrado tensor WXE1 para lm_head/embed_tokens no pacote .wmap")
+        };
+        let untied_embed_idx = if !cfg.tie_word_embeddings && has_lm_head && has_embed {
+            Some(bundle.index_wxe1_frames("model.embed_tokens.weight")?)
+        } else {
+            None
         };
 
         // Extrai todas as camadas em paralelo na CPU (leitura mmap + contagem rápida de offsets)
@@ -253,48 +418,36 @@ impl Qwen3WmapModel {
         let head_cpu = bundle.read_wxe1(head_name, verify_sha256)?;
         let final_norm_cpu = bundle.read_raw_bytes("model.norm.weight", verify_sha256)?.bytes;
 
-        // Transfere para a GPU
+        // Aloca estruturas fixas em VRAM primeiro para medir exatamente quanta VRAM livre sobra para as camadas
         let tied_head = eng.upload_wxe1(&head_cpu)?;
         let final_norm = eng.upload_bytes(&final_norm_cpu)?;
         let mut weight_vram_bytes = tied_head.nbytes() + final_norm.bytes;
 
-        let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
         let mut max_linear_elems = 0usize;
-        for cl in cpu_layers {
-            let q_proj = eng.upload_wxe1(&cl.q_proj)?;
-            let k_proj = eng.upload_wxe1(&cl.k_proj)?;
-            let v_proj = eng.upload_wxe1(&cl.v_proj)?;
-            let o_proj = eng.upload_wxe1(&cl.o_proj)?;
-            let gate_proj = eng.upload_wxe1(&cl.gate_proj)?;
-            let up_proj = eng.upload_wxe1(&cl.up_proj)?;
-            let down_proj = eng.upload_wxe1(&cl.down_proj)?;
-            let input_layernorm = eng.upload_bytes(&cl.input_layernorm)?;
-            let post_attention_layernorm = eng.upload_bytes(&cl.post_attention_layernorm)?;
-            let q_norm = eng.upload_bytes(&cl.q_norm)?;
-            let k_norm = eng.upload_bytes(&cl.k_norm)?;
-
-            for t in [&q_proj, &k_proj, &v_proj, &o_proj, &gate_proj, &up_proj, &down_proj] {
-                weight_vram_bytes += t.nbytes();
-                max_linear_elems = max_linear_elems.max(t.rows * t.cols);
+        let mut max_layer_slab_bytes = 0usize;
+        let mut total_layers_vram_need = 0usize;
+        for cl in &cpu_layers {
+            let mut lbytes = cl.input_layernorm.len()
+                + cl.post_attention_layernorm.len()
+                + cl.q_norm.len()
+                + cl.k_norm.len();
+            let mut lslab = 0usize;
+            for p in [
+                &cl.q_proj,
+                &cl.k_proj,
+                &cl.v_proj,
+                &cl.o_proj,
+                &cl.gate_proj,
+                &cl.up_proj,
+                &cl.down_proj,
+            ] {
+                max_linear_elems = max_linear_elems.max(p.shape[0] * p.shape[1]);
+                let pb = p.common.len() + p.codes.len() + p.escapes.len() + p.table.len() + p.offsets.len() * 4;
+                lbytes += pb;
+                lslab += wxe1_parts_slab_bytes(p);
             }
-            weight_vram_bytes += input_layernorm.bytes
-                + post_attention_layernorm.bytes
-                + q_norm.bytes
-                + k_norm.bytes;
-
-            layers.push(Qwen3Layer {
-                input_layernorm,
-                post_attention_layernorm,
-                q_norm,
-                k_norm,
-                q_proj,
-                k_proj,
-                v_proj,
-                o_proj,
-                gate_proj,
-                up_proj,
-                down_proj,
-            });
+            total_layers_vram_need += lbytes;
+            max_layer_slab_bytes = max_layer_slab_bytes.max(lslab);
         }
 
         let prefill_scratch = eng.alloc(max_linear_elems * 2)?;
@@ -302,13 +455,112 @@ impl Qwen3WmapModel {
         let dec = DecodeBuffers::new(&eng, &cfg)?;
         eng.sync()?;
 
+        let (free_after_fixed, _total_vram) = eng.mem_info()?;
+        let headroom_bytes: usize = 480 * 1024 * 1024;
+        let need_hybrid = total_layers_vram_need + headroom_bytes > free_after_fixed;
+
+        let stage_slab = if need_hybrid {
+            Some(eng.alloc(max_layer_slab_bytes)?)
+        } else {
+            None
+        };
+        let (free_for_layers, _) = eng.mem_info()?;
+        let layer_vram_budget = free_for_layers.saturating_sub(headroom_bytes);
+
+        let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
+        let mut used_layer_vram = 0usize;
+        let mut streamed_layers_count = 0usize;
+
+        for cl in cpu_layers {
+            let input_layernorm = eng.upload_bytes(&cl.input_layernorm)?;
+            let post_attention_layernorm = eng.upload_bytes(&cl.post_attention_layernorm)?;
+            let q_norm = eng.upload_bytes(&cl.q_norm)?;
+            let k_norm = eng.upload_bytes(&cl.k_norm)?;
+            let norm_bytes = input_layernorm.bytes
+                + post_attention_layernorm.bytes
+                + q_norm.bytes
+                + k_norm.bytes;
+            weight_vram_bytes += norm_bytes;
+
+            let proj_bytes: usize = [
+                &cl.q_proj,
+                &cl.k_proj,
+                &cl.v_proj,
+                &cl.o_proj,
+                &cl.gate_proj,
+                &cl.up_proj,
+                &cl.down_proj,
+            ]
+            .iter()
+            .map(|p| p.common.len() + p.codes.len() + p.escapes.len() + p.table.len() + p.offsets.len() * 4)
+            .sum();
+
+            let put_on_gpu = !need_hybrid || (used_layer_vram + proj_bytes <= layer_vram_budget);
+            let weights = if put_on_gpu {
+                let q_proj = eng.upload_wxe1(&cl.q_proj)?;
+                let k_proj = eng.upload_wxe1(&cl.k_proj)?;
+                let v_proj = eng.upload_wxe1(&cl.v_proj)?;
+                let o_proj = eng.upload_wxe1(&cl.o_proj)?;
+                let gate_proj = eng.upload_wxe1(&cl.gate_proj)?;
+                let up_proj = eng.upload_wxe1(&cl.up_proj)?;
+                let down_proj = eng.upload_wxe1(&cl.down_proj)?;
+                let gbytes = q_proj.nbytes()
+                    + k_proj.nbytes()
+                    + v_proj.nbytes()
+                    + o_proj.nbytes()
+                    + gate_proj.nbytes()
+                    + up_proj.nbytes()
+                    + down_proj.nbytes();
+                weight_vram_bytes += gbytes;
+                used_layer_vram += gbytes;
+                Qwen3LayerWeights::Gpu {
+                    q_proj,
+                    k_proj,
+                    v_proj,
+                    o_proj,
+                    gate_proj,
+                    up_proj,
+                    down_proj,
+                }
+            } else {
+                let (pinned, total_bytes, descs) = pack_layer_to_pinned(&eng, &cl)?;
+                streamed_layers_count += 1;
+                Qwen3LayerWeights::PinnedRam {
+                    pinned,
+                    total_bytes,
+                    descs,
+                }
+            };
+
+            layers.push(Qwen3Layer {
+                input_layernorm,
+                post_attention_layernorm,
+                q_norm,
+                k_norm,
+                weights,
+            });
+        }
+        if streamed_layers_count > 0 {
+            eprintln!(
+                "[wmap-qwen3] Modo híbrido automático: {}/{} camadas residentes em VRAM + {} camadas em Pinned RAM (PCIe DMA)",
+                cfg.num_hidden_layers - streamed_layers_count,
+                cfg.num_hidden_layers,
+                streamed_layers_count
+            );
+        }
+        eng.sync()?;
+
+        let embed_cpu = untied_embed_idx.map(|idx| (bundle, idx));
         let mut model = Self {
             eng,
             cfg,
             tokenizer,
             tied_head,
+            embed_cpu,
             final_norm,
             layers,
+            stage_slab,
+            streamed_layers_count,
             prefill_scratch,
             kv,
             dec,
@@ -317,7 +569,7 @@ impl Qwen3WmapModel {
             load_seconds: t0.elapsed().as_secs_f64(),
         };
 
-        if use_cuda_graph {
+        if use_cuda_graph && model.streamed_layers_count == 0 {
             model.capture_decode_graph()?;
         }
         Ok(model)
@@ -377,23 +629,51 @@ impl Qwen3WmapModel {
         }
     }
 
+    /// Em modelos untied (ex.: Qwen3-8B), busca a linha BF16 de `embed_tokens` na RAM (0 VRAM) e sobe 8 KiB para `dec.hidden`.
+    fn upload_cpu_embed_token(&self, token_id: u32) -> Result<()> {
+        if let Some((bundle, idx)) = &self.embed_cpu {
+            let h = self.cfg.hidden_size;
+            let row = bundle.decode_wxe1_slice_bf16(idx, (token_id as usize) * h, h)?;
+            self.eng.upload_u16_async(&self.dec.hidden, &row)?;
+        }
+        Ok(())
+    }
+
+    fn upload_cpu_embed_batch(&self, token_ids: &[u32], dst: &DeviceBuf) -> Result<bool> {
+        let Some((bundle, idx)) = &self.embed_cpu else {
+            return Ok(false);
+        };
+        let h = self.cfg.hidden_size;
+        let mut all = Vec::with_capacity(token_ids.len() * h);
+        for &tid in token_ids {
+            let row = bundle.decode_wxe1_slice_bf16(idx, (tid as usize) * h, h)?;
+            all.extend_from_slice(&row);
+        }
+        self.eng.upload_u16_async(dst, &all)?;
+        Ok(true)
+    }
+
     /// Executa 1 passo de decodificação unitária usando buffers estáticos `self.dec` (capturável em CUDA Graph!).
     fn enqueue_decode_step_with_argmax(&self) -> Result<()> {
         let cfg = &self.cfg;
         let scale = 1.0f32 / (cfg.head_dim as f32).sqrt();
         let total_heads = (cfg.num_attention_heads + cfg.num_key_value_heads) as u32;
 
-        // 1) Embedding lookup direto em WXE1 para token em `dec.token_id`
-        self.tied_head
-            .embed_gather(&self.eng, self.dec.token_id.ptr, self.dec.hidden.ptr, 1)?;
+        // 1) Embedding lookup direto em WXE1 na GPU quando tied; quando untied, `dec.hidden` já foi preenchido via RAM!
+        if self.embed_cpu.is_none() {
+            self.tied_head
+                .embed_gather(&self.eng, self.dec.token_id.ptr, self.dec.hidden.ptr, 1)?;
+        }
 
         // 2) Camadas Transformer
         for (li, layer) in self.layers.iter().enumerate() {
+            let [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj] =
+                layer.resolve_views(&self.eng, self.stage_slab.as_ref())?;
             self.run_rmsnorm(self.dec.hidden.ptr, layer.input_layernorm.ptr, self.dec.normed.ptr, 1)?;
 
-            layer.q_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.q.ptr)?;
-            layer.k_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.k.ptr)?;
-            layer.v_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.v.ptr)?;
+            q_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.q.ptr)?;
+            k_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.k.ptr)?;
+            v_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.v.ptr)?;
 
             // QK-Norm + RoPE + escrita direta no KV Cache na posição `dec.pos_dev`
             {
@@ -502,7 +782,7 @@ impl Qwen3WmapModel {
                 }
             }
 
-            layer.o_proj.matvec(&self.eng, self.dec.attn_out.ptr, self.dec.o_out.ptr)?;
+            o_proj.matvec(&self.eng, self.dec.attn_out.ptr, self.dec.o_out.ptr)?;
             self.run_res_add(self.dec.hidden.ptr, self.dec.o_out.ptr, cfg.hidden_size)?;
 
             self.run_rmsnorm(
@@ -511,15 +791,15 @@ impl Qwen3WmapModel {
                 self.dec.normed.ptr,
                 1,
             )?;
-            layer.gate_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.gate.ptr)?;
-            layer.up_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.up.ptr)?;
+            gate_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.gate.ptr)?;
+            up_proj.matvec(&self.eng, self.dec.normed.ptr, self.dec.up.ptr)?;
             self.run_swiglu(
                 self.dec.gate.ptr,
                 self.dec.up.ptr,
                 self.dec.mlp_mid.ptr,
                 cfg.intermediate_size,
             )?;
-            layer.down_proj.matvec(&self.eng, self.dec.mlp_mid.ptr, self.dec.mlp_out.ptr)?;
+            down_proj.matvec(&self.eng, self.dec.mlp_mid.ptr, self.dec.mlp_out.ptr)?;
             self.run_res_add(self.dec.hidden.ptr, self.dec.mlp_out.ptr, cfg.hidden_size)?;
         }
 
@@ -588,14 +868,18 @@ impl Qwen3WmapModel {
         let mlp_mid = self.eng.alloc(t * cfg.intermediate_size * 2)?;
         let mlp_out = self.eng.alloc(t * cfg.hidden_size * 2)?;
 
-        self.tied_head.embed_gather(&self.eng, ids_dev.ptr, hidden.ptr, t)?;
+        if !self.upload_cpu_embed_batch(batch_ids, &hidden)? {
+            self.tied_head.embed_gather(&self.eng, ids_dev.ptr, hidden.ptr, t)?;
+        }
 
         let total_heads = (t * (cfg.num_attention_heads + cfg.num_key_value_heads)) as u32;
         for (li, layer) in self.layers.iter().enumerate() {
+            let [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj] =
+                layer.resolve_views(&self.eng, self.stage_slab.as_ref())?;
             self.run_rmsnorm(hidden.ptr, layer.input_layernorm.ptr, normed.ptr, t)?;
-            layer.q_proj.matmul_prefill(&self.eng, normed.ptr, q.ptr, &self.prefill_scratch, t)?;
-            layer.k_proj.matmul_prefill(&self.eng, normed.ptr, k.ptr, &self.prefill_scratch, t)?;
-            layer.v_proj.matmul_prefill(&self.eng, normed.ptr, v.ptr, &self.prefill_scratch, t)?;
+            q_proj.matmul_prefill(&self.eng, normed.ptr, q.ptr, &self.prefill_scratch, t)?;
+            k_proj.matmul_prefill(&self.eng, normed.ptr, k.ptr, &self.prefill_scratch, t)?;
+            v_proj.matmul_prefill(&self.eng, normed.ptr, v.ptr, &self.prefill_scratch, t)?;
 
             {
                 let mut qp = q.ptr;
@@ -676,14 +960,14 @@ impl Qwen3WmapModel {
                 }
             }
 
-            layer.o_proj.matmul_prefill(&self.eng, attn_out.ptr, o_out.ptr, &self.prefill_scratch, t)?;
+            o_proj.matmul_prefill(&self.eng, attn_out.ptr, o_out.ptr, &self.prefill_scratch, t)?;
             self.run_res_add(hidden.ptr, o_out.ptr, t * cfg.hidden_size)?;
 
             self.run_rmsnorm(hidden.ptr, layer.post_attention_layernorm.ptr, normed.ptr, t)?;
-            layer.gate_proj.matmul_prefill(&self.eng, normed.ptr, gate.ptr, &self.prefill_scratch, t)?;
-            layer.up_proj.matmul_prefill(&self.eng, normed.ptr, up.ptr, &self.prefill_scratch, t)?;
+            gate_proj.matmul_prefill(&self.eng, normed.ptr, gate.ptr, &self.prefill_scratch, t)?;
+            up_proj.matmul_prefill(&self.eng, normed.ptr, up.ptr, &self.prefill_scratch, t)?;
             self.run_swiglu(gate.ptr, up.ptr, mlp_mid.ptr, t * cfg.intermediate_size)?;
-            layer.down_proj.matmul_prefill(&self.eng, mlp_mid.ptr, mlp_out.ptr, &self.prefill_scratch, t)?;
+            down_proj.matmul_prefill(&self.eng, mlp_mid.ptr, mlp_out.ptr, &self.prefill_scratch, t)?;
             self.run_res_add(hidden.ptr, mlp_out.ptr, t * cfg.hidden_size)?;
         }
 
@@ -890,6 +1174,8 @@ impl Qwen3WmapModel {
             } else {
                 // Caminho normal: 1 passo unitário via CUDA Graph!
                 let ts = Instant::now();
+                let cur_tok = *history.last().unwrap();
+                self.upload_cpu_embed_token(cur_tok)?;
                 if let Some(graph) = &self.decode_graph {
                     self.eng.launch_graph(graph)?;
                 } else {
@@ -995,9 +1281,11 @@ impl Qwen3WmapModel {
             first_greedy
         } else {
             let last_p_pos = (prompt_ids.len() - 1) as i32;
-            self.eng.upload_i32_async(&self.dec.token_id, &[*prompt_ids.last().unwrap() as i32])?;
+            let last_p_tok = *prompt_ids.last().unwrap();
+            self.eng.upload_i32_async(&self.dec.token_id, &[last_p_tok as i32])?;
             self.eng.upload_i32_async(&self.dec.pos_dev, &[last_p_pos])?;
             self.eng.upload_i32_async(&self.dec.seq_len_dev, &[last_p_pos + 1])?;
+            self.upload_cpu_embed_token(last_p_tok)?;
             self.enqueue_decode_step_with_argmax()?;
             self.eng.sync()?;
             let logits0 = self.eng.download_u16(&self.dec.logits, self.cfg.vocab_size)?;
@@ -1027,6 +1315,7 @@ impl Qwen3WmapModel {
             }
             let ts = Instant::now();
             if sampling.is_greedy() {
+                self.upload_cpu_embed_token(cur_tok)?;
                 if let Some(graph) = &self.decode_graph {
                     self.eng.launch_graph(graph)?;
                 } else {
@@ -1039,6 +1328,7 @@ impl Qwen3WmapModel {
                 self.eng.upload_i32_async(&self.dec.token_id, &[cur_tok as i32])?;
                 self.eng.upload_i32_async(&self.dec.pos_dev, &[pos])?;
                 self.eng.upload_i32_async(&self.dec.seq_len_dev, &[pos + 1])?;
+                self.upload_cpu_embed_token(cur_tok)?;
                 if let Some(graph) = &self.decode_graph {
                     self.eng.launch_graph(graph)?;
                 } else {
@@ -1146,6 +1436,13 @@ impl AnyWmapModel {
         match self {
             Self::Qwen3(_) => "qwen3",
             Self::Qwen4(_) => "qwen4_moe",
+        }
+    }
+
+    pub fn gpu_name(&self) -> &str {
+        match self {
+            Self::Qwen3(m) => &m.eng.device_name,
+            Self::Qwen4(m) => &m.eng.device_name,
         }
     }
 

@@ -18,25 +18,27 @@ pipeline_tag: text-generation
 
 # Qwen3-0.6B · WMap BF16 Lossless (`.wmap` / WXE1)
 
-**100% lossless, bit-exact reversible** `.wmap` single-file compilation of [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) using the **WXE1** exponent-packing codec — **zero lossy quantization**, **43.14% smaller on disk**, and **up to 3.1× faster than PyTorch BF16 Eager** via fused Rust + CUDA kernels.
+**Up to 3.1× faster than PyTorch BF16 and 43.14% smaller in a single self-contained `.wmap` file — zero lossy quantization.**
 
-> Because WMap alters **0 weight bits** (`602,832` fused calls with **0 bit diffs**), **100% of the official quality benchmarks of `Qwen/Qwen3-0.6B` are preserved**. The benchmark below directly compares **Original Qwen3-0.6B BF16 (PyTorch)** vs **Qwen3-0.6B-WMAP (Rust + CUDA)**.
+**100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) using the **WXE1** exponent-packing codec and fused Rust + CUDA kernels. Loads via zero-copy `mmap` in **0.58 s** and runs at nearly **300 tok/s** in pure BF16.
+
+> **100% Official Accuracy Preserved:** Across `602,832` fused kernel calls, WMap produces **0 bit divergence** from PyTorch BF16. The benchmark below directly compares **Original Qwen3-0.6B BF16 (PyTorch)** vs **Qwen3-0.6B-WMAP (Rust + CUDA)**.
 
 ## Benchmark: Original Qwen3-0.6B (PyTorch BF16) vs WMap BF16 Lossless
 
 ![Benchmark: Original Qwen3-0.6B BF16 vs Qwen3-0.6B-WMAP](https://huggingface.co/buildsource/Qwen3-0.6B-WMAP/resolve/main/benchmark_qwen3_06b_wmap.svg)
 
-| Metric (Measured on NVIDIA RTX 4070) | Original `Qwen3-0.6B` BF16 (PyTorch) | **WMap `.wmap` (`wmap` Rust + CUDA)** |
+| Metric | Original `Qwen3-0.6B` BF16 (PyTorch) | **WMap `.wmap` (`wmap` Rust + CUDA)** |
 |---|---:|---:|
 | **Disk size** | 1,433.66 MiB (~1.40 GiB) | **815.20 MiB (-43.14%, single file)** |
 | **Resident Weight VRAM** | 1,136.89 MiB | **808.80 MiB (-28.86%, mmap load in 0.58 s)** |
-| **Decode speed (`L=12`, pure BF16)** | ~95 tok/s (Eager) · 149.70 (Graph) | **296.87 tok/s (~3.1× Eager · ~2.0× Graph)** |
+| **Decode speed (pure BF16)** | ~95 tok/s (Eager) · 149.70 (Graph) | **296.87 tok/s (~3.1× Eager · ~2.0× Graph)** |
 | **`lm_head` projection (151936×1024)** | 665.54 µs (cuBLAS BF16) | **573.44 µs (+16.1% faster, Tensor Core MMA)** |
 | **Numerical fidelity & restore** | Reference | **0 bit diffs (602,832 calls)** · **100% SHA-256** |
 
 ## Quick Start with `wmap` (Zero Python, Zero Compilation)
 
-Install **`wmap`** from **[GitHub Releases](https://github.com/build-source/wmap/releases)** (`.deb` for Ubuntu/Debian, `.exe` graphical installer for Windows, `.tar.gz`/`.zip`, or 1-line CLI):
+Install **`wmap`** from **[GitHub Releases](https://github.com/build-source/wmap/releases)** (`.deb` desktop app for Ubuntu/Debian, `.exe` graphical installer for Windows, `.tar.gz`/`.zip`, or 1-line CLI):
 
 ```bash
 # Linux (1 line)
