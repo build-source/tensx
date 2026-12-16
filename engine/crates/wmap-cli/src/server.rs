@@ -4,9 +4,10 @@
 //! autenticação opcional (`--api-key`), shutdown gracioso (`SIGINT`/`SIGTERM`), multi-modelo sob demanda (`--models-dir`)
 //! e Chat Web multimodal com botão Parar embutido em `GET /`.
 
+use crate::storage::{default_db_path, StudioDb, UpsertConversationInput};
 use anyhow::{anyhow, bail, Result};
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -44,6 +45,7 @@ pub struct ServerConfig {
     pub verify: bool,
     pub api_key: Option<String>,
     pub max_queue: usize,
+    pub db_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +115,7 @@ pub struct AppState {
     pub active: Mutex<ActiveModelSlot>,
     pub queue_sem: Arc<Semaphore>,
     pub metrics: ServerMetrics,
+    pub db: Arc<StudioDb>,
 }
 
 impl AppState {
@@ -881,6 +884,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
         (slot.name.clone(), ms, mm)
     };
     let available: Vec<String> = state.catalog.keys().cloned().collect();
+    let storage_stats = state.db.stats().ok();
     Json(json!({
         "status": "ok",
         "active_model": active_name,
@@ -891,8 +895,124 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
         "queue_max": state.cfg.max_queue,
         "vram_free_mb": (metrics.vram_free_bytes as f64 / (1024.0 * 1024.0)).round(),
         "vram_total_mb": (metrics.vram_total_bytes as f64 / (1024.0 * 1024.0)).round(),
-        "uptime_seconds": state.metrics.started_at.elapsed().as_secs()
+        "uptime_seconds": state.metrics.started_at.elapsed().as_secs(),
+        "storage": storage_stats
     }))
+}
+
+// ---------- WMap Studio SQLite Persistence API ----------
+
+async fn studio_list_conversations(State(state): State<Arc<AppState>>) -> Response {
+    match state.db.list_conversations() {
+        Ok(list) => Json(json!({ "conversations": list })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Erro ao listar conversas: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_get_conversation(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.db.get_conversation(&id) {
+        Ok(Some(conv)) => Json(conv).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Conversa não encontrada" })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Erro ao carregar conversa: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_upsert_conversation(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Json(payload): Json<UpsertConversationInput>,
+) -> Response {
+    if id.trim().is_empty() || id.len() > 128 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "ID de conversa inválido" })),
+        )
+            .into_response();
+    }
+    match state.db.upsert_conversation(&id, payload) {
+        Ok(saved) => Json(saved).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("Erro ao salvar conversa: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_delete_conversation(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.db.delete_conversation(&id) {
+        Ok(deleted) => Json(json!({ "deleted": deleted, "id": id })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Erro ao remover conversa: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_get_attachment(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.db.get_attachment(&id) {
+        Ok(Some(blob)) => {
+            let mut resp = Response::new(axum::body::Body::from(blob.data));
+            let headers = resp.headers_mut();
+            let mime = HeaderValue::from_str(&blob.mime_type)
+                .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
+            headers.insert(header::CONTENT_TYPE, mime);
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=31536000, immutable"),
+            );
+            let safe_name: String = blob
+                .filename
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                .collect();
+            if !safe_name.is_empty() {
+                if let Ok(cd) = HeaderValue::from_str(&format!("inline; filename=\"{}\"", safe_name)) {
+                    headers.insert(header::CONTENT_DISPOSITION, cd);
+                }
+            }
+            resp
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Erro ao ler anexo: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_stats(State(state): State<Arc<AppState>>) -> Response {
+    match state.db.stats() {
+        Ok(s) => Json(s).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Erro ao ler stats SQLite: {}", e) })),
+        )
+            .into_response(),
+    }
 }
 
 async fn metrics_handler(State(state): State<Arc<AppState>>) -> Response {
@@ -1815,6 +1935,10 @@ pub async fn serve_http(
     let spec_k = cfg.spec_k;
     let model_list = cat_map.keys().cloned().collect::<Vec<_>>().join(", ");
 
+    let db_path = cfg.db_path.clone().unwrap_or_else(default_db_path);
+    let db = Arc::new(StudioDb::open(&db_path)?);
+    let db_display = db.path().display().to_string();
+
     let state = Arc::new(AppState {
         cfg,
         catalog: cat_map,
@@ -1829,6 +1953,7 @@ pub async fn serve_http(
             queue_rejected_total: AtomicU64::new(0),
             queue_in_flight: AtomicUsize::new(0),
         },
+        db,
     });
 
     let app = Router::new()
@@ -1840,17 +1965,26 @@ pub async fn serve_http(
         .route("/api/show", post(api_show))
         .route("/api/generate", post(api_generate))
         .route("/api/chat", post(api_chat))
+        .route("/api/studio/conversations", get(studio_list_conversations))
+        .route(
+            "/api/studio/conversations/:id",
+            get(studio_get_conversation)
+                .put(studio_upsert_conversation)
+                .delete(studio_delete_conversation),
+        )
+        .route("/api/studio/attachments/:id", get(studio_get_attachment))
+        .route("/api/studio/stats", get(studio_stats))
         .route("/v1/models", get(v1_models))
         .route("/v1/chat/completions", post(v1_chat_completions))
         .route("/*path", options(|| async { StatusCode::NO_CONTENT }))
-        .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), auth_middleware))
         .layer(middleware::from_fn(add_cors))
         .with_state(state);
 
     println!(
-        "WMap Server v6 pronto em http://{} (modelos: [{}], spec_k={}, max_queue={}, auth={}, /health, /metrics)",
-        addr, model_list, spec_k, max_queue, auth_label
+        "WMap Server v6 pronto em http://{} (modelos: [{}], spec_k={}, max_queue={}, auth={}, sqlite={}, /health, /metrics)",
+        addr, model_list, spec_k, max_queue, auth_label, db_display
     );
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     axum::serve(listener, app)

@@ -397,8 +397,29 @@
             <span class="text-[12.5px] text-on-surface-variant">Tokens / Cancelados</span>
             <span id="stat-tokens" class="font-mono text-[12px] text-on-surface-variant">0 · 0</span>
           </div>
+          <div id="stat-db-card" class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex flex-col gap-1" title="Banco SQLite local">
+            <div class="flex items-center justify-between">
+              <span class="text-[12.5px] text-on-surface-variant flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[14px] text-tertiary">database</span>
+                SQLite Local
+              </span>
+              <span id="stat-db" class="font-mono text-[11.5px] text-tertiary">--</span>
+            </div>
+            <span id="stat-db-path" class="font-mono text-[10px] text-outline truncate"></span>
+          </div>
         </div>
       </aside>
+    </div>
+  </div>
+
+  <!-- Full-Resolution Image Lightbox Modal -->
+  <div id="img-lightbox" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 cursor-zoom-out">
+    <button type="button" id="lightbox-close" class="absolute top-4 right-4 p-2 rounded-full bg-surface-container-high/90 border border-outline-variant text-on-surface hover:text-primary transition-colors" title="Fechar (Esc)">
+      <span class="material-symbols-outlined text-[22px]">close</span>
+    </button>
+    <div class="flex flex-col items-center gap-2.5 max-w-[92vw] max-h-[92vh]" onclick="event.stopPropagation()">
+      <img id="lightbox-img" src="" alt="Visualização da imagem" class="max-w-[90vw] max-h-[82vh] rounded-2xl border border-outline-variant/70 shadow-2xl object-contain bg-surface-container-lowest" />
+      <span id="lightbox-caption" class="font-mono text-[12px] text-on-surface-variant"></span>
     </div>
   </div>
 
@@ -539,65 +560,237 @@
       return out.join('');
     }
 
-    // ---------- Conversations Persistence ----------
-    function loadConversations() {
-      try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) conversations = JSON.parse(raw);
-      } catch { conversations = []; }
-      if (!Array.isArray(conversations) || conversations.length === 0) {
-        createNewConversation(false);
-      } else {
-        activeConvId = conversations[0].id;
-      }
-      renderSidebar();
-      renderActiveConversation();
+    // ---------- Conversations Persistence (Local SQLite API) ----------
+    const MIGRATED_KEY = 'wmap_studio_sqlite_migrated_v1';
+
+    function fmtBytes(bytes) {
+      if (!bytes && bytes !== 0) return '';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    function saveConversations() {
-      // Salva até 12 conversas (sem imagens base64 pesadas no localStorage para nunca estourar cota)
-      const light = conversations.slice(0, 12).map(c => ({
+    function openLightbox(src, caption) {
+      const lb = document.getElementById('img-lightbox');
+      document.getElementById('lightbox-img').src = src;
+      document.getElementById('lightbox-caption').textContent = caption || '';
+      lb.classList.remove('hidden');
+    }
+    function closeLightbox() {
+      const lb = document.getElementById('img-lightbox');
+      lb.classList.add('hidden');
+      document.getElementById('lightbox-img').src = '';
+    }
+    document.getElementById('img-lightbox').addEventListener('click', closeLightbox);
+    document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
+
+    function normalizeMessageFromServer(m) {
+      return {
+        role: m.role,
+        content: m.content || '',
+        thinking: m.thinking || '',
+        meta: m.meta || '',
+        attachments: Array.isArray(m.attachments) ? m.attachments : [],
+      };
+    }
+
+    function normalizeConvFromServer(c) {
+      return {
         id: c.id,
-        title: c.title,
-        updatedAt: c.updatedAt,
-        messages: c.messages.map(m => ({
+        title: c.title || 'Nova conversa',
+        model: c.model || '',
+        createdAt: c.created_at || Date.now(),
+        updatedAt: c.updated_at || Date.now(),
+        messageCount: typeof c.message_count === 'number' ? c.message_count : (Array.isArray(c.messages) ? c.messages.length : 0),
+        messages: Array.isArray(c.messages) ? c.messages.map(normalizeMessageFromServer) : null,
+      };
+    }
+
+    async function fetchConversationDetail(id) {
+      const res = await fetch(`/api/studio/conversations/${encodeURIComponent(id)}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      return normalizeConvFromServer(data);
+    }
+
+    async function persistConversation(conv) {
+      if (!conv) return;
+      const payload = {
+        title: conv.title || 'Nova conversa',
+        model: conv.model || selectedModel || '',
+        created_at: conv.createdAt || Date.now(),
+        updated_at: conv.updatedAt || Date.now(),
+        messages: (conv.messages || []).map(m => ({
           role: m.role,
-          content: m.content,
+          content: m.content || '',
           thinking: m.thinking || '',
           meta: m.meta || '',
-          imgName: m.imgName || null
-        }))
-      }));
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(light)); } catch {}
+          attachments: (m.attachments || []).map(att => {
+            if (att.id && !att.pendingDataBase64) {
+              return { id: att.id, filename: att.filename, mime_type: att.mime_type };
+            }
+            return {
+              id: att.id || null,
+              filename: att.filename || 'imagem.png',
+              mime_type: att.mime_type || 'image/png',
+              data_base64: att.pendingDataBase64 || null,
+            };
+          }),
+        })),
+      };
+      try {
+        const res = await fetch(`/api/studio/conversations/${encodeURIComponent(conv.id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          const saved = await res.json();
+          conv.updatedAt = saved.updated_at;
+          conv.createdAt = saved.created_at;
+          conv.messageCount = saved.messages.length;
+          // Atualiza os anexos com os IDs e URLs persistidos no SQLite, preservando `images` em cache RAM
+          saved.messages.forEach((sm, idx) => {
+            if (conv.messages[idx]) {
+              conv.messages[idx].attachments = sm.attachments || [];
+            }
+          });
+        }
+      } catch (e) {
+        console.warn('Falha ao salvar conversa no SQLite:', e);
+      }
+    }
+
+    async function migrateLegacyLocalStorage() {
+      if (localStorage.getItem(MIGRATED_KEY)) return;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          localStorage.setItem(MIGRATED_KEY, '1');
+          return;
+        }
+        const legacy = JSON.parse(raw);
+        if (Array.isArray(legacy) && legacy.length > 0) {
+          for (const c of legacy) {
+            if (!c || !c.id || !Array.isArray(c.messages) || c.messages.length === 0) continue;
+            await fetch(`/api/studio/conversations/${encodeURIComponent(c.id)}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                title: c.title || 'Nova conversa',
+                model: c.model || selectedModel || '',
+                created_at: c.updatedAt || Date.now(),
+                updated_at: c.updatedAt || Date.now(),
+                messages: c.messages.map(m => ({
+                  role: m.role,
+                  content: m.content || '',
+                  thinking: m.thinking || '',
+                  meta: m.meta || '',
+                  attachments: [],
+                })),
+              }),
+            });
+          }
+        }
+        localStorage.setItem(MIGRATED_KEY, '1');
+      } catch (e) {
+        console.warn('Migração localStorage->SQLite ignorada:', e);
+      }
+    }
+
+    async function loadConversations() {
+      try {
+        let res = await fetch('/api/studio/conversations');
+        let list = res.ok ? ((await res.json()).conversations || []) : [];
+        if (list.length === 0) {
+          await migrateLegacyLocalStorage();
+          res = await fetch('/api/studio/conversations');
+          list = res.ok ? ((await res.json()).conversations || []) : [];
+        }
+        conversations = list.map(normalizeConvFromServer);
+      } catch (e) {
+        console.warn('Erro ao carregar SQLite:', e);
+        conversations = [];
+      }
+
+      if (conversations.length === 0) {
+        await createNewConversation(false);
+      } else {
+        activeConvId = conversations[0].id;
+        const detail = await fetchConversationDetail(activeConvId);
+        if (detail) {
+          conversations[0] = detail;
+        } else {
+          conversations[0].messages = [];
+        }
+        renderSidebar();
+        renderActiveConversation();
+      }
     }
 
     function getActiveConv() {
       return conversations.find(c => c.id === activeConvId) || conversations[0];
     }
 
-    function createNewConversation(focus = true) {
+    async function selectConversation(id) {
       if (isGenerating) stopGeneration();
-      const conv = { id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), title: 'Nova conversa', updatedAt: Date.now(), messages: [] };
+      activeConvId = id;
+      const idx = conversations.findIndex(c => c.id === id);
+      if (idx >= 0 && conversations[idx].messages === null) {
+        const detail = await fetchConversationDetail(id);
+        if (detail) conversations[idx] = detail;
+        else conversations[idx].messages = [];
+      }
+      renderSidebar();
+      renderActiveConversation();
+    }
+
+    async function createNewConversation(focus = true) {
+      if (isGenerating) stopGeneration();
+      // Se já existe uma conversa vazia no topo, apenas seleciona ela para não acumular rascunhos vazios
+      const existingEmpty = conversations.find(c => (c.messages ? c.messages.length === 0 : c.messageCount === 0));
+      if (existingEmpty) {
+        activeConvId = existingEmpty.id;
+        if (existingEmpty.messages === null) existingEmpty.messages = [];
+        clearAttachment();
+        renderSidebar();
+        renderActiveConversation();
+        if (focus) promptInput.focus();
+        return;
+      }
+      const now = Date.now();
+      const conv = {
+        id: 'c_' + now + '_' + Math.random().toString(36).slice(2, 6),
+        title: 'Nova conversa',
+        model: selectedModel || '',
+        createdAt: now,
+        updatedAt: now,
+        messageCount: 0,
+        messages: [],
+      };
       conversations.unshift(conv);
       activeConvId = conv.id;
       clearAttachment();
-      saveConversations();
       renderSidebar();
       renderActiveConversation();
       if (focus) promptInput.focus();
     }
 
-    function deleteConversation(id, ev) {
+    async function deleteConversation(id, ev) {
       ev.stopPropagation();
+      try {
+        await fetch(`/api/studio/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      } catch {}
       conversations = conversations.filter(c => c.id !== id);
       if (conversations.length === 0) {
-        createNewConversation(false);
+        await createNewConversation(false);
       } else if (activeConvId === id) {
-        activeConvId = conversations[0].id;
+        await selectConversation(conversations[0].id);
+      } else {
+        renderSidebar();
       }
-      saveConversations();
-      renderSidebar();
-      renderActiveConversation();
+      pollTelemetry();
     }
 
     function renderSidebar() {
@@ -607,6 +800,7 @@
 
       conversations.forEach((c, idx) => {
         const isActive = c.id === activeConvId;
+        const msgCount = c.messages ? c.messages.length : (c.messageCount || 0);
         const btn = document.createElement('div');
         btn.className = `group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg cursor-pointer transition-colors ${
           isActive
@@ -619,18 +813,13 @@
             <span class="truncate text-[12.5px] ${isActive ? 'font-medium' : ''}">${escHtml(c.title)}</span>
           </div>
           <div class="flex items-center gap-1 shrink-0">
-            ${idx < 4 && c.messages.length > 0 ? '<span class="hidden group-hover:hidden sm:inline-flex items-center px-1 py-0.5 rounded bg-secondary/12 text-secondary font-mono text-[9.5px]" title="Elegível ao Prefix Cache RAM">RAM</span>' : ''}
+            ${idx < 4 && msgCount > 0 ? '<span class="hidden group-hover:hidden sm:inline-flex items-center px-1 py-0.5 rounded bg-secondary/12 text-secondary font-mono text-[9.5px]" title="Elegível ao Prefix Cache RAM">RAM</span>' : ''}
             <button type="button" class="del-conv-btn opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-error transition-opacity" title="Remover conversa">
               <span class="material-symbols-outlined text-[14px]">close</span>
             </button>
           </div>
         `;
-        btn.addEventListener('click', () => {
-          if (isGenerating) stopGeneration();
-          activeConvId = c.id;
-          renderSidebar();
-          renderActiveConversation();
-        });
+        btn.addEventListener('click', () => selectConversation(c.id));
         btn.querySelector('.del-conv-btn').addEventListener('click', (e) => deleteConversation(c.id, e));
         convListEl.appendChild(btn);
       });
@@ -639,7 +828,7 @@
     function renderActiveConversation() {
       const conv = getActiveConv();
       messagesFeed.innerHTML = '';
-      if (!conv || conv.messages.length === 0) {
+      if (!conv || !conv.messages || conv.messages.length === 0) {
         welcomeView.classList.remove('hidden');
         messagesFeed.classList.add('hidden');
         return;
@@ -661,13 +850,39 @@
       row.className = 'flex justify-end';
       const inner = document.createElement('div');
       inner.className = 'max-w-[82%] p-3.5 rounded-2xl rounded-tr-sm bg-primary/14 border border-primary/28 shadow-sm flex flex-col gap-2.5';
-      if (m.imgDataUrl || m.imgName) {
+      const atts = Array.isArray(m.attachments) ? m.attachments : [];
+      if (atts.length > 0) {
+        const gallery = document.createElement('div');
+        gallery.className = 'flex flex-wrap gap-2';
+        atts.forEach(att => {
+          const src = att.url || att.dataUrl;
+          if (!src) return;
+          const card = document.createElement('div');
+          card.className = 'flex flex-col gap-1.5 p-1.5 rounded-xl bg-surface-container-lowest/85 border border-outline-variant/65 max-w-[300px]';
+          const im = document.createElement('img');
+          im.src = src;
+          im.alt = att.filename || 'imagem';
+          im.loading = 'lazy';
+          im.className = 'max-w-[280px] max-h-[240px] rounded-lg object-contain bg-black/20 cursor-zoom-in hover:opacity-95 transition-opacity';
+          const caption = `${att.filename || 'imagem.png'}${att.size_bytes ? ' · ' + fmtBytes(att.size_bytes) : ''}`;
+          im.addEventListener('click', () => openLightbox(src, caption));
+          card.appendChild(im);
+          const meta = document.createElement('div');
+          meta.className = 'flex items-center justify-between gap-2 px-1';
+          meta.innerHTML = `<span class="font-mono text-[11px] text-on-surface-variant truncate">${escHtml(att.filename || 'imagem.png')}</span>` +
+                           (att.size_bytes ? `<span class="text-[10px] text-outline shrink-0">${escHtml(fmtBytes(att.size_bytes))}</span>` : '');
+          card.appendChild(meta);
+          gallery.appendChild(card);
+        });
+        inner.appendChild(gallery);
+      } else if (m.imgDataUrl || m.imgName) {
         const chip = document.createElement('div');
         chip.className = 'flex items-center gap-2.5 p-2 rounded-xl bg-surface-container-lowest/80 border border-outline-variant/65';
         if (m.imgDataUrl) {
           const im = document.createElement('img');
           im.src = m.imgDataUrl;
-          im.className = 'w-14 h-14 rounded-lg object-cover border border-outline-variant/60';
+          im.className = 'max-w-[260px] max-h-[220px] rounded-lg object-contain border border-outline-variant/60 cursor-zoom-in';
+          im.addEventListener('click', () => openLightbox(m.imgDataUrl, m.imgName || 'imagem.png'));
           chip.appendChild(im);
         } else {
           chip.innerHTML = '<span class="material-symbols-outlined text-secondary">image</span>';
@@ -883,7 +1098,9 @@
         pendingImg = {
           dataUrl,
           base64: dataUrl.split(',')[1],
+          mimeType: file.type || 'image/png',
           name: file.name || 'imagem_colada.png',
+          sizeBytes: file.size || 0,
           size: `${(file.size / 1024).toFixed(1)} KB`
         };
         attachmentThumb.src = dataUrl;
@@ -989,6 +1206,15 @@
           document.getElementById('engine-tag').textContent = `Rust + CUDA · MTP k=${h.spec_k ?? 1}`;
           document.getElementById('uptime-tag').textContent = fmtUptime(h.uptime_seconds);
           document.getElementById('stat-queue').textContent = `${h.queue_in_flight ?? 0} / ${h.queue_max ?? 8}`;
+          if (h.storage) {
+            const st = h.storage;
+            const dbEl = document.getElementById('stat-db');
+            const dbPathEl = document.getElementById('stat-db-path');
+            const dbCard = document.getElementById('stat-db-card');
+            if (dbEl) dbEl.textContent = `${st.conversations_count} conv · ${st.attachments_count} img · ${fmtBytes(st.db_size_bytes)}`;
+            if (dbPathEl) dbPathEl.textContent = st.db_path || '';
+            if (dbCard) dbCard.title = st.db_path || 'SQLite local';
+          }
         } else {
           dot.className = 'w-2 h-2 rounded-full bg-error shrink-0';
           if (drawerDot) drawerDot.className = 'w-1.5 h-1.5 rounded-full bg-error';
@@ -1046,18 +1272,36 @@
     }
     stopBtn.addEventListener('click', stopGeneration);
     newChatBtn.addEventListener('click', () => createNewConversation(true));
-    clearBtn.addEventListener('click', () => {
+    clearBtn.addEventListener('click', async () => {
       if (isGenerating) stopGeneration();
       const conv = getActiveConv();
       if (conv) {
         conv.messages = [];
+        conv.messageCount = 0;
         conv.title = 'Nova conversa';
-        saveConversations();
+        conv.updatedAt = Date.now();
+        await persistConversation(conv);
         renderSidebar();
         renderActiveConversation();
+        pollTelemetry();
       }
       clearAttachment();
     });
+
+    async function attachmentUrlToBase64(url) {
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          resolve(res.includes(',') ? res.split(',')[1] : res);
+        };
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+    }
 
     async function runAssistantTurn(conv) {
       isGenerating = true;
@@ -1067,7 +1311,7 @@
 
       // Remove botões Regenerar de turnos anteriores (apenas o último turno fica regenerável)
       messagesFeed.querySelectorAll('.regen-btn').forEach(b => b.remove());
-      const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Gerando...' };
+      const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Gerando...', attachments: [] };
       conv.messages.push(assistantMsg);
       const ui = buildAssistantBlock(assistantMsg, true);
       messagesFeed.appendChild(ui.root);
@@ -1082,12 +1326,27 @@
       if (temp > 0) { opts.top_p = topP; opts.top_k = 20; }
       if (stopSequences.length > 0) { opts.stop = stopSequences; }
 
-      // Monta payload limpo para /api/chat
-      const apiMessages = conv.messages.slice(0, -1).map(m => {
+      // Monta payload limpo para /api/chat (reidrata imagens salvas no SQLite se o usuário continuar a conversa após F5)
+      const apiMessages = [];
+      for (const m of conv.messages.slice(0, -1)) {
         const o = { role: m.role, content: m.content };
-        if (m.images && m.images.length) o.images = m.images;
-        return o;
-      });
+        if (m.images && m.images.length) {
+          o.images = m.images;
+        } else if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+          const loaded = [];
+          for (const att of m.attachments) {
+            if (att.url) {
+              const b64 = await attachmentUrlToBase64(att.url);
+              if (b64) loaded.push(b64);
+            }
+          }
+          if (loaded.length > 0) {
+            m.images = loaded;
+            o.images = loaded;
+          }
+        }
+        apiMessages.push(o);
+      }
 
       activeAbort = new AbortController();
       let fullThink = '', fullContent = '', firstTokenAt = null;
@@ -1172,7 +1431,10 @@
         stopBtn.classList.add('hidden');
         stopBtn.classList.remove('flex');
         conv.updatedAt = Date.now();
-        saveConversations();
+        conv.model = selectedModel || conv.model || '';
+        // Reordena conversa mais recente para o topo da sidebar
+        conversations = [conv, ...conversations.filter(c => c.id !== conv.id)];
+        await persistConversation(conv);
         renderSidebar();
         pollTelemetry();
         promptInput.focus();
@@ -1197,21 +1459,30 @@
       if (!text && !pendingImg) return;
 
       const conv = getActiveConv();
+      if (!conv.messages) conv.messages = [];
       const userMsg = {
         role: 'user',
         content: text || 'Descreva esta imagem em detalhes.',
+        attachments: [],
       };
       if (pendingImg) {
         userMsg.images = [pendingImg.base64];
-        userMsg.imgDataUrl = pendingImg.dataUrl;
-        userMsg.imgName = pendingImg.name;
-        userMsg.imgSize = pendingImg.size;
+        userMsg.attachments = [{
+          filename: pendingImg.name,
+          mime_type: pendingImg.mimeType || 'image/png',
+          size_bytes: pendingImg.sizeBytes || 0,
+          dataUrl: pendingImg.dataUrl,
+          pendingDataBase64: pendingImg.dataUrl,
+        }];
       }
       if (conv.messages.length === 0) {
         conv.title = userMsg.content.slice(0, 38) + (userMsg.content.length > 38 ? '…' : '');
       }
       conv.messages.push(userMsg);
+      conv.messageCount = conv.messages.length;
+      conv.model = selectedModel || conv.model || '';
       conv.updatedAt = Date.now();
+      conversations = [conv, ...conversations.filter(c => c.id !== conv.id)];
 
       promptInput.value = '';
       autoResizeTextarea();
@@ -1221,6 +1492,8 @@
       messagesFeed.classList.remove('hidden');
       messagesFeed.appendChild(buildUserBubble(userMsg));
       renderSidebar();
+      // Salva imediatamente a mensagem do usuário + imagem no SQLite antes mesmo de terminar a resposta
+      await persistConversation(conv);
       await runAssistantTurn(conv);
     });
 

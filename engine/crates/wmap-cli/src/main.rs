@@ -1,6 +1,7 @@
 //! Binário único WMap em Rust + CUDA (`inspect`, `run`, `bench`, `serve`).
 
 mod server;
+mod storage;
 
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
@@ -125,6 +126,9 @@ enum Command {
         /// Limite máximo de requisições simultâneas na fila antes de retornar HTTP 503
         #[arg(long, default_value_t = 8)]
         max_queue: usize,
+        /// Caminho do banco SQLite local para histórico e imagens do WMap Studio (padrão: ~/.local/share/wmap/studio.db)
+        #[arg(long)]
+        db_path: Option<PathBuf>,
     },
 }
 
@@ -501,6 +505,7 @@ async fn main() -> Result<()> {
             prewarm,
             api_key,
             max_queue,
+            db_path,
         } => {
             let srv_cfg = server::ServerConfig {
                 host,
@@ -512,6 +517,7 @@ async fn main() -> Result<()> {
                 verify,
                 api_key,
                 max_queue,
+                db_path,
             };
             let mut catalog: Vec<server::DiscoveredModel> = Vec::new();
             if let Some(dir) = &models_dir {
