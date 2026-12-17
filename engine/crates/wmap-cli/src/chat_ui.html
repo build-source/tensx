@@ -68,7 +68,20 @@
       font-feature-settings: "cv02", "cv03", "cv04", "cv11";
       touch-action: manipulation;
       overscroll-behavior: none;
+      overflow-x: hidden;
+      max-width: 100vw;
       -webkit-text-size-adjust: 100%;
+    }
+    .md-body {
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    .md-body pre, .md-body code {
+      max-width: 100%;
+    }
+    .md-body img, .md-body svg, .md-body iframe {
+      max-width: 100%;
     }
     @media (max-width: 639px) {
       input, textarea, select { font-size: 16px !important; }
@@ -365,8 +378,8 @@
           </div>
         </div>
 
-        <!-- Scrollable Feed / Empty State -->
-        <main id="chat-scroll" class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
+        <!-- Scrollable Feed / Empty State (vertical scroll ONLY — zero horizontal overflow) -->
+        <main id="chat-scroll" class="flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full px-3 sm:px-6 py-4 sm:py-6">
           <!-- Welcome Empty State -->
           <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-2 sm:py-4">
             <div class="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl overflow-hidden mt-2 sm:mt-0 mb-3 sm:mb-5 shadow-[0_0_36px_rgba(254,200,3,0.18)]">
@@ -423,7 +436,7 @@
           </div>
 
           <!-- Active Messages Feed (Stitch Screen 1) -->
-          <div id="messages-feed" class="hidden max-w-[840px] mx-auto flex flex-col gap-6 pb-4"></div>
+          <div id="messages-feed" class="hidden w-full max-w-[840px] mx-auto flex flex-col gap-6 pb-4 min-w-0 overflow-x-hidden"></div>
         </main>
 
         <!-- Bottom Floating Composer -->
@@ -1739,23 +1752,23 @@
 
     function buildUserBubble(m) {
       const row = document.createElement('div');
-      row.className = 'flex justify-end';
+      row.className = 'flex justify-end w-full min-w-0';
       const inner = document.createElement('div');
-      inner.className = 'max-w-[82%] p-3.5 rounded-2xl rounded-tr-sm bg-primary/14 border border-primary/28 shadow-sm flex flex-col gap-2.5';
+      inner.className = 'max-w-[90%] sm:max-w-[82%] min-w-0 overflow-hidden p-3 sm:p-3.5 rounded-2xl rounded-tr-sm bg-primary/14 border border-primary/28 shadow-sm flex flex-col gap-2.5';
       const atts = Array.isArray(m.attachments) ? m.attachments : [];
       if (atts.length > 0) {
         const gallery = document.createElement('div');
-        gallery.className = 'flex flex-wrap gap-2';
+        gallery.className = 'flex flex-wrap gap-2 max-w-full';
         atts.forEach(att => {
           const src = att.url || att.dataUrl;
           if (!src) return;
           const card = document.createElement('div');
-          card.className = 'flex flex-col gap-1.5 p-1.5 rounded-xl bg-surface-container-lowest/85 border border-outline-variant/65 max-w-[300px]';
+          card.className = 'flex flex-col gap-1.5 p-1.5 rounded-xl bg-surface-container-lowest/85 border border-outline-variant/65 max-w-full sm:max-w-[300px] min-w-0';
           const im = document.createElement('img');
           im.src = src;
           im.alt = att.filename || 'imagem';
           im.loading = 'lazy';
-          im.className = 'max-w-[280px] max-h-[240px] rounded-lg object-contain bg-black/20 cursor-zoom-in hover:opacity-95 transition-opacity';
+          im.className = 'w-full max-w-full sm:max-w-[280px] max-h-[240px] rounded-lg object-contain bg-black/20 cursor-zoom-in hover:opacity-95 transition-opacity';
           const caption = `${att.filename || 'imagem.png'}${att.size_bytes ? ' · ' + fmtBytes(att.size_bytes) : ''}`;
           im.addEventListener('click', () => openLightbox(src, caption));
           card.appendChild(im);
@@ -1787,7 +1800,7 @@
         inner.appendChild(chip);
       }
       const p = document.createElement('div');
-      p.className = 'text-[14px] text-on-surface leading-relaxed whitespace-pre-wrap break-words';
+      p.className = 'text-[14px] text-on-surface leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
       p.textContent = m.content;
       inner.appendChild(p);
       row.appendChild(inner);
@@ -1796,13 +1809,13 @@
 
     function buildAssistantBlock(m, allowRegen) {
       const root = document.createElement('div');
-      root.className = 'flex items-start gap-3.5';
+      root.className = 'flex items-start gap-2.5 sm:gap-3.5 w-full min-w-0 max-w-full';
 
       root.innerHTML = `
-        <div class="shrink-0 w-8 h-8 rounded-lg bg-surface-container-high border border-primary/30 flex items-center justify-center mt-0.5 shadow-sm">
-          <span class="material-symbols-outlined text-primary text-[18px]" style="font-variation-settings:'FILL' 1;">bolt</span>
+        <div class="shrink-0 w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-surface-container-high border border-primary/30 flex items-center justify-center mt-0.5 shadow-sm">
+          <span class="material-symbols-outlined text-primary text-[16px] sm:text-[18px]" style="font-variation-settings:'FILL' 1;">bolt</span>
         </div>
-        <div class="flex-1 flex flex-col gap-2.5 min-w-0">
+        <div class="flex-1 flex flex-col gap-2.5 min-w-0 max-w-full overflow-hidden">
           <div class="think-box hidden rounded-xl bg-surface-container-low/90 border border-outline-variant/65 overflow-hidden">
             <button type="button" class="think-toggle w-full flex items-center justify-between px-3.5 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50 transition-colors">
               <div class="flex items-center gap-2">
@@ -1811,9 +1824,9 @@
               </div>
               <span class="think-chev material-symbols-outlined text-[18px] transition-transform duration-150">expand_more</span>
             </button>
-            <div class="think-body hidden px-3.5 pb-3 pt-2 border-t border-outline-variant/40 text-on-surface-variant text-[12.5px] italic whitespace-pre-wrap leading-relaxed"></div>
+            <div class="think-body hidden px-3.5 pb-3 pt-2 border-t border-outline-variant/40 text-on-surface-variant text-[12.5px] italic whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"></div>
           </div>
-          <div class="md-body text-[14px] text-on-surface leading-relaxed break-words"></div>
+          <div class="md-body text-[14px] text-on-surface leading-relaxed break-words min-w-0 max-w-full"></div>
           <div class="flex items-center justify-between pt-1 text-outline gap-2">
             <span class="meta-strip font-mono text-[11.5px] truncate"></span>
             <div class="flex items-center gap-1 shrink-0">

@@ -54,6 +54,8 @@ struct RemoteConfigFile {
     port: u16,
     #[serde(default)]
     auto_enable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_url: Option<String>,
 }
 
 fn default_remote_port() -> u16 {
@@ -114,6 +116,11 @@ impl RemoteAccessManager {
         }
     }
 
+    pub fn should_auto_enable(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.cfg.auto_enable
+    }
+
     pub fn status(&self) -> RemoteStatus {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         build_status(&inner)
@@ -166,6 +173,8 @@ impl RemoteAccessManager {
 
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.enabled = true;
+        inner.cfg.auto_enable = true;
+        let _ = save_config(&inner.cfg_path, &inner.cfg);
         inner.shutdown_tx = Some(tx);
         inner.last_error = None;
         eprintln!("[wmap-remote] Acesso remoto ativo em http://0.0.0.0:{}", port);
@@ -179,6 +188,8 @@ impl RemoteAccessManager {
         }
         stop_tunnel_locked(&mut inner);
         inner.enabled = false;
+        inner.cfg.auto_enable = false;
+        let _ = save_config(&inner.cfg_path, &inner.cfg);
         inner.last_error = None;
         build_status(&inner)
     }
@@ -308,10 +319,18 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
     let tailscale_url = tailscale_ip
         .as_ref()
         .map(|ip| format!("http://{}:{}/pair?token={}", ip, port, tok));
+    let fixed_public_url = inner
+        .cfg
+        .public_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|base| format!("{}/pair?token={}", base.trim_end_matches('/'), tok));
     let tunnel_url = inner
         .tunnel_url
         .as_ref()
-        .map(|base| format!("{}/pair?token={}", base.trim_end_matches('/'), tok));
+        .map(|base| format!("{}/pair?token={}", base.trim_end_matches('/'), tok))
+        .or(fixed_public_url);
     let active_pair_url = tunnel_url
         .clone()
         .or_else(|| lan_url.clone())
@@ -351,6 +370,7 @@ fn load_or_init_config(path: &Path) -> RemoteConfigFile {
         token: generate_secure_token(),
         port: DEFAULT_REMOTE_PORT,
         auto_enable: false,
+        public_url: None,
     };
     let _ = save_config(path, &cfg);
     cfg

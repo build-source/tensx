@@ -4189,6 +4189,13 @@ pub async fn serve_http(
 
     let app = build_app_router(Arc::clone(&state));
 
+    if state.remote.should_auto_enable() {
+        let remote_router = build_app_router(Arc::clone(&state));
+        if let Err(e) = state.remote.enable(None, remote_router).await {
+            eprintln!("[wmap-remote] Aviso ao auto-ativar acesso remoto: {}", e);
+        }
+    }
+
     println!(
         "WMap Server v6 pronto em http://{} (modelos: [{}], spec_k={}, max_queue={}, auth={}, sqlite={}, /health, /metrics)",
         addr, model_list, spec_k, max_queue, auth_label, db_display
