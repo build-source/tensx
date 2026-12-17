@@ -142,15 +142,50 @@
       <!-- Conversation History -->
       <div class="flex flex-col gap-1 overflow-y-auto pr-0.5 flex-1 min-h-0">
         <div class="flex items-center justify-between px-2 mb-1">
-          <span class="text-[11px] font-medium text-outline uppercase tracking-wider">Conversas</span>
-          <span id="cache-badge" class="text-[10px] font-mono text-secondary/90 bg-secondary/10 px-1.5 py-0.5 rounded hidden" title="Até 4 conversas em RAM LRU">4× RAM Cache</span>
+          <span class="text-[10.5px] font-semibold text-outline uppercase tracking-wider">Conversas</span>
+          <span id="cache-badge" class="text-[10px] font-mono text-primary/90 bg-primary/10 px-1.5 py-0.5 rounded hidden" title="Até 4 conversas em RAM LRU">4× RAM</span>
         </div>
         <div id="conv-list" class="flex flex-col gap-1"></div>
+      </div>
+
+      <!-- Workspace Resources Navigation (Sidebar Hub) -->
+      <div class="pt-2.5 border-t border-outline-variant/50 flex flex-col gap-1.5 shrink-0">
+        <span class="px-2 text-[10.5px] font-semibold text-outline uppercase tracking-wider">Estação</span>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="open-models-btn" type="button" class="flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[11.5px] font-medium transition-all" title="Baixar ou gerenciar modelos .wmap do Hugging Face">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[15px] text-primary shrink-0">cloud_download</span>
+              <span class="truncate">Modelos</span>
+            </span>
+            <span id="models-dl-badge" class="hidden px-1 py-0.2 rounded bg-primary/20 text-primary font-mono text-[9.5px] animate-pulse shrink-0"></span>
+          </button>
+
+          <button id="open-mcps-btn" type="button" class="flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[11.5px] font-medium transition-all" title="Gerenciar servidores MCP (Model Context Protocol)">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[15px] text-primary shrink-0">hub</span>
+              <span class="truncate">MCPs</span>
+            </span>
+            <span id="mcps-count-badge" class="hidden px-1.5 py-0.2 rounded-full bg-primary/20 text-primary font-mono text-[10px] shrink-0">0</span>
+          </button>
+
+          <button id="open-hub-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[11.5px] font-medium transition-all" title="Cache FTS5, Regras/Skills, Checkpoints (Desfazer), Automações e Workspaces">
+            <span class="material-symbols-outlined text-[15px] text-primary shrink-0">auto_awesome_mosaic</span>
+            <span class="truncate">Central IA</span>
+          </button>
+
+          <button id="open-remote-btn" type="button" class="flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-tertiary/50 text-on-surface-variant hover:text-on-surface text-[11.5px] font-medium transition-all" title="Controle Remoto pelo Celular (QR Code + Wi-Fi/Tailscale/Túnel)">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[15px] text-tertiary shrink-0">smartphone</span>
+              <span class="truncate">Remoto</span>
+            </span>
+            <span id="remote-live-dot" class="hidden w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(32,185,130,0.9)] shrink-0"></span>
+          </button>
+        </div>
       </div>
     </div>
 
     <!-- Bottom Pinned GPU Telemetry Card -->
-    <div class="mt-3 p-3 rounded-xl bg-surface-container/90 border border-outline-variant/60 backdrop-blur-md flex flex-col gap-2">
+    <div class="mt-2.5 p-2.5 rounded-xl bg-surface-container border border-outline-variant/60 flex flex-col gap-1.5">
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-1.5 min-w-0">
           <span id="gpu-dot" class="w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.75)] shrink-0"></span>
@@ -188,72 +223,57 @@
     <!-- Ambient Radial Glow -->
     <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(254,200,3,0.065),_transparent_55%)]"></div>
 
-    <!-- Top Header Bar (56px) -->
-    <header class="relative z-20 flex justify-between items-center gap-2 w-full h-14 shrink-0 px-3 sm:px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/80">
-      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+    <!-- Top Header Bar (52px — Minimal & Contextual) -->
+    <header class="relative z-20 flex justify-between items-center gap-3 w-full h-[52px] shrink-0 px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/75">
+      <!-- Left: Model + Segmented Chat/Agent Mode Switch -->
+      <div class="flex items-center gap-2.5 min-w-0">
         <button id="expand-sidebar-btn" class="hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Mostrar barra lateral">
           <span class="material-symbols-outlined text-[18px]">dock_to_right</span>
         </button>
 
         <!-- Custom Model Selector Dropdown -->
         <div class="relative shrink-0">
-          <button id="model-selector-btn" type="button" class="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[180px] sm:max-w-[230px] xl:max-w-[280px]">
+          <button id="model-selector-btn" type="button" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[200px] sm:max-w-[260px] lg:max-w-[340px]">
             <span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
             <span id="selected-model-name" class="font-mono text-[12.5px] font-medium text-on-surface truncate">Carregando...</span>
-            <span id="selected-model-tag" class="hidden 2xl:inline px-1.5 py-0.5 rounded bg-primary/10 border border-primary/35 text-primary text-[10.5px] font-medium shrink-0">BF16</span>
+            <span id="selected-model-tag" class="hidden md:inline px-1.5 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary text-[10px] font-medium shrink-0">BF16</span>
             <span class="material-symbols-outlined text-[16px] text-on-surface-variant shrink-0">expand_more</span>
           </button>
           <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-80 rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
         </div>
 
-        <button id="open-models-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-secondary/50 text-on-surface-variant hover:text-secondary text-[12px] font-medium transition-all shrink-0" title="Baixar ou gerenciar modelos .wmap do Hugging Face">
-          <span class="material-symbols-outlined text-[16px]">cloud_download</span>
-          <span class="hidden lg:inline">Modelos</span>
-          <span id="models-dl-badge" class="hidden px-1.5 py-0.5 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] animate-pulse"></span>
-        </button>
+        <!-- Tactile Segmented Mode Switch: Chat | Agente -->
+        <div class="inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/75 shrink-0" role="group" aria-label="Modo de operação">
+          <button id="mode-chat-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold bg-surface-container-high text-on-surface transition-all" title="Conversa direta com Visão, Cache FTS5 e Regras">
+            <span class="material-symbols-outlined text-[15px]">chat_bubble_outline</span>
+            <span class="hidden sm:inline">Chat</span>
+          </button>
+          <button id="header-agent-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-all" title="Modo Agente Local (arquivos, terminal, Chrome CDP e MCPs)">
+            <span class="material-symbols-outlined text-[15px]">smart_toy</span>
+            <span class="hidden sm:inline">Agente</span>
+          </button>
+        </div>
 
-        <button id="open-mcps-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/50 text-on-surface-variant hover:text-primary text-[12px] font-medium transition-all shrink-0" title="Gerenciar servidores MCP (Model Context Protocol)">
-          <span class="material-symbols-outlined text-[16px]">hub</span>
-          <span class="hidden lg:inline">MCPs</span>
-          <span id="mcps-count-badge" class="hidden px-1.5 py-0.5 rounded-full bg-primary/20 text-primary font-mono text-[10px]">0</span>
-        </button>
-
-        <button id="open-hub-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-tertiary/50 text-on-surface-variant hover:text-tertiary text-[12px] font-medium transition-all shrink-0" title="Cache FTS5, Regras/Skills, Checkpoints (Desfazer), Automações e Workspaces">
-          <span class="material-symbols-outlined text-[16px]">auto_awesome_mosaic</span>
-          <span class="hidden xl:inline">Central</span>
-        </button>
-
-        <button id="header-update-btn" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/45 text-secondary text-[12px] font-semibold transition-all shrink-0 shadow-[0_0_16px_rgba(83,221,252,0.18)]" title="Nova versão do WMap disponível no GitHub Releases">
+        <button id="header-update-btn" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/45 text-primary text-[12px] font-semibold transition-all shrink-0" title="Nova versão do WMap disponível no GitHub Releases">
           <span class="material-symbols-outlined text-[16px]">system_update_alt</span>
-          <span id="header-update-label" class="hidden xl:inline">Atualizar</span>
+          <span id="header-update-label" class="hidden lg:inline">Atualizar</span>
         </button>
       </div>
 
-      <!-- Right Controls -->
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <button id="header-agent-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Ativar/desativar Modo Agente Local (ferramentas, arquivos, terminal, Chrome CDP e MCPs)">
-          <span class="material-symbols-outlined text-[16px]">smart_toy</span>
-          <span class="hidden lg:inline">Modo Agente</span>
+      <!-- Right: Focused Workspace Controls (3 actions only) -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
+          <span class="material-symbols-outlined text-[16px] text-primary">dock_to_left</span>
+          <span class="hidden md:inline">Painel</span>
         </button>
 
-        <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 hover:border-secondary/50 text-on-surface-variant hover:text-secondary text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
-          <span class="material-symbols-outlined text-[16px]">web</span>
-          <span class="hidden xl:inline">Painel</span>
-        </button>
-
-        <button id="open-remote-btn" type="button" class="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 hover:border-tertiary/50 text-on-surface-variant hover:text-tertiary text-[12px] font-medium transition-all shrink-0" title="Controle Remoto pelo Celular (QR Code + Wi-Fi/Tailscale/Túnel)">
-          <span class="material-symbols-outlined text-[16px]">smartphone</span>
-          <span id="remote-live-dot" class="hidden w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.9)]"></span>
-        </button>
-
-        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Parâmetros e Telemetria">
+        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Parâmetros, Pasta do Agente e Telemetria">
           <span class="material-symbols-outlined text-[16px]">tune</span>
-          <span class="hidden xl:inline">Parâmetros</span>
+          <span class="hidden lg:inline">Parâmetros</span>
         </button>
 
-        <button id="clear-btn" type="button" class="flex items-center gap-1 px-2 xl:px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error text-[12px] font-medium transition-all shrink-0" title="Limpar conversa atual">
-          <span class="material-symbols-outlined text-[17px]">delete_sweep</span>
-          <span class="hidden xl:inline">Limpar</span>
+        <button id="clear-btn" type="button" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error transition-all shrink-0" title="Limpar conversa atual">
+          <span class="material-symbols-outlined text-[18px]">delete_sweep</span>
         </button>
       </div>
     </header>
@@ -304,6 +324,11 @@
               </button>
             </div>
 
+            <button type="button" id="agent-toolbar-undo-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/40 text-on-surface-variant hover:text-primary transition-colors" title="Ver checkpoints e desfazer edições de arquivos em 1 clique">
+              <span class="material-symbols-outlined text-[15px]">undo</span>
+              <span>Desfazer</span>
+            </button>
+
             <button type="button" id="open-audit-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/40 text-on-surface-variant hover:text-on-surface transition-colors" title="Abrir histórico de auditoria SQLite das execuções do agente">
               <span class="material-symbols-outlined text-[15px]">history</span>
               <span>Auditoria</span>
@@ -325,45 +350,45 @@
               Qwen4-35B-A3B · 100% BF16 Sem Perdas · Motor Rust + CUDA local
             </p>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full">
-              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-action="image" data-prompt="Analise esta imagem com atenção, descreva os elementos principais e extraia qualquer texto visível.">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="agent" data-prompt="Inspecione a estrutura do projeto atual, liste os principais arquivos e sugira melhorias.">
                 <div class="flex items-center gap-2.5 mb-1.5">
-                  <div class="w-7 h-7 rounded-lg bg-secondary-container/15 border border-secondary/25 flex items-center justify-center text-secondary">
+                  <div class="w-7 h-7 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
+                    <span class="material-symbols-outlined text-[16px]">smart_toy</span>
+                  </div>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Agente Local &amp; Navegador</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Edite arquivos, rode comandos, controle o Chrome ao vivo e use servidores MCP</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="image" data-prompt="Analise esta imagem com atenção, descreva os elementos principais e extraia qualquer texto visível.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
                     <span class="material-symbols-outlined text-[16px]">document_scanner</span>
                   </div>
-                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Visão &amp; OCR 3D M-RoPE</span>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Visão &amp; OCR 3D M-RoPE</span>
                 </div>
                 <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Anexe ou cole uma captura de tela para extrair texto, tabelas e detalhes visuais</p>
               </button>
 
-              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-prompt="Escreva uma estrutura em Rust idiomático para um cache LRU genérico com complexidade O(1) e testes unitários.">
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="swarm">
                 <div class="flex items-center gap-2.5 mb-1.5">
-                  <div class="w-7 h-7 rounded-lg bg-primary-container/15 border border-primary/25 flex items-center justify-center text-primary">
+                  <div class="w-7 h-7 rounded-lg bg-tertiary/10 border border-tertiary/30 flex items-center justify-center text-tertiary">
+                    <span class="material-symbols-outlined text-[16px]">groups</span>
+                  </div>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Equipe Multi-Agente (Swarm)</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Planejador, Implementador, Revisor e QA Navegador trabalhando em conjunto</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-prompt="/review">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-surface-container-highest border border-outline-variant flex items-center justify-center text-on-surface-variant group-hover:text-primary">
                     <span class="material-symbols-outlined text-[16px]">code</span>
                   </div>
-                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Engenharia de Código</span>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Código &amp; Revisão Git</span>
                 </div>
-                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Crie, depure ou refatore módulos em Rust, Python, TypeScript ou CUDA</p>
-              </button>
-
-              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-think="true" data-prompt="Um servidor GPU tem 12 GiB de VRAM e precisa atender 3 fluxos concorrentes com latência mínima. Explique passo a passo os trade-offs entre Prefix Cache em RAM e quantização.">
-                <div class="flex items-center gap-2.5 mb-1.5">
-                  <div class="w-7 h-7 rounded-lg bg-tertiary-container/15 border border-tertiary/25 flex items-center justify-center text-tertiary">
-                    <span class="material-symbols-outlined text-[16px]">psychology</span>
-                  </div>
-                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Raciocínio Profundo</span>
-                </div>
-                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Ativa &lt;think&gt; para resolver problemas lógicos e arquiteturais passo a passo</p>
-              </button>
-
-              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container-low/90 hover:bg-surface-container-high/90 border border-outline-variant/60 hover:border-primary/40 transition-all" data-prompt="Resuma as principais vantagens de manter pesos BF16 100% sem perdas com compactação reversível em vez de quantização lossy 4-bit.">
-                <div class="flex items-center gap-2.5 mb-1.5">
-                  <div class="w-7 h-7 rounded-lg bg-surface-container-highest border border-outline-variant flex items-center justify-center text-on-surface-variant">
-                    <span class="material-symbols-outlined text-[16px]">description</span>
-                  </div>
-                  <span class="text-[14.5px] font-semibold text-on-surface group-hover:text-primary transition-colors">Documentos &amp; Prefix Cache</span>
-                </div>
-                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Converse sobre textos longos reaproveitando até 4 sessões no cache RAM</p>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Analise diffs, crie diagramas Mermaid, widgets interativos ou mencione @arquivos</p>
               </button>
             </div>
           </div>
@@ -415,22 +440,26 @@
 
             <!-- Action Row -->
             <div class="flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-2">
-              <div class="flex items-center gap-1.5">
-                <button type="button" id="attach-btn" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors" title="Anexar imagem (PNG/JPEG/WebP)">
+              <div class="flex items-center gap-1">
+                <button type="button" id="attach-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors" title="Anexar imagem (PNG/JPEG/WebP)">
                   <span class="material-symbols-outlined text-[17px]">attach_file</span>
                   <span class="hidden sm:inline">Imagem</span>
                 </button>
-                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
+                <button type="button" id="composer-mention-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-mono transition-colors" title="Anexar arquivo ou pasta do workspace (@)">
+                  <span>@</span>
+                </button>
+                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
                   <span>/</span>
                 </button>
-                <button type="button" id="voice-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-secondary text-[12px] transition-colors" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
+                <button type="button" id="voice-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] transition-colors" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
                   <span class="material-symbols-outlined text-[17px]">mic</span>
                 </button>
-                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11.5px] transition-all" title="Alternar raciocínio <think>">
+                <span class="w-px h-4 bg-outline-variant/60 mx-1"></span>
+                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11.5px] transition-all" title="Alternar raciocínio interno (<think>)">
                   <span class="material-symbols-outlined text-[14px]">psychology</span>
                   <span>&lt;think&gt;</span>
                 </button>
-                <span id="speed-hint" class="hidden md:inline font-mono text-[11.5px] text-outline ml-1.5">BF16 · Lossless</span>
+                <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2">16k · BF16</span>
               </div>
 
               <div class="flex items-center gap-2">
@@ -2313,6 +2342,11 @@
     document.querySelectorAll('.suggestion-card').forEach(card => {
       card.addEventListener('click', () => {
         if (card.dataset.think === 'true') setThink(true);
+        if (card.dataset.action === 'agent') setAgentMode(true);
+        if (card.dataset.action === 'swarm') {
+          if (typeof openSidePane === 'function') openSidePane('swarm');
+          return;
+        }
         promptInput.value = card.dataset.prompt || '';
         autoResizeTextarea();
         promptInput.focus();
@@ -3493,28 +3527,54 @@
       agentFullWarn.classList.toggle('inline-flex', isFull);
     }
 
+    const modeChatBtn = document.getElementById('mode-chat-btn');
+    const agentToolbarUndoBtn = document.getElementById('agent-toolbar-undo-btn');
+    const composerMentionBtn = document.getElementById('composer-mention-btn');
+
     function setAgentMode(enabled) {
       agentModeEnabled = !!enabled;
       localStorage.setItem(AGENT_PREF_ENABLED, agentModeEnabled ? '1' : '0');
       if (agentModeEnabled) {
-        headerAgentBtn.classList.add('bg-secondary/15', 'border-secondary/50', 'text-secondary', 'shadow-[0_0_16px_rgba(76,215,246,0.22)]');
-        headerAgentBtn.classList.remove('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        headerAgentBtn.classList.add('bg-primary', 'text-[#070709]', 'font-semibold', 'shadow-[0_0_14px_rgba(254,200,3,0.22)]');
+        headerAgentBtn.classList.remove('text-on-surface-variant', 'hover:text-on-surface', 'font-medium');
+        if (modeChatBtn) {
+          modeChatBtn.classList.remove('bg-surface-container-high', 'text-on-surface', 'font-semibold');
+          modeChatBtn.classList.add('text-on-surface-variant', 'hover:text-on-surface', 'font-medium');
+        }
         agentToolbar.classList.remove('hidden');
         agentToolbar.classList.add('flex');
         promptInput.placeholder = 'Descreva a tarefa para o Agente Local (arquivos, terminal, Chrome CDP, MCPs)... (Enter envia)';
       } else {
-        headerAgentBtn.classList.remove('bg-secondary/15', 'border-secondary/50', 'text-secondary', 'shadow-[0_0_16px_rgba(76,215,246,0.22)]');
-        headerAgentBtn.classList.add('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        headerAgentBtn.classList.remove('bg-primary', 'text-[#070709]', 'font-semibold', 'shadow-[0_0_14px_rgba(254,200,3,0.22)]');
+        headerAgentBtn.classList.add('text-on-surface-variant', 'hover:text-on-surface', 'font-medium');
+        if (modeChatBtn) {
+          modeChatBtn.classList.add('bg-surface-container-high', 'text-on-surface', 'font-semibold');
+          modeChatBtn.classList.remove('text-on-surface-variant', 'hover:text-on-surface', 'font-medium');
+        }
         agentToolbar.classList.add('hidden');
         agentToolbar.classList.remove('flex');
-        promptInput.placeholder = 'Envie uma mensagem, cole uma imagem (Ctrl+V) ou peça código... (Enter envia)';
+        promptInput.placeholder = 'Envie uma mensagem, use /comandos ou @arquivos, cole uma imagem... (Enter envia)';
       }
     }
 
+    if (modeChatBtn) {
+      modeChatBtn.addEventListener('click', () => setAgentMode(false));
+    }
     headerAgentBtn.addEventListener('click', () => {
-      setAgentMode(!agentModeEnabled);
-      if (agentModeEnabled && !agentCwd) loadAgentInfo();
+      setAgentMode(true);
+      if (!agentCwd) loadAgentInfo();
     });
+    if (agentToolbarUndoBtn) {
+      agentToolbarUndoBtn.addEventListener('click', () => { if (typeof openHubModal === 'function') openHubModal('checkpoints'); });
+    }
+    if (composerMentionBtn) {
+      composerMentionBtn.addEventListener('click', () => {
+        const cur = promptInput.value;
+        promptInput.value = cur && !cur.endsWith(' ') ? (cur + ' @') : (cur + '@');
+        promptInput.dispatchEvent(new Event('input'));
+        promptInput.focus();
+      });
+    }
 
     agentApprovalSelect.value = ['ask', 'workspace', 'full'].includes(agentApprovalMode) ? agentApprovalMode : 'ask';
     updateAgentWarningPill();
