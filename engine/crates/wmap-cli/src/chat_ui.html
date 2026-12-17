@@ -92,6 +92,12 @@
     .drag-over { outline: 2px dashed #4cd7f6 !important; outline-offset: -4px; background: rgba(76, 215, 246, 0.06) !important; }
     @keyframes blinkCaret { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
     .stream-dot { animation: blinkCaret 0.9s infinite; }
+    @keyframes spinIcon { to { transform: rotate(360deg); } }
+    .spin-icon { animation: spinIcon 0.9s linear infinite; display: inline-block; }
+    .diff-line-add { background: rgba(78, 222, 163, 0.12); color: #7ef2be; display: block; padding: 0 6px; }
+    .diff-line-del { background: rgba(255, 180, 171, 0.12); color: #ffb4ab; display: block; padding: 0 6px; }
+    .diff-line-hunk { color: #4cd7f6; display: block; padding: 0 6px; }
+    .diff-line-ctx { color: #c7c4d7; display: block; padding: 0 6px; }
   </style>
 </head>
 <body class="bg-surface text-on-surface antialiased h-screen w-screen overflow-hidden flex selection:bg-primary-container/30 selection:text-primary-fixed">
@@ -205,6 +211,12 @@
           <span id="models-dl-badge" class="hidden px-1.5 py-0.5 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] animate-pulse"></span>
         </button>
 
+        <button id="open-mcps-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/50 text-on-surface-variant hover:text-primary text-[12px] font-medium transition-all shrink-0" title="Gerenciar servidores MCP (Model Context Protocol)">
+          <span class="material-symbols-outlined text-[16px]">hub</span>
+          <span class="hidden md:inline">MCPs</span>
+          <span id="mcps-count-badge" class="hidden px-1.5 py-0.5 rounded-full bg-primary/20 text-primary font-mono text-[10px]">0</span>
+        </button>
+
         <button id="header-update-btn" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/45 text-secondary text-[12px] font-semibold transition-all shrink-0 shadow-[0_0_16px_rgba(83,221,252,0.18)]" title="Nova versão do WMap disponível no GitHub Releases">
           <span class="material-symbols-outlined text-[16px]">system_update_alt</span>
           <span id="header-update-label" class="hidden sm:inline">Atualizar</span>
@@ -216,6 +228,11 @@
         <button id="header-think-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Ativar/desativar raciocínio interno (<think>)">
           <span class="material-symbols-outlined text-[16px]">psychology</span>
           <span class="hidden sm:inline">Raciocínio (&lt;think&gt;)</span>
+        </button>
+
+        <button id="header-agent-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Ativar/desativar Modo Agente Local (ferramentas, arquivos, terminal, Chrome CDP e MCPs)">
+          <span class="material-symbols-outlined text-[16px]">smart_toy</span>
+          <span class="hidden sm:inline">Modo Agente</span>
         </button>
 
         <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Parâmetros e Telemetria">
@@ -234,6 +251,60 @@
     <div class="relative z-10 flex-1 flex min-h-0 overflow-hidden">
       <!-- Center Area -->
       <div class="flex-1 flex flex-col min-w-0 min-h-0">
+        <!-- Agent Local Mode Toolbar (shown when Modo Agente is active) -->
+        <div id="agent-toolbar" class="hidden flex-wrap items-center justify-between gap-2 px-4 py-2 bg-surface-container-low/90 border-b border-outline-variant/60 text-[12px] backdrop-blur-md shrink-0">
+          <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary/15 border border-secondary/35 text-secondary font-semibold text-[11px] shrink-0">
+              <span class="material-symbols-outlined text-[14px]">smart_toy</span>
+              <span>Agente Local</span>
+            </span>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <label for="agent-approval-select" class="text-[11px] text-outline hidden sm:inline">Permissão:</label>
+              <select id="agent-approval-select" class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 text-[12px] text-on-surface py-1 pl-2.5 pr-7 cursor-pointer">
+                <option value="ask">Mediador (pedir aprovação)</option>
+                <option value="workspace">Projeto (auto-editar pasta)</option>
+                <option value="full">Autônomo Total (máquina)</option>
+              </select>
+            </div>
+
+            <span id="agent-full-warn" class="hidden items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-medium shrink-0" title="Todas as ferramentas serão executadas automaticamente sem confirmação">
+              <span class="material-symbols-outlined text-[14px]">warning</span>
+              <span>Modo autônomo ativo</span>
+            </span>
+
+            <div class="flex items-center gap-1.5 min-w-[180px] flex-1 max-w-[360px] px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus-within:border-primary/60">
+              <span class="material-symbols-outlined text-[15px] text-outline shrink-0">folder_open</span>
+              <input id="agent-cwd-input" type="text" placeholder="Pasta de trabalho..." class="w-full bg-transparent border-0 focus:ring-0 p-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline truncate" title="Pasta de trabalho do Agente Local" />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/45 text-on-surface-variant hover:text-on-surface cursor-pointer select-none transition-colors" title="Habilitar ferramentas de controle de navegador (Chrome DevTools Protocol)">
+              <input id="agent-browser-toggle" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-secondary focus:ring-0 w-3.5 h-3.5 cursor-pointer" />
+              <span class="material-symbols-outlined text-[14px] text-secondary">language</span>
+              <span>Chrome CDP</span>
+            </label>
+
+            <div class="inline-flex items-center rounded-lg bg-surface-container border border-outline-variant/60 overflow-hidden">
+              <label class="inline-flex items-center gap-1.5 px-2.5 py-1 hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface cursor-pointer select-none transition-colors" title="Habilitar servidores MCP configurados">
+                <input id="agent-mcp-toggle" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-0 w-3.5 h-3.5 cursor-pointer" />
+                <span class="material-symbols-outlined text-[14px] text-primary">hub</span>
+                <span>MCPs</span>
+                <span id="agent-toolbar-mcp-count" class="font-mono text-[10.5px] text-primary/90"></span>
+              </label>
+              <button type="button" id="agent-toolbar-mcps-btn" class="px-1.5 py-1 border-l border-outline-variant/50 text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors" title="Abrir Gerenciador de MCPs">
+                <span class="material-symbols-outlined text-[14px]">settings</span>
+              </button>
+            </div>
+
+            <button type="button" id="open-audit-btn" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/40 text-on-surface-variant hover:text-on-surface transition-colors" title="Abrir histórico de auditoria SQLite das execuções do agente">
+              <span class="material-symbols-outlined text-[15px]">history</span>
+              <span>Auditoria</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Scrollable Feed / Empty State -->
         <main id="chat-scroll" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
           <!-- Welcome Empty State (Stitch Screen 2) -->
@@ -591,6 +662,154 @@
     </div>
   </div>
 
+  <!-- Gerenciador Visual de MCPs Modal -->
+  <div id="mcps-modal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90 gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/35 flex items-center justify-center text-primary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">hub</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[16px] font-semibold text-on-surface leading-tight">Gerenciador Visual de MCPs</h2>
+            <p id="mcp-config-path" class="font-mono text-[11px] text-outline truncate mt-0.5">~/.config/wmap/mcp.json</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="refresh-mcps-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Recarregar servidores MCP">
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+          </button>
+          <button type="button" id="close-mcps-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-outline-variant/40 bg-surface-container-lowest/60 flex-wrap">
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-mcptab="installed" class="mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/15 border border-primary/40 text-primary flex items-center gap-1.5">
+            <span>Meus MCPs</span>
+            <span id="mcp-tab-count" class="px-1.5 py-0.2 rounded-full bg-primary/20 font-mono text-[10.5px]">0</span>
+          </button>
+          <button type="button" data-mcptab="add" class="mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">
+            Adicionar / Editar
+          </button>
+          <button type="button" data-mcptab="import" class="mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">
+            Importar JSON
+          </button>
+        </div>
+        <span id="mcp-active-summary" class="font-mono text-[11px] text-on-surface-variant"></span>
+      </div>
+
+      <!-- Tab 1: Meus MCPs -->
+      <div id="mcp-tab-installed" class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <div id="mcp-servers-list" class="flex flex-col gap-2.5">
+          <div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando servidores MCP...</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Adicionar / Editar MCP -->
+      <div id="mcp-tab-add" class="hidden flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+        <!-- Quick Templates -->
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11.5px] font-semibold uppercase tracking-wider text-outline">Templates Rápidos (1 clique)</span>
+            <span class="text-[11px] text-outline">Clique para preencher o formulário abaixo</span>
+          </div>
+          <div id="mcp-templates-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2"></div>
+        </div>
+
+        <!-- Form -->
+        <form id="mcp-form" class="p-4 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h3 id="mcp-form-title" class="text-[13.5px] font-semibold text-on-surface">Configurar Servidor MCP</h3>
+            <button type="button" id="mcp-form-reset-btn" class="text-[11.5px] text-on-surface-variant hover:text-primary transition-colors">Limpar campos</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-name" class="text-[11.5px] font-medium text-on-surface-variant">Nome do servidor</label>
+              <input id="mcp-form-name" type="text" required placeholder="ex: filesystem, github, postgres" class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-1.5 font-mono text-[12.5px] text-on-surface placeholder:text-outline" />
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-cmd" class="text-[11.5px] font-medium text-on-surface-variant">Comando executável</label>
+              <input id="mcp-form-cmd" type="text" required placeholder="ex: npx, uvx, node, python3" class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-1.5 font-mono text-[12.5px] text-on-surface placeholder:text-outline" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-args" class="text-[11.5px] font-medium text-on-surface-variant">Argumentos <span class="text-outline font-normal">(um por linha)</span></label>
+              <textarea id="mcp-form-args" rows="4" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;." class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-2 font-mono text-[12px] text-on-surface placeholder:text-outline leading-relaxed"></textarea>
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-env" class="text-[11.5px] font-medium text-on-surface-variant">Variáveis de ambiente <span class="text-outline font-normal">(CHAVE=VALOR, uma por linha)</span></label>
+              <textarea id="mcp-form-env" rows="4" placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=ghp_..." class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-2 font-mono text-[12px] text-on-surface placeholder:text-outline leading-relaxed"></textarea>
+            </div>
+          </div>
+
+          <div id="mcp-form-feedback" class="hidden rounded-xl p-3 text-[12px]"></div>
+
+          <div class="flex items-center justify-end gap-2 pt-1 flex-wrap">
+            <button type="button" id="mcp-form-test-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/65 text-[12.5px] font-medium text-secondary transition-colors flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">science</span>
+              <span>Testar antes de salvar</span>
+            </button>
+            <button type="submit" id="mcp-form-save-btn" class="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-[12.5px] font-semibold transition-colors flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">save</span>
+              <span>Salvar MCP</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Tab 3: Importar JSON -->
+      <div id="mcp-tab-import" class="hidden flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <p class="text-[12.5px] text-on-surface-variant leading-relaxed">
+          Cole abaixo qualquer bloco <span class="font-mono text-secondary">mcp.json</span> compatível com Claude Desktop, Cursor ou Antigravity (<span class="font-mono text-on-surface">{"mcpServers": { ... }}</span>). Os servidores serão mesclados à configuração local.
+        </p>
+        <textarea id="mcp-import-json" rows="10" placeholder='{&#10;  "mcpServers": {&#10;    "filesystem": {&#10;      "command": "npx",&#10;      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]&#10;    }&#10;  }&#10;}' class="w-full rounded-xl bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 p-3 font-mono text-[12px] text-on-surface placeholder:text-outline leading-relaxed"></textarea>
+        <div id="mcp-import-feedback" class="hidden rounded-xl p-3 text-[12px]"></div>
+        <div class="flex items-center justify-end">
+          <button type="button" id="mcp-import-btn" class="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-[12.5px] font-semibold transition-colors flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[16px]">upload_file</span>
+            <span>Importar servidores</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent Audit Log Modal -->
+  <div id="agent-audit-modal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-4xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90 gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">history</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[16px] font-semibold text-on-surface leading-tight">Auditoria do Agente Local</h2>
+            <p class="font-mono text-[11px] text-outline truncate mt-0.5">Histórico SQLite das últimas 50 execuções de ferramentas</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="refresh-audit-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Atualizar auditoria">
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+          </button>
+          <button type="button" id="close-audit-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+      <div id="agent-audit-body" class="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
+        <div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando registros de auditoria...</div>
+      </div>
+    </div>
+  </div>
+
   <!-- Full-Resolution Image Lightbox Modal -->
   <div id="img-lightbox" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 cursor-zoom-out">
     <button type="button" id="lightbox-close" class="absolute top-4 right-4 p-2 rounded-full bg-surface-container-high/90 border border-outline-variant text-on-surface hover:text-primary transition-colors" title="Fechar (Esc)">
@@ -806,6 +1025,8 @@
         closeDeleteModelModal();
         closeModelsModal();
         closeUpdateModal();
+        if (typeof closeMcpsModal === 'function') closeMcpsModal();
+        if (typeof closeAuditModal === 'function') closeAuditModal();
       }
     });
 
@@ -1835,10 +2056,18 @@
     }
 
     // ---------- Generation & Streaming ----------
+    let activeAgentRunId = null;
+    let activeAgentStopped = false;
+
     function stopGeneration() {
       if (activeAbort) {
         activeAbort.abort();
         activeAbort = null;
+      }
+      if (activeAgentRunId) {
+        const rid = activeAgentRunId;
+        activeAgentStopped = true;
+        fetch(`/api/studio/agent/stop/${encodeURIComponent(rid)}`, { method: 'POST' }).catch(() => {});
       }
     }
     stopBtn.addEventListener('click', stopGeneration);
@@ -2041,6 +2270,13 @@
         conv.messages.pop();
       }
       renderActiveConversation();
+      if (agentModeEnabled) {
+        const lastUser = [...conv.messages].reverse().find(m => m.role === 'user');
+        if (lastUser) {
+          await runAgentTurn(conv, lastUser.content || '');
+          return;
+        }
+      }
       await runAssistantTurn(conv);
     }
 
@@ -2086,7 +2322,11 @@
       renderSidebar();
       // Salva imediatamente a mensagem do usuário + imagem no SQLite antes mesmo de terminar a resposta
       await persistConversation(conv);
-      await runAssistantTurn(conv);
+      if (agentModeEnabled) {
+        await runAgentTurn(conv, userMsg.content);
+      } else {
+        await runAssistantTurn(conv);
+      }
     });
 
     // ---------- Version & Self-Update Modal (GitHub Releases) ----------
@@ -2290,8 +2530,1077 @@
       setTimeout(() => { copyDebCmdBtn.textContent = 'Copiar'; }, 1500);
     });
 
+    // ---------- Gerenciador Visual de MCPs ----------
+    const openMcpsBtn = document.getElementById('open-mcps-btn');
+    const mcpsCountBadge = document.getElementById('mcps-count-badge');
+    const mcpsModal = document.getElementById('mcps-modal');
+    const closeMcpsModalBtn = document.getElementById('close-mcps-modal');
+    const refreshMcpsBtn = document.getElementById('refresh-mcps-btn');
+    const mcpConfigPathEl = document.getElementById('mcp-config-path');
+    const mcpTabCountEl = document.getElementById('mcp-tab-count');
+    const mcpActiveSummaryEl = document.getElementById('mcp-active-summary');
+    const mcpServersListEl = document.getElementById('mcp-servers-list');
+    const mcpTemplatesGridEl = document.getElementById('mcp-templates-grid');
+    const mcpTabInstalled = document.getElementById('mcp-tab-installed');
+    const mcpTabAdd = document.getElementById('mcp-tab-add');
+    const mcpTabImport = document.getElementById('mcp-tab-import');
+    const mcpForm = document.getElementById('mcp-form');
+    const mcpFormTitle = document.getElementById('mcp-form-title');
+    const mcpFormName = document.getElementById('mcp-form-name');
+    const mcpFormCmd = document.getElementById('mcp-form-cmd');
+    const mcpFormArgs = document.getElementById('mcp-form-args');
+    const mcpFormEnv = document.getElementById('mcp-form-env');
+    const mcpFormFeedback = document.getElementById('mcp-form-feedback');
+    const mcpFormResetBtn = document.getElementById('mcp-form-reset-btn');
+    const mcpFormTestBtn = document.getElementById('mcp-form-test-btn');
+    const mcpFormSaveBtn = document.getElementById('mcp-form-save-btn');
+    const mcpImportJson = document.getElementById('mcp-import-json');
+    const mcpImportFeedback = document.getElementById('mcp-import-feedback');
+    const mcpImportBtn = document.getElementById('mcp-import-btn');
+
+    let mcpServersCache = [];
+    let mcpTemplatesCache = [];
+    let mcpTestResults = {}; // name -> { loading, ok, tools_count, tools, latency_ms, error }
+    let mcpPendingDeleteName = null;
+    let mcpEditingDisabled = false;
+
+    function updateMcpBadges(servers) {
+      const list = Array.isArray(servers) ? servers : mcpServersCache;
+      const total = list.length;
+      const active = list.filter(s => !s.disabled).length;
+      if (active > 0) {
+        mcpsCountBadge.textContent = String(active);
+        mcpsCountBadge.classList.remove('hidden');
+      } else {
+        mcpsCountBadge.classList.add('hidden');
+      }
+      if (mcpTabCountEl) mcpTabCountEl.textContent = String(total);
+      if (mcpActiveSummaryEl) {
+        mcpActiveSummaryEl.textContent = total > 0 ? `${active} ativo(s) · ${total} total` : 'Nenhum servidor configurado';
+      }
+      const tbCount = document.getElementById('agent-toolbar-mcp-count');
+      if (tbCount) {
+        tbCount.textContent = active > 0 ? `(${active})` : '';
+      }
+    }
+
+    function switchMcpTab(tabName) {
+      document.querySelectorAll('.mcptab-btn').forEach(btn => {
+        const isActive = btn.dataset.mcptab === tabName;
+        btn.className = isActive
+          ? 'mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/15 border border-primary/40 text-primary flex items-center gap-1.5'
+          : 'mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface flex items-center gap-1.5';
+      });
+      mcpTabInstalled.classList.toggle('hidden', tabName !== 'installed');
+      mcpTabAdd.classList.toggle('hidden', tabName !== 'add');
+      mcpTabImport.classList.toggle('hidden', tabName !== 'import');
+    }
+
+    function parseMcpArgsInput(raw) {
+      const trimmed = (raw || '').trim();
+      if (!trimmed) return [];
+      const lines = trimmed.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (lines.length === 1 && /\s/.test(lines[0])) {
+        const tokens = [];
+        const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+        let m;
+        while ((m = re.exec(lines[0])) !== null) {
+          tokens.push(m[1] ?? m[2] ?? m[3]);
+        }
+        return tokens;
+      }
+      return lines;
+    }
+
+    function parseMcpEnvInput(raw) {
+      const env = {};
+      const lines = (raw || '').split(/\r?\n/);
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t || t.startsWith('#')) continue;
+        const eq = t.indexOf('=');
+        if (eq <= 0) continue;
+        const k = t.slice(0, eq).trim();
+        const v = t.slice(eq + 1).trim();
+        if (k && v) env[k] = v;
+      }
+      return env;
+    }
+
+    function renderMcpTestResultHtml(res) {
+      if (!res) return '';
+      if (res.loading) {
+        return `<div class="mt-2.5 px-3 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/60 text-[12px] text-secondary flex items-center gap-2"><span class="material-symbols-outlined text-[15px] spin-icon">progress_activity</span><span>Conectando e listando ferramentas MCP...</span></div>`;
+      }
+      if (res.ok) {
+        const tools = Array.isArray(res.tools) ? res.tools : [];
+        const toolsHtml = tools.length > 0
+          ? `<details class="mt-2"><summary class="cursor-pointer text-[11.5px] text-on-surface-variant hover:text-on-surface select-none">Ver ${tools.length} ferramenta(s) descoberta(s)</summary><div class="mt-1.5 flex flex-col gap-1 max-h-40 overflow-y-auto pr-1">${tools.map(t => `<div class="px-2 py-1 rounded bg-black/25 border border-outline-variant/40 text-[11px]"><span class="font-mono text-secondary">${escHtml(t.name || t.qualified_name || '')}</span>${t.description ? `<span class="text-on-surface-variant"> — ${escHtml(t.description)}</span>` : ''}</div>`).join('')}</div></details>`
+          : '';
+        return `<div class="mt-2.5 px-3 py-2 rounded-lg bg-tertiary/10 border border-tertiary/35 text-[12px] text-tertiary"><div class="flex items-center gap-1.5 font-medium"><span class="material-symbols-outlined text-[15px]">check_circle</span><span>✓ ${escHtml(res.tools_count ?? tools.length)} ferramenta(s) · ${escHtml(res.latency_ms ?? 0)} ms</span></div>${toolsHtml}</div>`;
+      }
+      return `<div class="mt-2.5 px-3 py-2 rounded-lg bg-error/12 border border-error/40 text-[12px] text-error flex items-start gap-1.5"><span class="material-symbols-outlined text-[15px] shrink-0 mt-0.5">error</span><span class="break-words">${escHtml(res.error || 'Falha ao conectar no servidor MCP')}</span></div>`;
+    }
+
+    function resetMcpForm() {
+      mcpFormTitle.textContent = 'Configurar Servidor MCP';
+      mcpFormName.value = '';
+      mcpFormCmd.value = '';
+      mcpFormArgs.value = '';
+      mcpFormEnv.value = '';
+      mcpEditingDisabled = false;
+      mcpFormFeedback.classList.add('hidden');
+      mcpFormFeedback.innerHTML = '';
+    }
+
+    function populateMcpFormForEdit(srv) {
+      mcpFormTitle.textContent = `Editar MCP: ${srv.name}`;
+      mcpFormName.value = srv.name || '';
+      mcpFormCmd.value = srv.command || '';
+      mcpFormArgs.value = Array.isArray(srv.args) ? srv.args.join('\n') : '';
+      const envEntries = srv.env && typeof srv.env === 'object' ? Object.entries(srv.env) : [];
+      mcpFormEnv.value = envEntries.map(([k, v]) => `${k}=${v}`).join('\n');
+      mcpEditingDisabled = !!srv.disabled;
+      mcpFormFeedback.classList.add('hidden');
+      mcpFormFeedback.innerHTML = '';
+      switchMcpTab('add');
+      mcpFormName.focus();
+    }
+
+    function renderMcpTemplates() {
+      if (!mcpTemplatesGridEl) return;
+      if (!mcpTemplatesCache.length) {
+        mcpTemplatesGridEl.innerHTML = `<div class="col-span-full text-[12px] text-outline py-2">Nenhum template disponível.</div>`;
+        return;
+      }
+      mcpTemplatesGridEl.innerHTML = '';
+      mcpTemplatesCache.forEach(tpl => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'text-left p-3 rounded-xl bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 transition-all flex flex-col gap-1';
+        const hints = Array.isArray(tpl.env_hints) && tpl.env_hints.length > 0
+          ? `<span class="mt-1 font-mono text-[10px] text-amber-300/90 truncate">ENV: ${escHtml(tpl.env_hints.join(', '))}</span>`
+          : '';
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-1.5">
+            <span class="text-[12.5px] font-semibold text-on-surface truncate">${escHtml(tpl.name || tpl.id)}</span>
+            <span class="px-1.5 py-0.5 rounded bg-primary/12 border border-primary/25 text-primary text-[10px] font-medium shrink-0">${escHtml(tpl.category || 'MCP')}</span>
+          </div>
+          <p class="text-[11.5px] text-on-surface-variant line-clamp-2 leading-snug">${escHtml(tpl.description || '')}</p>
+          ${hints}
+        `;
+        card.addEventListener('click', () => {
+          mcpFormTitle.textContent = `Template: ${tpl.name || tpl.id}`;
+          mcpFormName.value = tpl.id || (tpl.name || '').toLowerCase().replace(/\s+/g, '-');
+          mcpFormCmd.value = tpl.command || '';
+          mcpFormArgs.value = Array.isArray(tpl.args) ? tpl.args.join('\n') : '';
+          mcpFormEnv.value = Array.isArray(tpl.env_hints) && tpl.env_hints.length > 0
+            ? tpl.env_hints.map(k => `${k}=`).join('\n')
+            : '';
+          mcpEditingDisabled = false;
+          mcpFormFeedback.classList.add('hidden');
+          showToast(`Template "${tpl.name || tpl.id}" preenchido no formulário.`);
+          mcpForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+        mcpTemplatesGridEl.appendChild(card);
+      });
+    }
+
+    function renderMcpServers() {
+      updateMcpBadges(mcpServersCache);
+      if (!mcpServersCache.length) {
+        mcpServersListEl.innerHTML = `
+          <div class="py-10 px-4 rounded-2xl bg-surface-container-low/70 border border-dashed border-outline-variant/70 flex flex-col items-center justify-center text-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-primary/12 border border-primary/30 flex items-center justify-center text-primary">
+              <span class="material-symbols-outlined text-[24px]">hub</span>
+            </div>
+            <div>
+              <h3 class="text-[14.5px] font-semibold text-on-surface">Nenhum servidor MCP configurado</h3>
+              <p class="text-[12.5px] text-on-surface-variant mt-1 max-w-md">Conecte ferramentas externas (GitHub, Filesystem, Postgres, Fetch, Memory e muito mais) ao Modo Agente Local.</p>
+            </div>
+            <div class="flex items-center gap-2 pt-1">
+              <button type="button" id="mcp-empty-add-btn" class="px-3.5 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-[12.5px] font-semibold transition-colors flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">add</span>
+                <span>Adicionar MCP</span>
+              </button>
+              <button type="button" id="mcp-empty-tpl-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/65 text-on-surface text-[12.5px] font-medium transition-colors flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px] text-secondary">auto_awesome</span>
+                <span>Usar Template</span>
+              </button>
+            </div>
+          </div>
+        `;
+        const addBtn = document.getElementById('mcp-empty-add-btn');
+        const tplBtn = document.getElementById('mcp-empty-tpl-btn');
+        if (addBtn) addBtn.addEventListener('click', () => { resetMcpForm(); switchMcpTab('add'); });
+        if (tplBtn) tplBtn.addEventListener('click', () => { resetMcpForm(); switchMcpTab('add'); });
+        return;
+      }
+
+      mcpServersListEl.innerHTML = '';
+      mcpServersCache.forEach(srv => {
+        const isDisabled = !!srv.disabled;
+        const envCount = srv.env && typeof srv.env === 'object' ? Object.keys(srv.env).length : 0;
+        const cmdPreview = [srv.command, ...(Array.isArray(srv.args) ? srv.args : [])].filter(Boolean).join(' ');
+        const testRes = mcpTestResults[srv.name];
+        const confirmingDel = mcpPendingDeleteName === srv.name;
+
+        const card = document.createElement('div');
+        card.className = `p-3.5 rounded-xl bg-surface-container-low border transition-colors ${isDisabled ? 'border-outline-variant/45 opacity-80' : 'border-outline-variant/70'}`;
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-3 flex-wrap">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-mono text-[13.5px] font-semibold text-on-surface">${escHtml(srv.name)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10.5px] font-medium ${isDisabled ? 'bg-surface-container-highest text-outline border border-outline-variant/50' : 'bg-tertiary/15 text-tertiary border border-tertiary/30'}">
+                  ${isDisabled ? 'Desativado' : 'Ativo'}
+                </span>
+                ${envCount > 0 ? `<span class="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant/50 font-mono text-[10.5px] text-on-surface-variant">${envCount} ENV</span>` : ''}
+              </div>
+              <div class="mt-2 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/50 font-mono text-[11.5px] text-on-surface-variant overflow-x-auto whitespace-nowrap">
+                ${escHtml(cmdPreview || '(sem comando)')}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+              <button type="button" class="mcp-toggle-btn px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[11.5px] font-medium text-on-surface transition-colors">
+                ${isDisabled ? 'Ativar' : 'Desativar'}
+              </button>
+              <button type="button" class="mcp-test-btn px-2.5 py-1.5 rounded-lg bg-secondary/12 hover:bg-secondary/22 border border-secondary/35 text-[11.5px] font-medium text-secondary transition-colors flex items-center gap-1" ${testRes?.loading ? 'disabled' : ''}>
+                <span class="material-symbols-outlined text-[14px] ${testRes?.loading ? 'spin-icon' : ''}">${testRes?.loading ? 'progress_activity' : 'science'}</span>
+                <span>Testar</span>
+              </button>
+              <button type="button" class="mcp-edit-btn px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[11.5px] font-medium text-on-surface-variant hover:text-on-surface transition-colors">
+                Editar
+              </button>
+              ${confirmingDel ? `
+                <button type="button" class="mcp-del-confirm-btn px-2.5 py-1.5 rounded-lg bg-error hover:bg-error/90 text-surface-container-lowest text-[11.5px] font-semibold transition-colors">Confirmar?</button>
+                <button type="button" class="mcp-del-cancel-btn px-2 py-1.5 rounded-lg bg-surface-container-high text-[11.5px] text-on-surface-variant hover:text-on-surface transition-colors">Cancelar</button>
+              ` : `
+                <button type="button" class="mcp-del-btn p-1.5 rounded-lg text-on-surface-variant hover:bg-error/15 hover:text-error transition-colors" title="Excluir servidor MCP">
+                  <span class="material-symbols-outlined text-[16px]">delete</span>
+                </button>
+              `}
+            </div>
+          </div>
+          ${renderMcpTestResultHtml(testRes)}
+        `;
+
+        card.querySelector('.mcp-toggle-btn').addEventListener('click', async () => {
+          try {
+            const res = await fetch(`/api/studio/mcps/${encodeURIComponent(srv.name)}/toggle`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ disabled: !isDisabled }),
+            });
+            const data = await res.json();
+            if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+            mcpServersCache = data.servers || [];
+            renderMcpServers();
+            showToast(`MCP "${srv.name}" ${isDisabled ? 'ativado' : 'desativado'}.`);
+          } catch (err) {
+            showToast(`Erro ao alternar MCP: ${err.message}`);
+          }
+        });
+
+        card.querySelector('.mcp-test-btn').addEventListener('click', async () => {
+          mcpTestResults[srv.name] = { loading: true };
+          renderMcpServers();
+          try {
+            const res = await fetch('/api/studio/mcps/test', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: srv.name,
+                command: srv.command,
+                args: srv.args || [],
+                env: srv.env || {},
+                disabled: !!srv.disabled,
+              }),
+            });
+            const data = await res.json();
+            mcpTestResults[srv.name] = {
+              loading: false,
+              ok: !!data.ok,
+              tools_count: data.tools_count ?? (data.tools ? data.tools.length : 0),
+              tools: data.tools || [],
+              latency_ms: data.latency_ms ?? 0,
+              error: data.error || (res.ok ? null : `HTTP ${res.status}`),
+            };
+          } catch (err) {
+            mcpTestResults[srv.name] = { loading: false, ok: false, error: err.message };
+          }
+          renderMcpServers();
+        });
+
+        card.querySelector('.mcp-edit-btn').addEventListener('click', () => populateMcpFormForEdit(srv));
+
+        const delBtn = card.querySelector('.mcp-del-btn');
+        if (delBtn) {
+          delBtn.addEventListener('click', () => {
+            mcpPendingDeleteName = srv.name;
+            renderMcpServers();
+          });
+        }
+        const cancelDel = card.querySelector('.mcp-del-cancel-btn');
+        if (cancelDel) {
+          cancelDel.addEventListener('click', () => {
+            mcpPendingDeleteName = null;
+            renderMcpServers();
+          });
+        }
+        const confirmDel = card.querySelector('.mcp-del-confirm-btn');
+        if (confirmDel) {
+          confirmDel.addEventListener('click', async () => {
+            try {
+              const res = await fetch(`/api/studio/mcps/${encodeURIComponent(srv.name)}`, { method: 'DELETE' });
+              const data = await res.json();
+              if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+              delete mcpTestResults[srv.name];
+              mcpPendingDeleteName = null;
+              mcpServersCache = data.servers || [];
+              renderMcpServers();
+              showToast(`MCP "${srv.name}" excluído.`);
+            } catch (err) {
+              showToast(`Erro ao excluir MCP: ${err.message}`);
+            }
+          });
+        }
+
+        mcpServersListEl.appendChild(card);
+      });
+    }
+
+    async function loadMcps(silent = false) {
+      if (!silent) {
+        mcpServersListEl.innerHTML = `<div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando servidores MCP...</div>`;
+      }
+      try {
+        const res = await fetch('/api/studio/mcps');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.config_path && mcpConfigPathEl) mcpConfigPathEl.textContent = data.config_path;
+        mcpServersCache = Array.isArray(data.servers) ? data.servers : [];
+        mcpTemplatesCache = Array.isArray(data.templates) ? data.templates : [];
+        renderMcpServers();
+        renderMcpTemplates();
+      } catch (err) {
+        if (!silent) {
+          mcpServersListEl.innerHTML = `<div class="py-8 text-center text-error text-[13px]">Erro ao carregar MCPs: ${escHtml(err.message)}</div>`;
+        }
+      }
+    }
+
+    function openMcpsModal(initialTab = 'installed') {
+      mcpsModal.classList.remove('hidden');
+      switchMcpTab(initialTab);
+      loadMcps(false);
+    }
+    function closeMcpsModal() {
+      mcpsModal.classList.add('hidden');
+      mcpPendingDeleteName = null;
+    }
+
+    openMcpsBtn.addEventListener('click', () => openMcpsModal('installed'));
+    closeMcpsModalBtn.addEventListener('click', closeMcpsModal);
+    mcpsModal.addEventListener('click', closeMcpsModal);
+    refreshMcpsBtn.addEventListener('click', () => loadMcps(false));
+
+    document.querySelectorAll('.mcptab-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchMcpTab(btn.dataset.mcptab || 'installed'));
+    });
+
+    mcpFormResetBtn.addEventListener('click', resetMcpForm);
+
+    mcpFormTestBtn.addEventListener('click', async () => {
+      const name = mcpFormName.value.trim() || 'teste';
+      const command = mcpFormCmd.value.trim();
+      if (!command) {
+        mcpFormFeedback.className = 'rounded-xl p-3 text-[12px] bg-error/12 border border-error/40 text-error';
+        mcpFormFeedback.textContent = 'Informe o comando executável antes de testar.';
+        mcpFormFeedback.classList.remove('hidden');
+        return;
+      }
+      mcpFormTestBtn.disabled = true;
+      mcpFormFeedback.className = 'rounded-xl p-0';
+      mcpFormFeedback.innerHTML = renderMcpTestResultHtml({ loading: true });
+      mcpFormFeedback.classList.remove('hidden');
+      try {
+        const res = await fetch('/api/studio/mcps/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            command,
+            args: parseMcpArgsInput(mcpFormArgs.value),
+            env: parseMcpEnvInput(mcpFormEnv.value),
+            disabled: false,
+          }),
+        });
+        const data = await res.json();
+        mcpFormFeedback.innerHTML = renderMcpTestResultHtml({
+          loading: false,
+          ok: !!data.ok,
+          tools_count: data.tools_count ?? (data.tools ? data.tools.length : 0),
+          tools: data.tools || [],
+          latency_ms: data.latency_ms ?? 0,
+          error: data.error || (res.ok ? null : `HTTP ${res.status}`),
+        });
+      } catch (err) {
+        mcpFormFeedback.innerHTML = renderMcpTestResultHtml({ loading: false, ok: false, error: err.message });
+      } finally {
+        mcpFormTestBtn.disabled = false;
+      }
+    });
+
+    mcpForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = mcpFormName.value.trim();
+      const command = mcpFormCmd.value.trim();
+      if (!name || !command) return;
+      mcpFormSaveBtn.disabled = true;
+      mcpFormFeedback.classList.add('hidden');
+      try {
+        const res = await fetch('/api/studio/mcps', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            command,
+            args: parseMcpArgsInput(mcpFormArgs.value),
+            env: parseMcpEnvInput(mcpFormEnv.value),
+            disabled: mcpEditingDisabled,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+        mcpServersCache = data.servers || [];
+        delete mcpTestResults[name];
+        resetMcpForm();
+        renderMcpServers();
+        switchMcpTab('installed');
+        showToast(`Servidor MCP "${name}" salvo com sucesso!`);
+      } catch (err) {
+        mcpFormFeedback.className = 'rounded-xl p-3 text-[12px] bg-error/12 border border-error/40 text-error';
+        mcpFormFeedback.textContent = `Erro ao salvar MCP: ${err.message}`;
+        mcpFormFeedback.classList.remove('hidden');
+      } finally {
+        mcpFormSaveBtn.disabled = false;
+      }
+    });
+
+    mcpImportBtn.addEventListener('click', async () => {
+      const rawJson = mcpImportJson.value.trim();
+      if (!rawJson) {
+        mcpImportFeedback.className = 'rounded-xl p-3 text-[12px] bg-error/12 border border-error/40 text-error';
+        mcpImportFeedback.textContent = 'Cole um JSON válido contendo "mcpServers" antes de importar.';
+        mcpImportFeedback.classList.remove('hidden');
+        return;
+      }
+      mcpImportBtn.disabled = true;
+      mcpImportFeedback.classList.add('hidden');
+      try {
+        const res = await fetch('/api/studio/mcps/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ raw_json: rawJson }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+        mcpServersCache = data.servers || [];
+        mcpImportJson.value = '';
+        renderMcpServers();
+        switchMcpTab('installed');
+        showToast(`Servidores MCP importados (${mcpServersCache.length} configurado(s))!`);
+      } catch (err) {
+        mcpImportFeedback.className = 'rounded-xl p-3 text-[12px] bg-error/12 border border-error/40 text-error';
+        mcpImportFeedback.textContent = `Erro ao importar JSON: ${err.message}`;
+        mcpImportFeedback.classList.remove('hidden');
+      } finally {
+        mcpImportBtn.disabled = false;
+      }
+    });
+
+    // ---------- Modo Agente Local (estilo Codex) ----------
+    const AGENT_PREF_ENABLED = 'wmap_studio_agent_enabled_v1';
+    const AGENT_PREF_MODE = 'wmap_studio_agent_mode_v1';
+    const AGENT_PREF_CWD = 'wmap_studio_agent_cwd_v1';
+    const AGENT_PREF_BROWSER = 'wmap_studio_agent_browser_v1';
+    const AGENT_PREF_MCP = 'wmap_studio_agent_mcp_v1';
+
+    const headerAgentBtn = document.getElementById('header-agent-btn');
+    const agentToolbar = document.getElementById('agent-toolbar');
+    const agentApprovalSelect = document.getElementById('agent-approval-select');
+    const agentFullWarn = document.getElementById('agent-full-warn');
+    const agentCwdInput = document.getElementById('agent-cwd-input');
+    const agentBrowserToggle = document.getElementById('agent-browser-toggle');
+    const agentMcpToggle = document.getElementById('agent-mcp-toggle');
+    const agentToolbarMcpsBtn = document.getElementById('agent-toolbar-mcps-btn');
+    const openAuditBtn = document.getElementById('open-audit-btn');
+    const agentAuditModal = document.getElementById('agent-audit-modal');
+    const closeAuditModalBtn = document.getElementById('close-audit-modal');
+    const refreshAuditBtn = document.getElementById('refresh-audit-btn');
+    const agentAuditBody = document.getElementById('agent-audit-body');
+
+    let agentModeEnabled = localStorage.getItem(AGENT_PREF_ENABLED) === '1';
+    let agentApprovalMode = localStorage.getItem(AGENT_PREF_MODE) || 'ask';
+    let agentCwd = localStorage.getItem(AGENT_PREF_CWD) || '';
+    let agentBrowserEnabled = localStorage.getItem(AGENT_PREF_BROWSER) === '1';
+    let agentMcpEnabled = localStorage.getItem(AGENT_PREF_MCP) !== '0';
+
+    function updateAgentWarningPill() {
+      const isFull = agentApprovalSelect.value === 'full';
+      agentFullWarn.classList.toggle('hidden', !isFull);
+      agentFullWarn.classList.toggle('inline-flex', isFull);
+    }
+
+    function setAgentMode(enabled) {
+      agentModeEnabled = !!enabled;
+      localStorage.setItem(AGENT_PREF_ENABLED, agentModeEnabled ? '1' : '0');
+      if (agentModeEnabled) {
+        headerAgentBtn.classList.add('bg-secondary/15', 'border-secondary/50', 'text-secondary', 'shadow-[0_0_16px_rgba(76,215,246,0.22)]');
+        headerAgentBtn.classList.remove('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        agentToolbar.classList.remove('hidden');
+        agentToolbar.classList.add('flex');
+        promptInput.placeholder = 'Descreva a tarefa para o Agente Local (arquivos, terminal, Chrome CDP, MCPs)... (Enter envia)';
+      } else {
+        headerAgentBtn.classList.remove('bg-secondary/15', 'border-secondary/50', 'text-secondary', 'shadow-[0_0_16px_rgba(76,215,246,0.22)]');
+        headerAgentBtn.classList.add('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        agentToolbar.classList.add('hidden');
+        agentToolbar.classList.remove('flex');
+        promptInput.placeholder = 'Envie uma mensagem, cole uma imagem (Ctrl+V) ou peça código... (Enter envia)';
+      }
+    }
+
+    headerAgentBtn.addEventListener('click', () => {
+      setAgentMode(!agentModeEnabled);
+      if (agentModeEnabled && !agentCwd) loadAgentInfo();
+    });
+
+    agentApprovalSelect.value = ['ask', 'workspace', 'full'].includes(agentApprovalMode) ? agentApprovalMode : 'ask';
+    updateAgentWarningPill();
+    agentApprovalSelect.addEventListener('change', () => {
+      agentApprovalMode = agentApprovalSelect.value;
+      localStorage.setItem(AGENT_PREF_MODE, agentApprovalMode);
+      updateAgentWarningPill();
+    });
+
+    agentCwdInput.value = agentCwd;
+    agentCwdInput.addEventListener('input', () => {
+      agentCwd = agentCwdInput.value.trim();
+      localStorage.setItem(AGENT_PREF_CWD, agentCwd);
+    });
+
+    agentBrowserToggle.checked = agentBrowserEnabled;
+    agentBrowserToggle.addEventListener('change', () => {
+      agentBrowserEnabled = agentBrowserToggle.checked;
+      localStorage.setItem(AGENT_PREF_BROWSER, agentBrowserEnabled ? '1' : '0');
+    });
+
+    agentMcpToggle.checked = agentMcpEnabled;
+    agentMcpToggle.addEventListener('change', () => {
+      agentMcpEnabled = agentMcpToggle.checked;
+      localStorage.setItem(AGENT_PREF_MCP, agentMcpEnabled ? '1' : '0');
+    });
+
+    agentToolbarMcpsBtn.addEventListener('click', () => openMcpsModal('installed'));
+
+    async function loadAgentInfo() {
+      try {
+        const res = await fetch('/api/studio/agent/info');
+        if (!res.ok) return;
+        const info = await res.json();
+        if (info.default_cwd && !agentCwd) {
+          agentCwd = info.default_cwd;
+          agentCwdInput.value = agentCwd;
+        }
+        if (info.mcp_config_path && mcpConfigPathEl) {
+          mcpConfigPathEl.textContent = info.mcp_config_path;
+        }
+        if (typeof info.mcp_enabled === 'number') {
+          if (info.mcp_enabled > 0) {
+            mcpsCountBadge.textContent = String(info.mcp_enabled);
+            mcpsCountBadge.classList.remove('hidden');
+          } else {
+            mcpsCountBadge.classList.add('hidden');
+          }
+          const tbCount = document.getElementById('agent-toolbar-mcp-count');
+          if (tbCount) tbCount.textContent = info.mcp_enabled > 0 ? `(${info.mcp_enabled})` : '';
+        }
+      } catch {}
+    }
+
+    // ---------- Agent Audit Log Modal ----------
+    function fmtAuditTime(ms) {
+      if (!ms) return '--';
+      try {
+        const d = new Date(ms);
+        return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      } catch {
+        return String(ms);
+      }
+    }
+
+    async function loadAuditLog() {
+      agentAuditBody.innerHTML = `<div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando registros de auditoria...</div>`;
+      try {
+        const res = await fetch('/api/studio/agent/audit?limit=50');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        if (entries.length === 0) {
+          agentAuditBody.innerHTML = `<div class="py-12 text-center text-on-surface-variant text-[13px]">Nenhuma execução de ferramenta registrada ainda.</div>`;
+          return;
+        }
+        agentAuditBody.innerHTML = entries.map(e => {
+          const decBadge = e.decision === 'denied'
+            ? `<span class="px-2 py-0.5 rounded-full bg-error/15 border border-error/35 text-error text-[10.5px] font-medium">Negado</span>`
+            : e.decision === 'approved'
+              ? `<span class="px-2 py-0.5 rounded-full bg-tertiary/15 border border-tertiary/35 text-tertiary text-[10.5px] font-medium">Aprovado</span>`
+              : `<span class="px-2 py-0.5 rounded-full bg-secondary/15 border border-secondary/35 text-secondary text-[10.5px] font-medium">${escHtml(e.decision || 'auto')}</span>`;
+          const okBadge = e.ok
+            ? `<span class="px-1.5 py-0.5 rounded bg-tertiary/15 text-tertiary font-mono text-[10.5px]">✓ OK</span>`
+            : `<span class="px-1.5 py-0.5 rounded bg-error/15 text-error font-mono text-[10.5px]">✗ Erro</span>`;
+          return `
+            <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="font-mono text-[12.5px] font-semibold text-primary">${escHtml(e.tool_name || '')}</span>
+                  <span class="px-1.5 py-0.5 rounded bg-surface-container-high border border-outline-variant/50 font-mono text-[10.5px] text-on-surface-variant">${escHtml(e.approval_mode || '')}</span>
+                  ${decBadge}
+                  ${okBadge}
+                </div>
+                <span class="font-mono text-[11px] text-outline shrink-0">${escHtml(fmtAuditTime(e.created_at))}</span>
+              </div>
+              ${e.args_preview ? `<div class="font-mono text-[11px] text-on-surface-variant bg-surface-container-lowest/90 border border-outline-variant/40 rounded-lg px-2.5 py-1.5 overflow-x-auto whitespace-pre-wrap break-all">${escHtml(e.args_preview)}</div>` : ''}
+              ${e.output_preview ? `<details class="text-[11.5px] text-on-surface-variant"><summary class="cursor-pointer hover:text-on-surface select-none">Ver saída</summary><pre class="mt-1 p-2 rounded-lg bg-black/30 border border-outline-variant/40 font-mono text-[11px] text-on-surface-variant overflow-x-auto whitespace-pre-wrap max-h-40">${escHtml(e.output_preview)}</pre></details>` : ''}
+            </div>
+          `;
+        }).join('');
+      } catch (err) {
+        agentAuditBody.innerHTML = `<div class="py-10 text-center text-error text-[13px]">Erro ao carregar auditoria: ${escHtml(err.message)}</div>`;
+      }
+    }
+
+    function openAuditModal() {
+      agentAuditModal.classList.remove('hidden');
+      loadAuditLog();
+    }
+    function closeAuditModal() {
+      agentAuditModal.classList.add('hidden');
+    }
+
+    openAuditBtn.addEventListener('click', openAuditModal);
+    closeAuditModalBtn.addEventListener('click', closeAuditModal);
+    agentAuditModal.addEventListener('click', closeAuditModal);
+    refreshAuditBtn.addEventListener('click', loadAuditLog);
+
+    // ---------- Agent Execution Helpers & Live Tool Cards ----------
+    function formatDiffPreviewHtml(text) {
+      if (!text) return '';
+      return String(text).split('\n').map(line => {
+        if (line.startsWith('@@')) return `<span class="diff-line-hunk">${escHtml(line)}</span>`;
+        if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="diff-line-add">${escHtml(line)}</span>`;
+        if (line.startsWith('-') && !line.startsWith('---')) return `<span class="diff-line-del">${escHtml(line)}</span>`;
+        return `<span class="diff-line-ctx">${escHtml(line)}</span>`;
+      }).join('');
+    }
+
+    function agentToolIcon(name) {
+      const n = String(name || '').toLowerCase();
+      if (n.includes('shell') || n.includes('bash') || n.includes('cmd') || n.includes('exec') || n.includes('run')) return 'terminal';
+      if (n.includes('browser') || n.includes('chrome') || n.includes('page') || n.includes('screenshot')) return 'language';
+      if (n.includes('write') || n.includes('edit') || n.includes('patch') || n.includes('replace')) return 'edit_document';
+      if (n.includes('read') || n.includes('list') || n.includes('find') || n.includes('grep') || n.includes('search')) return 'description';
+      if (n.includes('mcp') || n.includes('__')) return 'hub';
+      return 'build';
+    }
+
+    function agentRiskBadge(risk) {
+      if (risk === 'read_only') {
+        return `<span class="px-2 py-0.5 rounded-full bg-tertiary/15 border border-tertiary/30 text-tertiary text-[10.5px] font-medium">Leitura</span>`;
+      }
+      if (risk === 'workspace_write') {
+        return `<span class="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[10.5px] font-medium">Projeto</span>`;
+      }
+      return `<span class="px-2 py-0.5 rounded-full bg-error/15 border border-error/35 text-error text-[10.5px] font-medium">Externo / Risco</span>`;
+    }
+
+    function sleepMs(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function runAgentTurn(conv, userPrompt) {
+      isGenerating = true;
+      activeAgentStopped = false;
+      sendBtn.disabled = true;
+      stopBtn.classList.remove('hidden');
+      stopBtn.classList.add('flex');
+
+      messagesFeed.querySelectorAll('.regen-btn').forEach(b => b.remove());
+      const prevStepsContainer = document.getElementById('agent-steps-container');
+      if (prevStepsContainer) prevStepsContainer.removeAttribute('id');
+
+      const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Agente inicializando...', attachments: [] };
+      conv.messages.push(assistantMsg);
+      const ui = buildAssistantBlock(assistantMsg, true);
+      messagesFeed.appendChild(ui.root);
+
+      // Troca o avatar do bloco para ícone de agente
+      const avatarIcon = ui.root.querySelector('.material-symbols-outlined');
+      if (avatarIcon) {
+        avatarIcon.textContent = 'smart_toy';
+        avatarIcon.classList.remove('text-primary');
+        avatarIcon.classList.add('text-secondary');
+      }
+
+      // Live Agent Status Pill + Steps Container acima do mdBody
+      const statusWrap = document.createElement('div');
+      statusWrap.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface-container-low/95 border border-secondary/35 text-[12px] text-secondary w-fit';
+      statusWrap.innerHTML = `<span class="agent-status-dot w-2 h-2 rounded-full bg-secondary stream-dot shrink-0"></span><span class="agent-status-text font-medium">Inicializando ferramentas...</span>`;
+      const statusDot = statusWrap.querySelector('.agent-status-dot');
+      const statusText = statusWrap.querySelector('.agent-status-text');
+
+      const stepsContainer = document.createElement('div');
+      stepsContainer.id = 'agent-steps-container';
+      stepsContainer.className = 'agent-steps-container hidden flex flex-col gap-2.5';
+
+      ui.mdBody.parentElement.insertBefore(statusWrap, ui.mdBody);
+      ui.mdBody.parentElement.insertBefore(stepsContainer, ui.mdBody);
+      ui.mdBody.innerHTML = '';
+      chatScroll.scrollTop = chatScroll.scrollHeight;
+
+      const setLiveStatus = (text, tone = 'running') => {
+        statusText.textContent = text;
+        if (tone === 'approval') {
+          statusWrap.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/12 border border-amber-400/50 text-[12px] text-amber-300 w-fit';
+          statusDot.className = 'agent-status-dot w-2 h-2 rounded-full bg-amber-400 stream-dot shrink-0';
+        } else if (tone === 'done') {
+          statusWrap.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-tertiary/10 border border-tertiary/35 text-[12px] text-tertiary w-fit';
+          statusDot.className = 'agent-status-dot w-2 h-2 rounded-full bg-tertiary shrink-0';
+        } else if (tone === 'error') {
+          statusWrap.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-error/12 border border-error/40 text-[12px] text-error w-fit';
+          statusDot.className = 'agent-status-dot w-2 h-2 rounded-full bg-error shrink-0';
+        } else if (tone === 'stopped') {
+          statusWrap.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface-container-high border border-outline-variant/60 text-[12px] text-on-surface-variant w-fit';
+          statusDot.className = 'agent-status-dot w-2 h-2 rounded-full bg-outline shrink-0';
+        } else {
+          statusWrap.className = 'flex items-center gap-2 px-3 py-1.5 rounded-xl bg-surface-container-low/95 border border-secondary/35 text-[12px] text-secondary w-fit';
+          statusDot.className = 'agent-status-dot w-2 h-2 rounded-full bg-secondary stream-dot shrink-0';
+        }
+      };
+
+      const t0 = performance.now();
+      const toolCards = new Map(); // call_id -> { card, statusEl, approvalEl, resultEl }
+      const toolSummaries = [];
+      let fullThink = '';
+      let fullContent = '';
+      let finalSteps = 0;
+      let runStopped = false;
+      let runError = null;
+
+      const ensureToolCard = (ev) => {
+        const cid = ev.call_id || `call_${toolCards.size + 1}`;
+        if (toolCards.has(cid)) return toolCards.get(cid);
+        stepsContainer.classList.remove('hidden');
+
+        const card = document.createElement('div');
+        card.className = 'rounded-xl bg-surface-container-low/95 border border-outline-variant/70 overflow-hidden transition-all';
+        const previewHtml = ev.preview
+          ? `<div class="px-3 py-2 border-t border-outline-variant/40 bg-surface-container-lowest/90 font-mono text-[11.5px] leading-relaxed overflow-x-auto max-h-48 overflow-y-auto">${formatDiffPreviewHtml(ev.preview)}</div>`
+          : '';
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-surface-container/80 flex-wrap">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-secondary shrink-0">${agentToolIcon(ev.name)}</span>
+              <span class="font-mono text-[12.5px] font-semibold text-on-surface truncate">${escHtml(ev.name || 'tool')}</span>
+              ${agentRiskBadge(ev.risk)}
+            </div>
+            <span class="tool-status-badge inline-flex items-center gap-1 text-[11.5px] font-medium text-secondary shrink-0">
+              <span class="material-symbols-outlined text-[14px] spin-icon">progress_activity</span>
+              <span>Executando...</span>
+            </span>
+          </div>
+          ${previewHtml}
+          <div class="tool-approval-slot hidden"></div>
+          <div class="tool-result-slot hidden"></div>
+        `;
+        stepsContainer.appendChild(card);
+
+        const rec = {
+          card,
+          name: ev.name || 'tool',
+          risk: ev.risk || '',
+          statusEl: card.querySelector('.tool-status-badge'),
+          approvalEl: card.querySelector('.tool-approval-slot'),
+          resultEl: card.querySelector('.tool-result-slot'),
+          approvalMounted: false,
+          approvalResolved: false,
+        };
+        toolCards.set(cid, rec);
+        return rec;
+      };
+
+      const mountApprovalBar = (runId, ev) => {
+        const rec = ensureToolCard(ev);
+        if (rec.approvalMounted || rec.approvalResolved) return;
+        rec.approvalMounted = true;
+        rec.card.classList.add('border-amber-400/65', 'shadow-[0_0_24px_rgba(251,191,36,0.12)]');
+        rec.statusEl.className = 'tool-status-badge inline-flex items-center gap-1 text-[11.5px] font-medium text-amber-300 shrink-0';
+        rec.statusEl.innerHTML = `<span class="material-symbols-outlined text-[14px]">gpp_maybe</span><span>Aguardando aprovação</span>`;
+
+        rec.approvalEl.classList.remove('hidden');
+        rec.approvalEl.className = 'tool-approval-slot px-3 py-2.5 border-t border-amber-400/40 bg-amber-500/8 flex flex-col gap-2';
+        rec.approvalEl.innerHTML = `
+          <div class="flex items-center gap-1.5 text-[11.5px] text-amber-200 font-medium">
+            <span class="material-symbols-outlined text-[15px]">shield</span>
+            <span>Esta ação requer sua autorização para prosseguir:</span>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" data-dec="allow" class="approval-btn px-3 py-1.5 rounded-lg bg-tertiary hover:bg-tertiary/90 text-surface-container-lowest text-[12px] font-semibold transition-colors">Permitir</button>
+            <button type="button" data-dec="allow_tool" class="approval-btn px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/45 text-secondary text-[12px] font-medium transition-colors">Permitir sempre esta ferramenta</button>
+            <button type="button" data-dec="allow_all" class="approval-btn px-3 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/45 text-primary text-[12px] font-medium transition-colors">Permitir tudo na sessão</button>
+            <button type="button" data-dec="deny" class="approval-btn px-3 py-1.5 rounded-lg bg-error/10 hover:bg-error/20 border border-error/50 text-error text-[12px] font-medium transition-colors">Negar</button>
+          </div>
+        `;
+
+        const btns = rec.approvalEl.querySelectorAll('.approval-btn');
+        btns.forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const decision = btn.dataset.dec;
+            btns.forEach(b => { b.disabled = true; b.classList.add('opacity-50', 'cursor-not-allowed'); });
+            try {
+              await fetch(`/api/studio/agent/approve/${encodeURIComponent(runId)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ call_id: ev.call_id, decision }),
+              });
+              resolveApprovalBar(ev.call_id, decision);
+            } catch (err) {
+              showToast(`Erro ao enviar decisão: ${err.message}`);
+              btns.forEach(b => { b.disabled = false; b.classList.remove('opacity-50', 'cursor-not-allowed'); });
+            }
+          });
+        });
+      };
+
+      const resolveApprovalBar = (callId, decision) => {
+        const rec = toolCards.get(callId);
+        if (!rec || rec.approvalResolved) return;
+        rec.approvalResolved = true;
+        rec.card.classList.remove('border-amber-400/65', 'shadow-[0_0_24px_rgba(251,191,36,0.12)]');
+        const denied = decision === 'deny';
+        const labelMap = {
+          allow: 'Aprovado (uma vez)',
+          allow_tool: 'Aprovado sempre para esta ferramenta',
+          allow_all: 'Aprovado tudo na sessão',
+          deny: 'Negado pelo usuário',
+        };
+        rec.approvalEl.className = `tool-approval-slot px-3 py-1.5 border-t ${denied ? 'border-error/35 bg-error/8 text-error' : 'border-tertiary/30 bg-tertiary/8 text-tertiary'} text-[11.5px] font-medium flex items-center gap-1.5`;
+        rec.approvalEl.classList.remove('hidden');
+        rec.approvalEl.innerHTML = `<span class="material-symbols-outlined text-[14px]">${denied ? 'block' : 'verified_user'}</span><span>${escHtml(labelMap[decision] || decision)}</span>`;
+        if (!denied) {
+          rec.statusEl.className = 'tool-status-badge inline-flex items-center gap-1 text-[11.5px] font-medium text-secondary shrink-0';
+          rec.statusEl.innerHTML = `<span class="material-symbols-outlined text-[14px] spin-icon">progress_activity</span><span>Executando...</span>`;
+          setLiveStatus('Executando ferramenta aprovada...', 'running');
+        }
+      };
+
+      const history = conv.messages
+        .slice(0, -2)
+        .filter(m => m.role === 'user' || m.role === 'assistant')
+        .map(m => ({ role: m.role, content: m.content || '' }));
+
+      try {
+        const startRes = await fetch('/api/studio/agent/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt: userPrompt,
+            model: selectedModel,
+            approval_mode: agentApprovalMode,
+            cwd: agentCwd || undefined,
+            enable_browser: agentBrowserEnabled,
+            enable_mcp: agentMcpEnabled,
+            enable_thinking: thinkEnabled,
+            max_steps: 20,
+            session_id: conv.id,
+            history,
+          }),
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok || !startData.run_id) {
+          throw new Error(startData.error || `HTTP ${startRes.status}`);
+        }
+        const runId = startData.run_id;
+        activeAgentRunId = runId;
+
+        let seq = 0;
+        let finished = false;
+        while (!finished) {
+          const evRes = await fetch(`/api/studio/agent/events/${encodeURIComponent(runId)}?after=${seq}`);
+          if (!evRes.ok) {
+            throw new Error(`Erro ao acompanhar agente (HTTP ${evRes.status})`);
+          }
+          const data = await evRes.json();
+          if (typeof data.next_seq === 'number' && data.next_seq > seq) {
+            seq = data.next_seq;
+          }
+
+          const events = Array.isArray(data.events) ? data.events : [];
+          for (const ev of events) {
+            if (typeof ev.seq === 'number' && ev.seq >= seq) seq = ev.seq + 1;
+
+            if (ev.type === 'status') {
+              setLiveStatus(ev.message || 'Processando...', 'running');
+            } else if (ev.type === 'step_start') {
+              finalSteps = ev.step || finalSteps;
+              setLiveStatus(`Passo ${ev.step}/${ev.max_steps || 20}`, 'running');
+            } else if (ev.type === 'thinking_delta') {
+              ui.thinkBox.classList.remove('hidden');
+              fullThink += ev.delta || '';
+              assistantMsg.thinking = fullThink;
+              ui.thinkBody.textContent = fullThink;
+              ui.thinkLabel.textContent = `Raciocínio · ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+            } else if (ev.type === 'content_delta') {
+              fullContent += ev.delta || '';
+              ui.mdBody.innerHTML = renderMarkdown(fullContent);
+            } else if (ev.type === 'tool_call') {
+              ensureToolCard(ev);
+            } else if (ev.type === 'approval_required') {
+              setLiveStatus('Aguardando sua aprovação...', 'approval');
+              mountApprovalBar(runId, ev);
+            } else if (ev.type === 'approval_resolved') {
+              resolveApprovalBar(ev.call_id, ev.decision);
+            } else if (ev.type === 'tool_result') {
+              const rec = ensureToolCard(ev);
+              const isDenied = ev.decision === 'denied';
+              if (isDenied) {
+                rec.statusEl.className = 'tool-status-badge inline-flex items-center gap-1 text-[11.5px] font-semibold text-error shrink-0';
+                rec.statusEl.innerHTML = `<span>✗ Negado</span>`;
+              } else if (ev.ok) {
+                rec.statusEl.className = 'tool-status-badge inline-flex items-center gap-1 text-[11.5px] font-semibold text-tertiary shrink-0';
+                rec.statusEl.innerHTML = `<span>✓ OK</span>`;
+              } else {
+                rec.statusEl.className = 'tool-status-badge inline-flex items-center gap-1 text-[11.5px] font-semibold text-error shrink-0';
+                rec.statusEl.innerHTML = `<span>✗ Erro</span>`;
+              }
+
+              const parts = [];
+              if (ev.diff_preview) {
+                parts.push(`<div class="rounded-lg bg-surface-container-lowest border border-outline-variant/55 overflow-x-auto max-h-56 overflow-y-auto font-mono text-[11.5px] leading-relaxed py-1.5">${formatDiffPreviewHtml(ev.diff_preview)}</div>`);
+              }
+              if (ev.image_base64) {
+                const imgSrc = ev.image_base64.startsWith('data:') ? ev.image_base64 : `data:image/png;base64,${ev.image_base64}`;
+                parts.push(`<div class="flex flex-col gap-1"><span class="text-[11px] text-outline">Captura de tela (clique para ampliar):</span><img data-lightbox-src="${escHtml(imgSrc)}" data-lightbox-cap="${escHtml(ev.name || 'Captura do Agente')}" src="${escHtml(imgSrc)}" alt="Captura do agente" class="agent-tool-shot max-w-[320px] max-h-[220px] rounded-lg border border-outline-variant/65 object-contain bg-black/25 cursor-zoom-in hover:opacity-95 transition-opacity" /></div>`);
+              }
+              if (ev.output) {
+                parts.push(`<details class="text-[11.5px] text-on-surface-variant"><summary class="cursor-pointer hover:text-on-surface select-none font-medium">Saída da ferramenta</summary><pre class="mt-1.5 p-2.5 rounded-lg bg-black/30 border border-outline-variant/45 font-mono text-[11px] text-on-surface-variant overflow-x-auto whitespace-pre-wrap max-h-56 overflow-y-auto">${escHtml(ev.output)}</pre></details>`);
+              }
+
+              if (parts.length > 0) {
+                rec.resultEl.className = 'tool-result-slot px-3 py-2.5 border-t border-outline-variant/40 bg-surface-container-lowest/60 flex flex-col gap-2';
+                rec.resultEl.innerHTML = parts.join('');
+                rec.resultEl.classList.remove('hidden');
+                rec.resultEl.querySelectorAll('.agent-tool-shot').forEach(img => {
+                  img.addEventListener('click', () => openLightbox(img.dataset.lightboxSrc, img.dataset.lightboxCap));
+                });
+              }
+
+              toolSummaries.push({
+                name: ev.name || rec.name,
+                ok: !!ev.ok,
+                decision: ev.decision || 'auto',
+              });
+            } else if (ev.type === 'done') {
+              if (ev.final_text && (!fullContent || ev.final_text.length >= fullContent.length)) {
+                fullContent = ev.final_text;
+                ui.mdBody.innerHTML = renderMarkdown(fullContent);
+              }
+              finalSteps = ev.steps ?? finalSteps;
+              runStopped = !!ev.stopped;
+            } else if (ev.type === 'error') {
+              runError = ev.message || 'Erro desconhecido no agente';
+            }
+          }
+
+          if (data.pending_approval && data.status === 'waiting_approval') {
+            setLiveStatus('Aguardando sua aprovação...', 'approval');
+            mountApprovalBar(runId, data.pending_approval);
+          }
+
+          if (events.length > 0) {
+            chatScroll.scrollTop = chatScroll.scrollHeight;
+          }
+
+          if (data.status === 'done' || data.status === 'error' || data.status === 'stopped') {
+            finished = true;
+            if (data.status === 'stopped') runStopped = true;
+          } else {
+            await sleepMs(150);
+          }
+        }
+
+        const totalS = ((performance.now() - t0) / 1000).toFixed(2);
+        if (runError) {
+          setLiveStatus('Erro na execução do agente', 'error');
+          if (!fullContent) {
+            ui.mdBody.innerHTML = `<p class="text-error">${escHtml(runError)}</p>`;
+          }
+          assistantMsg.meta = `Agente · Erro · ${totalS}s`;
+        } else if (runStopped || activeAgentStopped) {
+          setLiveStatus(`Interrompido pelo usuário (${finalSteps || 1} passo(s))`, 'stopped');
+          if (!fullContent) {
+            ui.mdBody.innerHTML = '<p class="text-outline italic">Execução do agente interrompida pelo usuário.</p>';
+          }
+          assistantMsg.meta = `Agente · Interrompido · ${toolSummaries.length} ferramenta(s) · ${totalS}s`;
+        } else {
+          setLiveStatus(`Concluído em ${finalSteps || 1} passo(s) · ${toolSummaries.length} ferramenta(s)`, 'done');
+          if (!fullContent) {
+            ui.mdBody.innerHTML = '<p class="text-outline italic text-[13px]">Tarefa concluída pelo agente.</p>';
+          }
+          assistantMsg.meta = `Modo Agente (${agentApprovalMode}) · ${finalSteps || 1} passo(s) · ${toolSummaries.length} ferramenta(s) · ${totalS}s`;
+        }
+        ui.metaStrip.textContent = assistantMsg.meta;
+
+        // Monta resumo limpo em Markdown para persistir no SQLite (sem sobrescrever os cards ricos ao vivo)
+        let persistedContent = fullContent || (runError ? `Erro: ${runError}` : '');
+        if (toolSummaries.length > 0) {
+          const summaryLines = toolSummaries.map(t => {
+            const st = t.decision === 'denied' ? 'negado' : (t.ok ? 'ok' : 'erro');
+            return `- \`${t.name}\` (${st})`;
+          }).join('\n');
+          persistedContent = `### Ferramentas executadas pelo Agente\n${summaryLines}\n\n${persistedContent}`.trim();
+        }
+        assistantMsg.content = persistedContent;
+      } catch (err) {
+        setLiveStatus('Falha ao iniciar agente', 'error');
+        assistantMsg.content = 'Erro no Modo Agente: ' + err.message;
+        assistantMsg.meta = 'Agente · Falha na requisição';
+        ui.mdBody.innerHTML = `<p class="text-error">${escHtml(assistantMsg.content)}</p>`;
+        ui.metaStrip.textContent = assistantMsg.meta;
+      } finally {
+        activeAgentRunId = null;
+        activeAgentStopped = false;
+        isGenerating = false;
+        sendBtn.disabled = false;
+        stopBtn.classList.add('hidden');
+        stopBtn.classList.remove('flex');
+        conv.updatedAt = Date.now();
+        conv.model = selectedModel || conv.model || '';
+        conversations = [conv, ...conversations.filter(c => c.id !== conv.id)];
+        await persistConversation(conv);
+        renderSidebar();
+        pollTelemetry();
+        chatScroll.scrollTop = chatScroll.scrollHeight;
+        promptInput.focus();
+      }
+    }
+
     // ---------- Boot ----------
     setThink(false);
+    setAgentMode(agentModeEnabled);
+    loadAgentInfo();
     loadConversations();
     loadModels();
     pollTelemetry();

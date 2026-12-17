@@ -76,8 +76,8 @@ engine/                       # Motor nativo e compilador em Rust + CUDA C++
     │   └── src/lib.rs
     ├── wmap-model/           # Executores Qwen3 + Qwen4-35B-A3B (MoE LRU, DeltaNet, MTP, QSA, Vision, Sampling)
     │   └── src/{lib.rs,qwen4.rs,qwen4_mtp.rs,qwen4_vision.rs,sampling.rs}
-    └── wmap-cli/             # Binário único `wmap` (compile, verify, restore, inspect, run, bench, serve)
-        └── src/{main.rs,server.rs,storage.rs,hub.rs,chat_ui.html}
+    └── wmap-cli/             # Binário único `wmap` (compile, verify, restore, inspect, run, bench, serve, studio, agent, ide-config)
+        └── src/{main.rs,server.rs,storage.rs,hub.rs,updater.rs,agent_tools.rs,agent_cli.rs,agent_runtime.rs,browser_ctrl.rs,cdp_bridge.mjs,mcp_client.rs,chat_ui.html}
 install.sh                    # Instalador global a partir do código-fonte (+ systemd user)
 scripts/install-release.sh    # Instalador 1-linha Linux x86_64 direto das Releases (`curl | sh`, suporta `--autostart`)
 scripts/install-release.ps1   # Instalador 1-linha Windows x86_64 direto das Releases (`irm | iex`, suporta início automático)
@@ -106,8 +106,8 @@ curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/inst
 
 **Opção B — Pacote `.deb` (Ubuntu, Debian, Linux Mint, Pop!\_OS — inclui ícone e janela desktop `WMap Studio` no menu de aplicativos):**
 ```bash
-curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_1.4.0_amd64.deb
-sudo apt install ./wmap_1.4.0_amd64.deb
+curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_2.0.0_amd64.deb
+sudo apt install ./wmap_2.0.0_amd64.deb
 wmap --version
 ```
 *(Depois de instalar o `.deb`, basta clicar em **WMap Studio** no menu de aplicativos do Linux — ou rodar `wmap-studio` — para abrir em uma janela dedicada! E o endereço `http://127.0.0.1:11434/` continua acessível simultaneamente no navegador e nas APIs Ollama/OpenAI.)*
@@ -119,7 +119,7 @@ wmap --version
 ### 2. Instalar no Windows (x86\_64)
 
 **Opção A — Instalador gráfico `.exe` (Next → Next → Instalar, cria atalho `WMap Studio` + opção de iniciar com o Windows):**
-- Baixe **`wmap-setup-1.4.0-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
+- Baixe **`wmap-setup-2.0.0-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
 - Já inclui opção de adicionar `wmap` ao `PATH`, criar atalho **WMap Studio** no Menu Iniciar / Área de Trabalho e iniciar automaticamente com o Windows.
 
 **Opção B — Comando único no PowerShell (instala, adiciona ao `PATH` e cria o atalho `WMap Studio`):**
@@ -149,8 +149,47 @@ Você escolhe como abrir — todos compartilham o mesmo servidor, GPU e banco SQ
 3. **Pelo Navegador (quando quiser):**
    - Abra **http://127.0.0.1:11434/** em qualquer navegador.
 4. **Baixe seus modelos com 1 clique:**
-   - Clique no botão **Modelos** no topo da tela para ver o catálogo do Hugging Face (`qwen3-0.6b-wmap`, `qwen3-4b-wmap`, `qwen4-35b-a3b-wmap`), acompanhar o download em tempo real ou excluir modelos locais com confirmação segura.
+   - Clique no botão **Modelos** no topo da tela para ver o catálogo do Hugging Face (`qwen3-0.6b-wmap`, `qwen3-4b-wmap`, `qwen3-8b-wmap`, `qwen4-35b-a3b-wmap`), acompanhar o download em tempo real ou excluir modelos locais com confirmação segura.
    - Assim que o download termina, o modelo já aparece automaticamente no seletor e nas APIs Ollama/OpenAI sem reiniciar o servidor!
+
+---
+
+### 3.5. Usar em IDEs, Modo Agente Local (estilo Codex), Controle de Chrome & Gerenciador de MCPs
+
+A partir da **v2.0.0**, o WMap inclui **tool-calling multi-turn completo**, **contexto padrão de 16k tokens**, **Agente Local estilo Codex** (no terminal e direto no WMap Studio), **controle visual do navegador Chrome (CDP + Visão)** e **Gerenciador Visual de servidores MCP**:
+
+#### A) Conectar o WMap à sua IDE (VS Code, Cline, Roo Code, Continue.dev, Antigravity)
+Gere as configurações prontas para copiar (ou grave `~/.continue/config.yaml` automaticamente com `--write`):
+```bash
+wmap ide-config --ide all
+wmap ide-config --ide continue --write
+```
+Ou configure manualmente qualquer extensão compatível com OpenAI:
+- **Provider:** `OpenAI Compatible`
+- **Base URL:** `http://127.0.0.1:11434/v1`
+- **API Key:** `wmap-local`
+- **Model ID:** `qwen4-35b-a3b-wmap` *(ou `qwen3-8b-wmap` / `qwen3-4b-wmap`)*
+
+#### B) Agente Local estilo Codex no Terminal (`wmap agent`) — funciona dentro do terminal de qualquer IDE
+Três níveis de permissão com auditoria completa em SQLite:
+- **`ask`** *(padrão — Mediador)*: lê arquivos livremente no projeto e pede confirmação interativa (`[s] Permitir / [t] Sempre esta ferramenta / [a] Tudo na sessão / [n] Negar`) antes de editar arquivos, rodar comandos, abrir o Chrome ou chamar MCPs;
+- **`workspace`** *(Projeto)*: lê, edita arquivos e roda testes dentro da pasta do projeto automaticamente; pede confirmação para ações externas ou comandos destrutivos;
+- **`full`** *(Autônomo Total)*: executa tarefas na máquina, terminal, Chrome e MCPs de ponta a ponta sem interrupções.
+
+```bash
+# Modo mediador (interativo no diretório atual — ótimo no terminal integrado da IDE)
+wmap agent
+
+# Modo projeto com controle do Chrome visível ativado
+wmap agent --approval workspace --browser
+
+# Modo autônomo em tarefa única (--prompt)
+wmap agent --approval full --browser --prompt "Crie um script de teste, execute e valide o resultado"
+```
+
+#### C) Modo Agente + Gerenciador Visual de MCPs direto no WMap Studio
+- **Botão `Modo Agente`** na barra superior: ativa a barra de agente (nível de permissão, pasta de trabalho, toggle `Chrome CDP`, toggle `MCPs` e histórico de **Auditoria SQLite**), exibindo cards de ferramentas com diffs coloridos, screenshots clicáveis e botões ao vivo **[Permitir] / [Permitir sempre] / [Negar]**.
+- **Botão `MCPs`** na barra superior: gerencie `~/.config/wmap/mcp.json` sem editar arquivos manualmente — adicione servidores MCP via **templates em 1 clique** (Filesystem, GitHub, Playwright, Fetch, Memory, SQLite, PostgreSQL, Sequential Thinking), formulário customizado (comando, argumentos, `ENV`), importação de JSON bruto e botão **Testar conexão** com descoberta de ferramentas ao vivo.
 
 ---
 
@@ -240,10 +279,10 @@ cd engine && cargo build --release && cd ..
 Após rodar `./install.sh`, você pode chamar `wmap` de **qualquer diretório** (ou gerenciar pelo `systemd --user`):
 
 ```bash
-# Produção multi-modelo com Qwen4-35B-A3B carregado na largada + troca sob demanda (--models-dir)
+# Produção multi-modelo com Qwen4-35B-A3B carregado na largada + troca sob demanda (--models-dir, contexto 16k)
 wmap serve ./models/qwen4-35b-a3b-wmap \
   --models-dir ./models \
-  --port 11434 --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
+  --port 11434 --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
 
 # Ou com autenticação obrigatória (Bearer / X-API-Key):
 wmap serve ... --api-key "sua-chave-secreta"

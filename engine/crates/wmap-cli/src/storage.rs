@@ -145,6 +145,19 @@ pub struct StorageStats {
     pub attachments_count: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentAuditEntry {
+    pub id: i64,
+    pub session_id: String,
+    pub tool_name: String,
+    pub approval_mode: String,
+    pub decision: String, // "auto" | "approved" | "denied"
+    pub args_preview: String,
+    pub ok: bool,
+    pub output_preview: String,
+    pub created_at: i64,
+}
+
 pub struct AttachmentBlob {
     pub filename: String,
     pub mime_type: String,
@@ -238,6 +251,20 @@ impl StudioDb {
             );
             CREATE INDEX IF NOT EXISTS idx_messages_conv_seq
                 ON messages(conversation_id, seq);
+
+            CREATE TABLE IF NOT EXISTS agent_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                approval_mode TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                args_preview TEXT NOT NULL,
+                ok INTEGER NOT NULL,
+                output_preview TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_audit_created
+                ON agent_audit(created_at DESC);
             ",
         )
         .context("Falha ao inicializar schema SQLite do WMap Studio")?;
@@ -519,6 +546,65 @@ impl StudioDb {
         )
         .optional()
         .map_err(Into::into)
+    }
+
+    pub fn log_agent_action(
+        &self,
+        session_id: &str,
+        tool_name: &str,
+        approval_mode: &str,
+        decision: &str,
+        args_preview: &str,
+        ok: bool,
+        output_preview: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let args_cut: String = args_preview.chars().take(1200).collect();
+        let out_cut: String = output_preview.chars().take(2000).collect();
+        conn.execute(
+            "INSERT INTO agent_audit (session_id, tool_name, approval_mode, decision, args_preview, ok, output_preview, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                session_id,
+                tool_name,
+                approval_mode,
+                decision,
+                args_cut,
+                if ok { 1i64 } else { 0i64 },
+                out_cut,
+                now_ms()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_agent_audit(&self, limit: usize) -> Result<Vec<AgentAuditEntry>> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let lim = limit.clamp(1, 200) as i64;
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, tool_name, approval_mode, decision, args_preview, ok, output_preview, created_at
+             FROM agent_audit
+             ORDER BY id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![lim], |r| {
+            Ok(AgentAuditEntry {
+                id: r.get(0)?,
+                session_id: r.get(1)?,
+                tool_name: r.get(2)?,
+                approval_mode: r.get(3)?,
+                decision: r.get(4)?,
+                args_preview: r.get(5)?,
+                ok: r.get::<_, i64>(6)? != 0,
+                output_preview: r.get(7)?,
+                created_at: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 }
 

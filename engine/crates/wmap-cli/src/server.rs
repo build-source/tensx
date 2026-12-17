@@ -4,6 +4,11 @@
 //! autenticação opcional (`--api-key`), shutdown gracioso (`SIGINT`/`SIGTERM`), multi-modelo sob demanda (`--models-dir`)
 //! e Chat Web multimodal com botão Parar embutido em `GET /`.
 
+use crate::agent_runtime::{
+    delete_mcp_server, import_mcp_json, list_mcp_servers, mcp_templates, set_mcp_server_disabled,
+    test_mcp_server, upsert_mcp_server, AgentRunManager, ApprovalDecisionReq, McpServerEntry,
+    StartAgentRunReq,
+};
 use crate::hub::{
     download_hf_model, fetch_remote_catalog, safe_delete_model_path, sanitize_model_name,
     DownloadManager,
@@ -125,6 +130,7 @@ pub struct AppState {
     pub db: Arc<StudioDb>,
     pub downloads: Arc<DownloadManager>,
     pub updater: Arc<UpdateManager>,
+    pub agent: Arc<AgentRunManager>,
 }
 
 impl AppState {
@@ -271,6 +277,26 @@ fn acquire_queue_slot(state: &Arc<AppState>) -> std::result::Result<InFlightGuar
     }
 }
 
+static TOOL_CALL_SEQ: AtomicU64 = AtomicU64::new(1);
+static COMPLETION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_tool_call_id() -> String {
+    let seq = TOOL_CALL_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("call_wmap_{:08x}", seq)
+}
+
+fn next_completion_id() -> String {
+    let seq = COMPLETION_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("chatcmpl-wmap-{:08x}", seq)
+}
+
+fn unix_timestamp_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct ChatMessage {
     pub role: String,
@@ -280,6 +306,18 @@ pub struct ChatMessage {
     pub images: Option<Vec<String>>,
     #[serde(default)]
     pub tool_calls: Option<Vec<Value>>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub tool_call_id: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub reasoning_content: Option<String>,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    #[serde(default)]
+    pub thinking: Option<String>,
 }
 
 impl ChatMessage {
@@ -356,6 +394,10 @@ struct OpenAiChatReq {
     messages: Vec<ChatMessage>,
     #[serde(default)]
     tools: Option<Vec<Value>>,
+    #[serde(default)]
+    tool_choice: Option<Value>,
+    #[serde(default)]
+    stream_options: Option<Value>,
     #[serde(default)]
     max_tokens: Option<usize>,
     #[serde(default)]
@@ -486,6 +528,34 @@ fn partial_stop_suffix_len(text: &str, stops: &[String]) -> usize {
     max_keep
 }
 
+fn parse_tool_arguments_value(raw: &Value) -> Value {
+    match raw {
+        Value::String(s) => serde_json::from_str::<Value>(s).unwrap_or_else(|_| Value::Object(Default::default())),
+        other => other.clone(),
+    }
+}
+
+fn lookup_param_schema_type<'a>(tools: Option<&'a [Value]>, fn_name: &str, param_name: &str) -> Option<&'a str> {
+    let tools = tools?;
+    for t in tools {
+        let f = t.get("function").unwrap_or(t);
+        if f.get("name").and_then(|v| v.as_str()) == Some(fn_name) {
+            return f
+                .get("parameters")
+                .and_then(|p| p.get("properties"))
+                .and_then(|props| props.get(param_name))
+                .and_then(|schema| schema.get("type"))
+                .and_then(|ty| ty.as_str());
+        }
+    }
+    None
+}
+
+fn strip_single_protocol_newlines(s: &str) -> &str {
+    let s = s.strip_prefix("\r\n").or_else(|| s.strip_prefix('\n')).unwrap_or(s);
+    s.strip_suffix("\r\n").or_else(|| s.strip_suffix('\n')).unwrap_or(s)
+}
+
 /// Formata mensagens + ferramentas no template oficial ChatML do Qwen3 ou Qwen4.
 fn format_chat_prompt(
     family: &str,
@@ -502,8 +572,18 @@ fn format_chat_prompt(
     if is_qwen4 {
         let effort = if enable_thinking { "high" } else { "off" };
         let mut sys = format!("Reasoning effort is set to {}.", effort);
+        if let Some(first) = messages.first() {
+            if first.role == "system" || first.role == "developer" {
+                let extra = first.content_text();
+                if !extra.trim().is_empty() {
+                    sys.push_str("\n\n");
+                    sys.push_str(&extra);
+                }
+                start_idx = 1;
+            }
+        }
         if json_mode {
-            sys.push_str(" Always respond with a valid JSON object only, without markdown fences.");
+            sys.push_str("\n\nAlways respond with a valid JSON object only, without markdown fences.");
         }
         if has_tools {
             sys.push_str("\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n");
@@ -519,7 +599,7 @@ fn format_chat_prompt(
     } else if has_tools || json_mode {
         let mut sys = String::new();
         if let Some(first) = messages.first() {
-            if first.role == "system" {
+            if first.role == "system" || first.role == "developer" {
                 sys.push_str(&first.content_text());
                 sys.push_str("\n\n");
                 start_idx = 1;
@@ -542,40 +622,115 @@ fn format_chat_prompt(
     }
 
     let mut img_counter = 0usize;
-    for m in &messages[start_idx..] {
+    let slice = &messages[start_idx..];
+    let mut i = 0usize;
+    while i < slice.len() {
+        let m = &slice[i];
         if m.role == "tool" {
             if is_qwen4 {
                 prompt.push_str("<|im_start|>tool\n");
+                let n_imgs = m.image_sources().len();
+                for _ in 0..n_imgs {
+                    prompt.push_str(&format!("\u{E000}WMAP_IMG_{}\u{E001}", img_counter));
+                    img_counter += 1;
+                }
                 prompt.push_str(&m.content_text());
                 prompt.push_str("\n<|im_end|>\n");
+                i += 1;
             } else {
-                prompt.push_str("<|im_start|>user\n<tool_response>\n");
-                prompt.push_str(&m.content_text());
-                prompt.push_str("\n</tool_response><|im_end|>\n");
+                // Qwen3 agrupa múltiplos `role: "tool"` consecutivos em um único turno `<|im_start|>user`
+                prompt.push_str("<|im_start|>user\n");
+                while i < slice.len() && slice[i].role == "tool" {
+                    let tm = &slice[i];
+                    prompt.push_str("<tool_response>\n");
+                    let n_imgs = tm.image_sources().len();
+                    for _ in 0..n_imgs {
+                        prompt.push_str(&format!("\u{E000}WMAP_IMG_{}\u{E001}", img_counter));
+                        img_counter += 1;
+                    }
+                    prompt.push_str(&tm.content_text());
+                    prompt.push_str("\n</tool_response>");
+                    i += 1;
+                    if i < slice.len() && slice[i].role == "tool" {
+                        prompt.push('\n');
+                    }
+                }
+                prompt.push_str("<|im_end|>\n");
             }
             continue;
         }
+
+        let role_name = if m.role == "developer" { "system" } else { m.role.as_str() };
         prompt.push_str("<|im_start|>");
-        prompt.push_str(&m.role);
+        prompt.push_str(role_name);
         prompt.push('\n');
+
         let n_imgs = m.image_sources().len();
         for _ in 0..n_imgs {
             prompt.push_str(&format!("\u{E000}WMAP_IMG_{}\u{E001}", img_counter));
             img_counter += 1;
         }
-        prompt.push_str(&m.content_text());
+
+        if is_qwen4 && role_name == "assistant" {
+            let reason = m
+                .reasoning_content
+                .as_deref()
+                .or(m.reasoning.as_deref())
+                .or(m.thinking.as_deref())
+                .unwrap_or("")
+                .trim();
+            prompt.push_str("<think>");
+            if !reason.is_empty() {
+                prompt.push_str(reason);
+            }
+            prompt.push_str("</think>");
+        }
+
+        let text = m.content_text();
+        prompt.push_str(&text);
+
         if let Some(tcs) = &m.tool_calls {
+            let mut need_nl = !text.is_empty();
             for tc in tcs {
-                if let Some(f) = tc.get("function") {
-                    let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                    let args = f.get("arguments").cloned().unwrap_or(json!({}));
-                    prompt.push_str("\n<tool_call>\n");
+                let f = tc.get("function").unwrap_or(tc);
+                let name = f.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if name.is_empty() {
+                    continue;
+                }
+                let args = f
+                    .get("arguments")
+                    .map(parse_tool_arguments_value)
+                    .unwrap_or_else(|| json!({}));
+                if need_nl {
+                    prompt.push('\n');
+                }
+                if is_qwen4 {
+                    prompt.push_str("<tool_call>\n<function=");
+                    prompt.push_str(name);
+                    prompt.push_str(">\n");
+                    if let Some(obj) = args.as_object() {
+                        for (k, v) in obj {
+                            prompt.push_str("<parameter=");
+                            prompt.push_str(k);
+                            prompt.push_str(">\n");
+                            match v {
+                                Value::String(s) => prompt.push_str(s),
+                                other => prompt.push_str(&other.to_string()),
+                            }
+                            prompt.push_str("\n</parameter>\n");
+                        }
+                    }
+                    prompt.push_str("</function>\n</tool_call>");
+                } else {
+                    prompt.push_str("<tool_call>\n");
                     prompt.push_str(&json!({"name": name, "arguments": args}).to_string());
                     prompt.push_str("\n</tool_call>");
                 }
+                need_nl = true;
             }
         }
         prompt.push_str("<|im_end|>\n");
+        i += 1;
     }
 
     let started_inside_think = if is_qwen4 {
@@ -625,29 +780,59 @@ fn split_thinking(raw: &str, started_inside_think: bool) -> (String, String) {
     (String::new(), s)
 }
 
-fn parse_qwen_tool_calls(raw: &str) -> (String, Vec<Value>, Vec<Value>) {
+/// Retorna a porção de `content` anterior ao início de um bloco `<tool_call>` (com holdback para prefixo parcial),
+/// impedindo vazamento de XML/JSON bruto para `delta.content` quando `tools` está ativo.
+fn streamable_content_before_tool_call(s: &str, tools_enabled: bool, is_final: bool) -> &str {
+    if !tools_enabled {
+        return s;
+    }
+    if let Some(pos) = s.find("<tool_call>") {
+        return &s[..pos];
+    }
+    if is_final {
+        return s;
+    }
+    const TAG: &str = "<tool_call>";
+    let max_hold = s.len().min(TAG.len() - 1);
+    for len in (1..=max_hold).rev() {
+        let start = s.len() - len;
+        if s.is_char_boundary(start) && TAG.starts_with(&s[start..]) {
+            return &s[..start];
+        }
+    }
+    s
+}
+
+fn parse_qwen_tool_calls(raw: &str, tools: Option<&[Value]>) -> (String, Vec<Value>, Vec<Value>) {
+    let has_tools = tools.is_some_and(|t| !t.is_empty());
+    if !has_tools {
+        return (raw.trim().to_string(), Vec::new(), Vec::new());
+    }
+
     let mut clean = String::new();
     let mut openai_calls = Vec::new();
     let mut ollama_calls = Vec::new();
     let mut rest = raw;
-    let mut idx = 0usize;
 
     let mut push_call = |name: String, args: Value| {
+        if name.trim().is_empty() {
+            return;
+        }
+        let args_obj = parse_tool_arguments_value(&args);
         openai_calls.push(json!({
-            "id": format!("call_wmap_{}", idx),
+            "id": next_tool_call_id(),
             "type": "function",
             "function": {
                 "name": name,
-                "arguments": if args.is_string() { args.as_str().unwrap().to_string() } else { args.to_string() }
+                "arguments": args_obj.to_string()
             }
         }));
         ollama_calls.push(json!({
             "function": {
                 "name": name,
-                "arguments": args
+                "arguments": args_obj
             }
         }));
-        idx += 1;
     };
 
     while let Some(start) = rest.find("<tool_call>") {
@@ -655,12 +840,61 @@ fn parse_qwen_tool_calls(raw: &str) -> (String, Vec<Value>, Vec<Value>) {
         let after = &rest[start + "<tool_call>".len()..];
         if let Some(end) = after.find("</tool_call>") {
             let body = after[..end].trim();
-            if body.contains("<function=") {
-                clean.push_str(body);
+            if body.starts_with("<function=") {
+                // Formato XML nativo do Qwen4 (somente dentro de <tool_call>...</tool_call>)
+                let mut r = body;
+                let mut parsed_any = false;
+                while let Some(fstart) = r.find("<function=") {
+                    let after_tag = &r[fstart + "<function=".len()..];
+                    let Some(gt) = after_tag.find('>') else { break };
+                    let fname = after_tag[..gt].trim().to_string();
+                    let body_start = &after_tag[gt + 1..];
+                    let Some(fend) = body_start.find("\n</function>").or_else(|| body_start.find("</function>")) else {
+                        break;
+                    };
+                    let fbody = &body_start[..fend];
+                    let mut map = serde_json::Map::new();
+                    let mut pr = fbody;
+                    while let Some(ps) = pr.find("<parameter=") {
+                        let pa = &pr[ps + "<parameter=".len()..];
+                        let Some(pgt) = pa.find('>') else { break };
+                        let pname = pa[..pgt].trim().to_string();
+                        let pval_start = &pa[pgt + 1..];
+                        let pend = pval_start
+                            .find("\n</parameter>")
+                            .map(|p| (p, p + "\n</parameter>".len()))
+                            .or_else(|| pval_start.find("</parameter>").map(|p| (p, p + "</parameter>".len())));
+                        let Some((val_end, next_off)) = pend else { break };
+                        let pval_str = strip_single_protocol_newlines(&pval_start[..val_end]);
+                        let schema_ty = lookup_param_schema_type(tools, &fname, &pname);
+                        let pval = if schema_ty == Some("string") {
+                            Value::String(pval_str.to_string())
+                        } else {
+                            serde_json::from_str::<Value>(pval_str.trim())
+                                .unwrap_or_else(|_| Value::String(pval_str.to_string()))
+                        };
+                        map.insert(pname, pval);
+                        pr = &pval_start[next_off..];
+                    }
+                    push_call(fname, Value::Object(map));
+                    parsed_any = true;
+                    let advance = if body_start[fend..].starts_with("\n</function>") {
+                        fend + "\n</function>".len()
+                    } else {
+                        fend + "</function>".len()
+                    };
+                    r = &body_start[advance..];
+                }
+                if !parsed_any {
+                    clean.push_str(&rest[start..start + "<tool_call>".len() + end + "</tool_call>".len()]);
+                }
             } else if let Ok(parsed) = serde_json::from_str::<Value>(body) {
                 let name = parsed.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                let args = parsed.get("arguments").cloned().unwrap_or(json!({}));
+                let args = parsed.get("arguments").cloned().unwrap_or_else(|| json!({}));
                 push_call(name, args);
+            } else {
+                // Bloco inválido: preserva texto em vez de descartar silenciosamente
+                clean.push_str(&rest[start..start + "<tool_call>".len() + end + "</tool_call>".len()]);
             }
             rest = &after[end + "</tool_call>".len()..];
         } else {
@@ -670,47 +904,6 @@ fn parse_qwen_tool_calls(raw: &str) -> (String, Vec<Value>, Vec<Value>) {
         }
     }
     clean.push_str(rest);
-
-    if clean.contains("<function=") {
-        let src = std::mem::take(&mut clean);
-        let mut r = src.as_str();
-        while let Some(start) = r.find("<function=") {
-            clean.push_str(&r[..start]);
-            let after_tag = &r[start + "<function=".len()..];
-            if let Some(gt) = after_tag.find('>') {
-                let fname = after_tag[..gt].trim().to_string();
-                let body_start = &after_tag[gt + 1..];
-                if let Some(end) = body_start.find("</function>") {
-                    let body = &body_start[..end];
-                    let mut map = serde_json::Map::new();
-                    let mut pr = body;
-                    while let Some(ps) = pr.find("<parameter=") {
-                        let pa = &pr[ps + "<parameter=".len()..];
-                        if let Some(pgt) = pa.find('>') {
-                            let pname = pa[..pgt].trim().to_string();
-                            let pval_start = &pa[pgt + 1..];
-                            if let Some(pend) = pval_start.find("</parameter>") {
-                                let pval_str = pval_start[..pend].trim();
-                                let pval = serde_json::from_str::<Value>(pval_str)
-                                    .unwrap_or_else(|_| Value::String(pval_str.to_string()));
-                                map.insert(pname, pval);
-                                pr = &pval_start[pend + "</parameter>".len()..];
-                                continue;
-                            }
-                        }
-                        break;
-                    }
-                    push_call(fname, Value::Object(map));
-                    r = &body_start[end + "</function>".len()..];
-                    continue;
-                }
-            }
-            clean.push_str(&r[start..]);
-            r = "";
-            break;
-        }
-        clean.push_str(r);
-    }
 
     (clean.trim().to_string(), openai_calls, ollama_calls)
 }
@@ -1411,6 +1604,215 @@ async fn studio_update_apply(State(state): State<Arc<AppState>>) -> Response {
     .into_response()
 }
 
+// ---------- WMap Studio: Gerenciador de MCPs (~/.config/wmap/mcp.json) ----------
+
+async fn studio_list_mcps() -> Response {
+    match list_mcp_servers() {
+        Ok((path, servers)) => Json(json!({
+            "config_path": path.display().to_string(),
+            "servers": servers,
+            "templates": mcp_templates(),
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_upsert_mcp(body: Bytes) -> Response {
+    let entry: McpServerEntry = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match upsert_mcp_server(entry) {
+        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ToggleMcpReq {
+    disabled: bool,
+}
+
+async fn studio_toggle_mcp(AxumPath(name): AxumPath<String>, body: Bytes) -> Response {
+    let req: ToggleMcpReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match set_mcp_server_disabled(&name, req.disabled) {
+        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_delete_mcp(AxumPath(name): AxumPath<String>) -> Response {
+    match delete_mcp_server(&name) {
+        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ImportMcpReq {
+    raw_json: String,
+}
+
+async fn studio_import_mcp_json(body: Bytes) -> Response {
+    let req: ImportMcpReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match import_mcp_json(&req.raw_json) {
+        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_test_mcp(body: Bytes) -> Response {
+    let entry: McpServerEntry = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match tokio::task::spawn_blocking(move || test_mcp_server(&entry)).await {
+        Ok(val) => Json(val).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("Falha interna ao testar MCP: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+// ---------- WMap Studio: Modo Agente Local (estilo Codex) ----------
+
+#[derive(Deserialize)]
+struct AgentEventsQuery {
+    #[serde(default)]
+    after: usize,
+}
+
+#[derive(Deserialize)]
+struct AgentAuditQuery {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn studio_agent_info() -> Response {
+    let default_cwd = std::env::current_dir()
+        .or_else(|_| std::env::var("HOME").map(PathBuf::from))
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .display()
+        .to_string();
+    let (mcp_path, mcps) = list_mcp_servers().unwrap_or_else(|_| (PathBuf::from("mcp.json"), Vec::new()));
+    let enabled_mcps = mcps.iter().filter(|m| !m.disabled).count();
+    Json(json!({
+        "default_cwd": default_cwd,
+        "mcp_config_path": mcp_path.display().to_string(),
+        "mcp_total": mcps.len(),
+        "mcp_enabled": enabled_mcps,
+    }))
+    .into_response()
+}
+
+async fn studio_agent_run(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let req: StartAgentRunReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if req.prompt.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "O prompt do agente não pode estar vazio." })),
+        )
+            .into_response();
+    }
+    let host = if state.cfg.host == "0.0.0.0" || state.cfg.host == "::" {
+        "127.0.0.1"
+    } else {
+        state.cfg.host.as_str()
+    };
+    let base_url = format!("http://{}:{}", host, state.cfg.port);
+    let run_id = state.agent.start_run(base_url, req, Some(Arc::clone(&state.db)));
+    Json(json!({ "run_id": run_id })).into_response()
+}
+
+async fn studio_agent_events(
+    State(state): State<Arc<AppState>>,
+    AxumPath(run_id): AxumPath<String>,
+    Query(q): Query<AgentEventsQuery>,
+) -> Response {
+    match state.agent.poll_events(&run_id, q.after) {
+        Some(payload) => Json(payload).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("Execução de agente '{}' não encontrada.", run_id) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_agent_approve(
+    State(state): State<Arc<AppState>>,
+    AxumPath(run_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let req: ApprovalDecisionReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match state.agent.submit_approval(&run_id, &req.call_id, &req.decision) {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_agent_stop(
+    State(state): State<Arc<AppState>>,
+    AxumPath(run_id): AxumPath<String>,
+) -> Response {
+    let stopped = state.agent.stop_run(&run_id);
+    Json(json!({ "stopped": stopped })).into_response()
+}
+
+async fn studio_agent_audit(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<AgentAuditQuery>,
+) -> Response {
+    let limit = q.limit.unwrap_or(50);
+    match state.db.list_agent_audit(limit) {
+        Ok(entries) => Json(json!({ "entries": entries })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
 async fn metrics_handler(State(state): State<Arc<AppState>>) -> Response {
     let mm = {
         let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -1752,7 +2154,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     };
     let enable_thinking = req.think.unwrap_or(false);
     let image_sources: Vec<String> = req.messages.iter().flat_map(|m| m.image_sources()).collect();
-    let max_tokens = extract_num_predict(&req.options, 512);
+    let max_tokens = extract_num_predict(&req.options, 2048);
     let sampling = extract_sampling_ollama(&req.options);
     let stops = extract_stop_sequences(req.options.as_ref().and_then(|o| o.get("stop")));
     let spec_k = state.cfg.spec_k;
@@ -1763,6 +2165,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     if !req.stream {
         let st = Arc::clone(&state);
         let stops_bg = stops.clone();
+        let tools_bg = tools.clone();
         let res = tokio::task::spawn_blocking(
             move || -> std::result::Result<(String, String, bool, usize, f64), (StatusCode, String)> {
                 let _g = guard;
@@ -1774,7 +2177,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     .bind_current_thread()
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
                 let (prompt, started_think) =
-                    format_chat_prompt(model.family(), &messages, tools.as_deref(), enable_thinking, false);
+                    format_chat_prompt(model.family(), &messages, tools_bg.as_deref(), enable_thinking, false);
                 let (prompt_ids, vis_embeds, img_grids) = encode_prompt_and_images(model, &prompt, &image_sources)
                     .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                 check_context_limit(prompt_ids.len(), model.max_seq())?;
@@ -1824,7 +2227,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
             Ok(Ok((mname, raw, started_think, count, dec_s))) => {
                 let (thinking, body_text) = split_thinking(&raw, started_think);
                 let (body_trimmed, _) = trim_stop_sequences(&body_text, &stops);
-                let (clean, _oai, ollama_tcs) = parse_qwen_tool_calls(&body_trimmed);
+                let (clean, _oai, ollama_tcs) = parse_qwen_tool_calls(&body_trimmed, tools.as_deref());
                 let mut msg = json!({"role": "assistant", "content": clean});
                 if !thinking.is_empty() {
                     msg["thinking"] = Value::String(thinking);
@@ -1888,6 +2291,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         } else {
             Some(vis_embeds.as_slice())
         };
+        let has_tools = tools.as_deref().is_some_and(|t| !t.is_empty());
         let mut acc_ids: Vec<u32> = Vec::new();
         let mut emitted_think_len = 0usize;
         let mut emitted_content_len = 0usize;
@@ -1919,7 +2323,8 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     }
                     let (trimmed, hit_stop) = trim_stop_sequences(&cur_content_raw, &stops);
                     last_content_full = trimmed.clone();
-                    if let Some(delta) = next_safe_stream_delta(&trimmed, &mut emitted_content_len, &stops, hit_stop) {
+                    let safe_text = streamable_content_before_tool_call(&trimmed, has_tools, false);
+                    if let Some(delta) = next_safe_stream_delta(safe_text, &mut emitted_content_len, &stops, hit_stop && !has_tools) {
                         let line = json!({
                             "model": mname,
                             "message": {"role": "assistant", "content": delta},
@@ -1943,7 +2348,16 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 .tokens_generated_total
                 .fetch_add(gen.generated_ids.len() as u64, Ordering::Relaxed);
             if !cancel_bg.load(Ordering::Relaxed) {
-                if let Some(delta) = next_safe_stream_delta(&last_content_full, &mut emitted_content_len, &stops, true) {
+                let (clean_final, _oai, ollama_tcs) = parse_qwen_tool_calls(&last_content_full, tools.as_deref());
+                let final_flush_src = streamable_content_before_tool_call(&last_content_full, has_tools, true);
+                let flush_target = if ollama_tcs.is_empty() && !has_tools {
+                    final_flush_src
+                } else if ollama_tcs.is_empty() {
+                    clean_final.as_str()
+                } else {
+                    final_flush_src
+                };
+                if let Some(delta) = next_safe_stream_delta(flush_target, &mut emitted_content_len, &stops, true) {
                     let line = json!({
                         "model": mname,
                         "message": {"role": "assistant", "content": delta},
@@ -1953,7 +2367,6 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                         + "\n";
                     let _ = tx.send(line);
                 }
-                let (_clean, _oai, ollama_tcs) = parse_qwen_tool_calls(&last_content_full);
                 let mut msg = json!({"role": "assistant", "content": ""});
                 if !ollama_tcs.is_empty() {
                     msg["tool_calls"] = Value::Array(ollama_tcs);
@@ -2010,17 +2423,31 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
         .and_then(|v| v.as_str())
         .is_some_and(|t| t == "json_object" || t == "json_schema");
     let image_sources: Vec<String> = req.messages.iter().flat_map(|m| m.image_sources()).collect();
-    let max_tokens = req.max_completion_tokens.or(req.max_tokens).unwrap_or(512);
+    let max_tokens = req.max_completion_tokens.or(req.max_tokens).unwrap_or(2048);
     let sampling = extract_sampling_openai(&req);
     let stops = extract_stop_sequences(req.stop.as_ref());
     let spec_k = state.cfg.spec_k;
     let req_model = req.model;
     let messages = req.messages;
-    let tools = req.tools;
+    let tool_choice_none = req
+        .tool_choice
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("none"));
+    let tools = if tool_choice_none { None } else { req.tools };
+    let include_usage = req
+        .stream_options
+        .as_ref()
+        .and_then(|v| v.get("include_usage"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let cmpl_id = next_completion_id();
+    let created_ts = unix_timestamp_secs();
 
     if !req.stream {
         let st = Arc::clone(&state);
         let stops_bg = stops.clone();
+        let tools_bg = tools.clone();
         let res = tokio::task::spawn_blocking(
             move || -> std::result::Result<(String, String, bool, usize, usize, bool), (StatusCode, String)> {
                 let _g = guard;
@@ -2032,7 +2459,7 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                     .bind_current_thread()
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
                 let (prompt, started_think) =
-                    format_chat_prompt(model.family(), &messages, tools.as_deref(), enable_thinking, json_mode);
+                    format_chat_prompt(model.family(), &messages, tools_bg.as_deref(), enable_thinking, json_mode);
                 let (prompt_ids, vis_embeds, img_grids) = encode_prompt_and_images(model, &prompt, &image_sources)
                     .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                 check_context_limit(prompt_ids.len(), model.max_seq())?;
@@ -2085,9 +2512,14 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
             Ok(Ok((mname, raw, started_think, p_len, c_len, hit_stop_seq))) => {
                 let (thinking, body_text) = split_thinking(&raw, started_think);
                 let (body_trimmed, _) = trim_stop_sequences(&body_text, &stops);
-                let (clean, openai_tcs, _oll) = parse_qwen_tool_calls(&body_trimmed);
+                let (clean, openai_tcs, _oll) = parse_qwen_tool_calls(&body_trimmed, tools.as_deref());
                 let has_tc = !openai_tcs.is_empty();
-                let mut msg = json!({"role": "assistant", "content": clean});
+                let content_val = if has_tc && clean.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(clean)
+                };
+                let mut msg = json!({"role": "assistant", "content": content_val});
                 if !thinking.is_empty() {
                     msg["reasoning_content"] = Value::String(thinking);
                 }
@@ -2102,8 +2534,9 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                     "stop"
                 };
                 Json(json!({
-                    "id": "chatcmpl-wmap",
+                    "id": cmpl_id,
                     "object": "chat.completion",
+                    "created": created_ts,
                     "model": mname,
                     "choices": [{
                         "index": 0,
@@ -2164,15 +2597,29 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
         }
         let _ = ready_tx.send(Ok(()));
 
+        let p_len = prompt_ids.len();
         let ve = if vis_embeds.is_empty() {
             None
         } else {
             Some(vis_embeds.as_slice())
         };
+        // Primeiro chunk OpenAI compatível com SDKs / Cline / Roo / Continue: anuncia role="assistant"
+        let role_chunk = json!({
+            "id": cmpl_id,
+            "object": "chat.completion.chunk",
+            "created": created_ts,
+            "model": mname,
+            "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]
+        })
+        .to_string();
+        let _ = tx.send(Event::default().data(role_chunk));
+
+        let has_tools = tools.as_deref().is_some_and(|t| !t.is_empty());
         let mut acc_ids: Vec<u32> = Vec::new();
         let mut emitted_think_len = 0usize;
         let mut emitted_content_len = 0usize;
         let mut last_content_full = String::new();
+        let mut hit_stop_seq = false;
         let res = model.generate_controlled(
             &prompt_ids,
             ve,
@@ -2188,8 +2635,9 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                     let (cur_think, cur_content_raw) = split_thinking(&raw, started_think);
                     if let Some(delta) = next_safe_stream_delta(&cur_think, &mut emitted_think_len, &[], false) {
                         let chunk = json!({
-                            "id": "chatcmpl-wmap",
+                            "id": cmpl_id,
                             "object": "chat.completion.chunk",
+                            "created": created_ts,
                             "model": mname,
                             "choices": [{"index": 0, "delta": {"reasoning_content": delta}, "finish_reason": null}]
                         })
@@ -2200,10 +2648,17 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                     }
                     let (trimmed, hit_stop) = trim_stop_sequences(&cur_content_raw, &stops);
                     last_content_full = trimmed.clone();
-                    if let Some(delta) = next_safe_stream_delta(&trimmed, &mut emitted_content_len, &stops, hit_stop) {
+                    if hit_stop {
+                        hit_stop_seq = true;
+                    }
+                    let safe_text = streamable_content_before_tool_call(&trimmed, has_tools, false);
+                    if let Some(delta) =
+                        next_safe_stream_delta(safe_text, &mut emitted_content_len, &stops, hit_stop && !has_tools)
+                    {
                         let chunk = json!({
-                            "id": "chatcmpl-wmap",
+                            "id": cmpl_id,
                             "object": "chat.completion.chunk",
+                            "created": created_ts,
                             "model": mname,
                             "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": null}]
                         })
@@ -2219,41 +2674,89 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                 true
             },
         );
-        if let Ok(gen) = res {
-            st.metrics
-                .tokens_generated_total
-                .fetch_add(gen.generated_ids.len() as u64, Ordering::Relaxed);
-        }
+        let c_len = match &res {
+            Ok(gen) => {
+                st.metrics
+                    .tokens_generated_total
+                    .fetch_add(gen.generated_ids.len() as u64, Ordering::Relaxed);
+                gen.generated_ids.len()
+            }
+            Err(_) => acc_ids.len(),
+        };
         if !cancel_bg.load(Ordering::Relaxed) {
-            if let Some(delta) = next_safe_stream_delta(&last_content_full, &mut emitted_content_len, &stops, true) {
+            let (clean_final, openai_tcs, _oll) = parse_qwen_tool_calls(&last_content_full, tools.as_deref());
+            let flush_target = if has_tools {
+                if openai_tcs.is_empty() {
+                    clean_final.as_str()
+                } else {
+                    streamable_content_before_tool_call(&last_content_full, true, true)
+                }
+            } else {
+                last_content_full.as_str()
+            };
+            if let Some(delta) = next_safe_stream_delta(flush_target, &mut emitted_content_len, &stops, true) {
                 let chunk = json!({
-                    "id": "chatcmpl-wmap",
+                    "id": cmpl_id,
                     "object": "chat.completion.chunk",
+                    "created": created_ts,
                     "model": mname,
                     "choices": [{"index": 0, "delta": {"content": delta}, "finish_reason": null}]
                 })
                 .to_string();
                 let _ = tx.send(Event::default().data(chunk));
             }
-            let (_clean, openai_tcs, _oll) = parse_qwen_tool_calls(&last_content_full);
-            if !openai_tcs.is_empty() {
+            let finish_reason = if !openai_tcs.is_empty() {
+                // Spec OpenAI SSE: cada tool_call com campo `index` e `finish_reason: null`,
+                // seguido de chunk final com `delta: {}` e `finish_reason: "tool_calls"`.
+                let indexed_tcs: Vec<Value> = openai_tcs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, mut tc)| {
+                        if let Some(obj) = tc.as_object_mut() {
+                            obj.insert("index".to_string(), json!(idx));
+                        }
+                        tc
+                    })
+                    .collect();
                 let tc_chunk = json!({
-                    "id": "chatcmpl-wmap",
+                    "id": cmpl_id,
                     "object": "chat.completion.chunk",
+                    "created": created_ts,
                     "model": mname,
-                    "choices": [{"index": 0, "delta": {"tool_calls": openai_tcs}, "finish_reason": "tool_calls"}]
+                    "choices": [{"index": 0, "delta": {"tool_calls": indexed_tcs}, "finish_reason": null}]
                 })
                 .to_string();
                 let _ = tx.send(Event::default().data(tc_chunk));
+                "tool_calls"
+            } else if !hit_stop_seq && c_len >= max_tokens {
+                "length"
             } else {
-                let end_chunk = json!({
-                    "id": "chatcmpl-wmap",
+                "stop"
+            };
+            let end_chunk = json!({
+                "id": cmpl_id,
+                "object": "chat.completion.chunk",
+                "created": created_ts,
+                "model": mname,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]
+            })
+            .to_string();
+            let _ = tx.send(Event::default().data(end_chunk));
+            if include_usage {
+                let usage_chunk = json!({
+                    "id": cmpl_id,
                     "object": "chat.completion.chunk",
+                    "created": created_ts,
                     "model": mname,
-                    "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": p_len,
+                        "completion_tokens": c_len,
+                        "total_tokens": p_len + c_len
+                    }
                 })
                 .to_string();
-                let _ = tx.send(Event::default().data(end_chunk));
+                let _ = tx.send(Event::default().data(usage_chunk));
             }
             let _ = tx.send(Event::default().data("[DONE]"));
         }
@@ -2357,6 +2860,7 @@ pub async fn serve_http(
         db,
         downloads: Arc::new(DownloadManager::default()),
         updater: Arc::new(UpdateManager::default()),
+        agent: Arc::new(AgentRunManager::new()),
     });
 
     let app = Router::new()
@@ -2387,6 +2891,17 @@ pub async fn serve_http(
         .route("/api/studio/update/check", get(studio_update_check))
         .route("/api/studio/update/status", get(studio_update_status))
         .route("/api/studio/update/apply", post(studio_update_apply))
+        .route("/api/studio/mcps", get(studio_list_mcps).post(studio_upsert_mcp))
+        .route("/api/studio/mcps/import", post(studio_import_mcp_json))
+        .route("/api/studio/mcps/test", post(studio_test_mcp))
+        .route("/api/studio/mcps/:name/toggle", post(studio_toggle_mcp))
+        .route("/api/studio/mcps/:name", delete(studio_delete_mcp))
+        .route("/api/studio/agent/info", get(studio_agent_info))
+        .route("/api/studio/agent/run", post(studio_agent_run))
+        .route("/api/studio/agent/events/:id", get(studio_agent_events))
+        .route("/api/studio/agent/approve/:id", post(studio_agent_approve))
+        .route("/api/studio/agent/stop/:id", post(studio_agent_stop))
+        .route("/api/studio/agent/audit", get(studio_agent_audit))
         .route("/v1/models", get(v1_models))
         .route("/v1/chat/completions", post(v1_chat_completions))
         .route("/*path", options(|| async { StatusCode::NO_CONTENT }))
@@ -2439,5 +2954,103 @@ mod tests {
         assert_eq!(d2, Some("😊!"));
         let d3 = next_safe_stream_delta("Olá! 😊!", &mut emitted, &[], true);
         assert_eq!(d3, None);
+    }
+
+    #[test]
+    fn test_parse_qwen4_xml_preserves_indentation_and_string_schema() {
+        let tools = vec![json!({
+            "type": "function",
+            "function": {
+                "name": "edit_file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "old_text": {"type": "string"},
+                        "new_text": {"type": "string"},
+                        "line": {"type": "integer"}
+                    }
+                }
+            }
+        })];
+        let raw = "Vou editar agora.\n<tool_call>\n<function=edit_file>\n<parameter=path>\nsrc/lib.rs\n</parameter>\n<parameter=old_text>\n    let x = 1;\n</parameter>\n<parameter=new_text>\n    let x = 2;\n</parameter>\n<parameter=line>\n42\n</parameter>\n</function>\n</tool_call>";
+        let (clean, oai, _oll) = parse_qwen_tool_calls(raw, Some(&tools));
+        assert_eq!(clean, "Vou editar agora.");
+        assert_eq!(oai.len(), 1);
+        assert_eq!(oai[0]["function"]["name"], "edit_file");
+        let args: Value = serde_json::from_str(oai[0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args["path"], "src/lib.rs");
+        assert_eq!(args["old_text"], "    let x = 1;");
+        assert_eq!(args["new_text"], "    let x = 2;");
+        assert_eq!(args["line"], 42);
+    }
+
+    #[test]
+    fn test_streamable_content_before_tool_call_holdback() {
+        assert_eq!(streamable_content_before_tool_call("Vou rodar <tool", true, false), "Vou rodar ");
+        assert_eq!(
+            streamable_content_before_tool_call("Vou rodar <tool_call><function=x></function></tool_call>", true, false),
+            "Vou rodar "
+        );
+        assert_eq!(streamable_content_before_tool_call("Texto normal", true, false), "Texto normal");
+        assert_eq!(streamable_content_before_tool_call("a < b", true, true), "a < b");
+    }
+
+    #[test]
+    fn test_format_chat_prompt_qwen4_tool_history() {
+        let tools = vec![json!({
+            "type": "function",
+            "function": {
+                "name": "run_command",
+                "description": "Executa comando",
+                "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}
+            }
+        })];
+        let msgs = vec![
+            ChatMessage {
+                role: "user".into(),
+                content: Some(json!("Liste os arquivos")),
+                images: None,
+                tool_calls: None,
+                tool_call_id: None,
+                name: None,
+                reasoning_content: None,
+                reasoning: None,
+                thinking: None,
+            },
+            ChatMessage {
+                role: "assistant".into(),
+                content: Some(json!("")),
+                images: None,
+                tool_calls: Some(vec![json!({
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "run_command", "arguments": "{\"command\":\"ls\"}"}
+                })]),
+                tool_call_id: None,
+                name: None,
+                reasoning_content: Some("Vou listar".into()),
+                reasoning: None,
+                thinking: None,
+            },
+            ChatMessage {
+                role: "tool".into(),
+                content: Some(json!("README.md\nsrc/")),
+                images: None,
+                tool_calls: None,
+                tool_call_id: Some("call_1".into()),
+                name: Some("run_command".into()),
+                reasoning_content: None,
+                reasoning: None,
+                thinking: None,
+            },
+        ];
+        let (prompt, _) = format_chat_prompt("qwen4_moe", &msgs, Some(&tools), true, false);
+        assert!(prompt.contains("<function=run_command>"));
+        assert!(prompt.contains("<parameter=command>\nls\n</parameter>"));
+        assert!(prompt.contains("<|im_start|>tool\nREADME.md\nsrc/\n<|im_end|>"));
+
+        let (prompt3, _) = format_chat_prompt("qwen3", &msgs, Some(&tools), true, false);
+        assert!(prompt3.contains("<tool_response>\nREADME.md\nsrc/\n</tool_response>"));
     }
 }

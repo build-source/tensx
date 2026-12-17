@@ -125,7 +125,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=${WMAP_BIN} serve --models-dir ${MODELS_DIR} --port ${PORT} --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 1 --max-queue 8
+ExecStart=${WMAP_BIN} serve --models-dir ${MODELS_DIR} --port ${PORT} --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 1 --max-queue 8
 Restart=on-failure
 RestartSec=5
 

@@ -1,6 +1,11 @@
 //! Binário único WMap em Rust + CUDA (`inspect`, `run`, `bench`, `serve`).
 
+mod agent_cli;
+mod agent_runtime;
+mod agent_tools;
+mod browser_ctrl;
 mod hub;
+mod mcp_client;
 mod server;
 mod storage;
 mod updater;
@@ -110,7 +115,7 @@ enum Command {
         host: String,
         #[arg(long, default_value_t = 11434)]
         port: u16,
-        #[arg(long, default_value_t = 4096)]
+        #[arg(long, default_value_t = 16384)]
         max_seq: usize,
         #[arg(long)]
         name: Option<String>,
@@ -118,7 +123,7 @@ enum Command {
         verify: bool,
         #[arg(long, default_value_t = 0)]
         spec_k: usize,
-        #[arg(long, default_value_t = 1200)]
+        #[arg(long, default_value_t = 1050)]
         expert_cache: usize,
         #[arg(long)]
         prewarm: bool,
@@ -139,15 +144,69 @@ enum Command {
         models_dir: Option<PathBuf>,
         #[arg(long, default_value_t = 11434)]
         port: u16,
-        #[arg(long, default_value_t = 4096)]
+        #[arg(long, default_value_t = 16384)]
         max_seq: usize,
         #[arg(long, default_value_t = 1)]
         spec_k: usize,
-        #[arg(long, default_value_t = 1220)]
+        #[arg(long, default_value_t = 1050)]
         expert_cache: usize,
         /// Apenas abre no navegador padrão em vez de janela dedicada (--app)
         #[arg(long)]
         browser: bool,
+    },
+    /// Agente local estilo Codex com ferramentas de código, terminal, Chrome CDP e MCPs (interativo ou --prompt)
+    Agent {
+        /// Nome do modelo WMap (padrão: modelo ativo no servidor, ex: qwen4-35b-a3b-wmap)
+        #[arg(long)]
+        model: Option<String>,
+        /// URL do servidor WMap local
+        #[arg(long, default_value = "http://127.0.0.1:11434")]
+        url: String,
+        /// Modo de aprovação: ask (mediador), workspace (auto-edita projeto) ou full (autônomo total)
+        #[arg(long, default_value = "ask")]
+        approval: String,
+        /// Diretório raiz do workspace (padrão: diretório atual)
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// Habilita ferramentas de controle do navegador Chrome visível (CDP + screenshots para Visão)
+        #[arg(long)]
+        browser: bool,
+        /// Caminho customizado do arquivo mcp.json (padrão: ~/.config/wmap/mcp.json)
+        #[arg(long)]
+        mcp_config: Option<PathBuf>,
+        /// Executa uma única tarefa em modo não-interativo (omita para abrir REPL interativo)
+        #[arg(long, short = 'p')]
+        prompt: Option<String>,
+        /// Máximo de passos (turnos de ferramentas) por tarefa
+        #[arg(long, default_value_t = 25)]
+        max_steps: usize,
+        /// Ativa raciocínio interno (<think>) durante o planejamento
+        #[arg(long, default_value_t = true)]
+        think: bool,
+        /// Desativa raciocínio interno (<think>)
+        #[arg(long)]
+        no_think: bool,
+        /// Temperatura de geração
+        #[arg(long, default_value_t = 0.2)]
+        temperature: f32,
+        /// Limite de tokens por turno do modelo
+        #[arg(long, default_value_t = 2048)]
+        max_tokens: usize,
+    },
+    /// Gera configurações prontas para conectar o WMap em IDEs (VS Code Cline/Roo/Continue, Antigravity e MCPs)
+    IdeConfig {
+        /// IDE alvo: all, cline, roo, continue, codex, antigravity ou mcp
+        #[arg(long, default_value = "all")]
+        ide: String,
+        /// URL do servidor WMap local
+        #[arg(long, default_value = "http://127.0.0.1:11434")]
+        url: String,
+        /// Nome do modelo padrão na configuração
+        #[arg(long)]
+        model: Option<String>,
+        /// Grava automaticamente a configuração suportada (ex: ~/.continue/config.yaml com backup)
+        #[arg(long)]
+        write: bool,
     },
 }
 
@@ -597,6 +656,47 @@ async fn main() -> Result<()> {
             browser,
         } => {
             launch_studio_window(models_dir, port, max_seq, spec_k, expert_cache, browser).await?;
+        }
+        Command::Agent {
+            model,
+            url,
+            approval,
+            cwd,
+            browser,
+            mcp_config,
+            prompt,
+            max_steps,
+            think,
+            no_think,
+            temperature,
+            max_tokens,
+        } => {
+            let cwd_path = match cwd {
+                Some(p) => p,
+                None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            };
+            let opts = agent_cli::AgentCliOptions {
+                model,
+                url,
+                approval: agent_tools::ApprovalMode::from_str_lossy(&approval),
+                cwd: cwd_path,
+                enable_browser: browser,
+                mcp_config,
+                prompt,
+                max_steps,
+                enable_thinking: think && !no_think,
+                temperature,
+                max_tokens,
+            };
+            agent_cli::run_agent_cli(opts).await?;
+        }
+        Command::IdeConfig {
+            ide,
+            url,
+            model,
+            write,
+        } => {
+            agent_cli::run_ide_config(&ide, &url, model.as_deref(), write)?;
         }
     }
     Ok(())
