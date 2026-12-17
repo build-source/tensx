@@ -57,6 +57,56 @@ use wmap_model::{AnyWmapModel, SamplingParams};
 
 const CHAT_UI_HTML: &str = include_str!("chat_ui.html");
 const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-studio.svg");
+const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
+const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
+
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.1.3';
+const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  // Nunca cacheia APIs dinâmicas ou streams
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/v1/') ||
+    url.pathname === '/health' ||
+    url.pathname === '/metrics' ||
+    url.pathname === '/pair'
+  ) {
+    return;
+  }
+  event.respondWith(
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200) {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req))
+  );
+});
+"#;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -1085,7 +1135,11 @@ async fn auth_middleware(
         || path == "/"
         || path == "/health"
         || path == "/icon.svg"
+        || path == "/icon-192.png"
+        || path == "/icon-512.png"
+        || path == "/apple-touch-icon.png"
         || path == "/manifest.json"
+        || path == "/sw.js"
     {
         return next.run(req).await;
     }
@@ -1123,21 +1177,84 @@ async fn icon_svg_handler() -> Response {
         .into_response()
 }
 
+async fn icon_192_handler() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        STUDIO_ICON_192_PNG,
+    )
+        .into_response()
+}
+
+async fn icon_512_handler() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        STUDIO_ICON_512_PNG,
+    )
+        .into_response()
+}
+
+async fn sw_js_handler() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::HeaderName::from_static("service-worker-allowed"), "/"),
+        ],
+        PWA_SW_JS,
+    )
+        .into_response()
+}
+
 async fn manifest_json_handler() -> Response {
     let body = json!({
+        "id": "/",
         "name": "WMap Studio",
         "short_name": "WMap Studio",
-        "description": "Motor nativo Rust + CUDA BF16 sem perdas e Chat Web Multimodal",
+        "description": "Motor nativo Rust + CUDA BF16 sem perdas, Agente Local, Navegador Interno, MCPs e Controle Remoto",
         "start_url": "/",
+        "scope": "/",
         "display": "standalone",
+        "display_override": ["window-controls-overlay", "standalone"],
+        "orientation": "any",
         "background_color": "#070709",
         "theme_color": "#070709",
+        "categories": ["developer", "productivity", "utilities"],
         "icons": [
+            {
+                "src": "/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any"
+            },
+            {
+                "src": "/icon-192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "maskable"
+            },
+            {
+                "src": "/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any"
+            },
+            {
+                "src": "/icon-512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "maskable"
+            },
             {
                 "src": "/icon.svg",
                 "sizes": "any",
                 "type": "image/svg+xml",
-                "purpose": "any maskable"
+                "purpose": "any"
             }
         ]
     });
@@ -4093,6 +4210,10 @@ fn build_app_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(root_handler))
         .route("/icon.svg", get(icon_svg_handler))
+        .route("/icon-192.png", get(icon_192_handler))
+        .route("/icon-512.png", get(icon_512_handler))
+        .route("/apple-touch-icon.png", get(icon_192_handler))
+        .route("/sw.js", get(sw_js_handler))
         .route("/manifest.json", get(manifest_json_handler))
         .route("/health", get(health_handler))
         .route("/metrics", get(metrics_handler))

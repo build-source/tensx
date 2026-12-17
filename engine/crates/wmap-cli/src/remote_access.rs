@@ -440,7 +440,14 @@ async fn remote_auth_middleware(
     let path = req.uri().path().to_string();
     let query = req.uri().query().unwrap_or("").to_string();
 
-    if req.method() == Method::OPTIONS || path == "/icon.svg" || path == "/manifest.json" {
+    if req.method() == Method::OPTIONS
+        || path == "/icon.svg"
+        || path == "/icon-192.png"
+        || path == "/icon-512.png"
+        || path == "/apple-touch-icon.png"
+        || path == "/manifest.json"
+        || path == "/sw.js"
+    {
         return next.run(req).await;
     }
 
@@ -521,8 +528,9 @@ fn pair_login_page(error_msg: Option<&str>) -> Response<Body> {
         .unwrap_or_default();
 
     let html = format!(
-        r#"<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        r##"<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#070709">
 <title>WMap Studio · Pareamento Remoto</title></head>
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070709;color:#F5F5F7;font-family:Inter,system-ui,-apple-system,sans-serif;padding:20px;">
 <form method="GET" action="/pair" style="width:100%;max-width:380px;background:#0F1014;border:1px solid #272A34;border-radius:18px;padding:26px;box-shadow:0 20px 50px rgba(0,0,0,0.65);">
@@ -534,7 +542,7 @@ fn pair_login_page(error_msg: Option<&str>) -> Response<Body> {
   <label style="display:block;font-size:12px;color:#A1A6B3;margin-bottom:6px;">Token de Pareamento</label>
   <input name="token" type="password" required autocomplete="off" placeholder="Cole o token ou escaneie o QR Code" style="width:100%;box-sizing:border-box;padding:12px;border-radius:10px;background:#070709;border:1px solid #272A34;color:#F5F5F7;font-family:monospace;font-size:14px;margin-bottom:14px;">
   <button type="submit" style="width:100%;padding:12px;border-radius:10px;border:0;background:#FEC803;color:#070709;font-weight:700;font-size:14px;cursor:pointer;">Conectar ao WMap Studio</button>
-</form></body></html>"#,
+</form></body></html>"##,
         err_html
     );
 
