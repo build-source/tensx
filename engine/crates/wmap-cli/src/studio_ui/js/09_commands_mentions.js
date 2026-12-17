@@ -11,6 +11,7 @@
     let customSlashSkills = [];
 
     const BUILTIN_SLASH_CMDS = [
+      { cmd: '/guia', hint: '[tema]', desc: 'Abre o Guia completo: como o WMap funciona e como usar' },
       { cmd: '/skills', hint: '', desc: 'Abre o Gerenciador de Skills (Conversa, Projeto e Global)' },
       { cmd: '/project', hint: '', desc: 'Abre o Seletor de Projetos e Pastas do PC' },
       { cmd: '/web', hint: '[consulta]', desc: 'Pesquisa imediatamente na internet no Chat (ou alterna Web)' },
@@ -202,6 +203,10 @@
       const cmd = parts[0].toLowerCase();
       const arg = raw.trim().slice(cmd.length).trim();
 
+      if (cmd === '/guia' || cmd === '/help') {
+        if (typeof window.openGuideModal === 'function') window.openGuideModal('overview', arg);
+        return true;
+      }
       if (cmd === '/skills') {
         if (typeof window.openSkillsModal === 'function') window.openSkillsModal('conversation');
         return true;

@@ -2902,6 +2902,10 @@ index 1111111..2222222 100644
             .unwrap_or(false)
         {
             let _ = Command::new("git")
+                .args(["config", "core.autocrlf", "false"])
+                .current_dir(&dir)
+                .output();
+            let _ = Command::new("git")
                 .args(["config", "user.email", "test@wmap.local"])
                 .current_dir(&dir)
                 .output();
@@ -2936,7 +2940,12 @@ index 1111111..2222222 100644
 
             // Revert hunk #0
             git_apply_hunk(&cwd, "notes.txt", 0, "revert").unwrap();
-            assert_eq!(std::fs::read_to_string(dir.join("notes.txt")).unwrap(), "l1\nl2\nl3\n");
+            assert_eq!(
+                std::fs::read_to_string(dir.join("notes.txt"))
+                    .unwrap()
+                    .replace("\r\n", "\n"),
+                "l1\nl2\nl3\n"
+            );
         }
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2957,11 +2966,11 @@ index 1111111..2222222 100644
             .get_scrollback_and_subscribe(&info.id)
             .expect("subscribe PTY");
 
-        mgr.write_input(&info.id, b"echo WMAP_PTY_OK\n")
+        mgr.write_input(&info.id, b"echo WMAP_PTY_OK\r\n")
             .expect("write to PTY");
 
         let mut saw_marker = captured.contains("WMAP_PTY_OK");
-        for _ in 0..100 {
+        for _ in 0..150 {
             if saw_marker {
                 break;
             }

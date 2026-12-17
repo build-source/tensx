@@ -1,264 +1,200 @@
-# Guia de Uso Completo · WMap
+# Guia Completo do WMap Studio (`v2.4.1`)
 
-Este guia reúne todas as formas práticas de usar o **WMap** no dia a dia: pelo **Chat Web no navegador**, por **IDEs/MCP**, por **requisições HTTP (`curl`, Python, JS)**, pela **linha de comando (`wmap`)**, pelo **serviço `systemd`** e via **Docker / pacote portátil**.
+O **WMap** é uma plataforma local e privada de inferência e engenharia assistida por IA composta por três camadas integradas em um **binário único em Rust + CUDA**:
 
----
-
-## 1. Chat Web no Navegador (Zero Comando)
-
-Com o serviço `wmap.service` rodando em segundo plano, abra no navegador:
-
-- **URL:** `http://127.0.0.1:11434/`
-
-Recursos disponíveis diretamente na tela:
-- **Streaming em tempo real** com contador de tokens e `tok/s`.
-- **Botão Parar (vermelho):** cancela imediatamente a geração na GPU (`AbortController`).
-- **Seletor de Modelo (topo):** alterna entre todos os pacotes `.wmap` descobertos em `data/artifacts/` (`qwen4-35b-a3b-wmap`, `qwen3-4b-wmap`, `qwen3-0.6b-bundle`).
-- **Raciocínio (`<think>`):** ativa/desativa cadeia de pensamento (exibida em bloco recolhível separado da resposta final).
-- **Temperatura (`0.0` a `1.2`):** `0.0` usa modo determinístico com velocidade máxima (MTP); `> 0.0` ativa amostragem criativa (`top-p`/`top-k`).
-- **Botão 📎 (Visão Multimodal):** anexa imagens PNG/JPEG/WebP para descrição, análise de telas e OCR com **3D M-RoPE**.
+1. **Formato `.wmap` (BF16 100% Sem Perdas):** compactação reversível bit a bit de pesos HuggingFace (`safetensors`) com verificação SHA-256.
+2. **Motor Nativo Rust + CUDA:** servidor HTTP/WebSocket de alta performance compatível com as APIs **OpenAI (`/v1`)** e **Ollama (`/api`)**, com **Prefix Cache (VRAM + RAM LRU)** e **MTP (`spec-k`)**.
+3. **WMap Studio (Interface Web & PWA):** ambiente completo de **Chat com Internet**, **Projetos**, **Skills (`SKILL.md`)**, **Modo Agente**, **Terminal PTY**, **Navegador Chrome CDP**, **Review Git** e **Controle Remoto Mobile**.
 
 ---
 
-## 2. Conectar IDEs, Agentes MCP e Interfaces (Cursor, Cline, Continue, Roo Code, Open WebUI)
+## 1. Como o WMap Funciona (Arquitetura)
 
-O WMap substitui o Ollama na porta `11434` e fala **API OpenAI** e **API Ollama** simultaneamente.
+### Modelo Offline × Orquestrador Studio
+- Um modelo de linguagem local (`.wmap`) processa apenas tokens na GPU — ele não possui placa de rede nem relógio próprio.
+- Quem fornece **acesso à internet**, **data/hora atual**, **leitura de arquivos**, **terminal**, **Chrome** e **MCPs** é o **WMap Studio** (orquestrador em Rust), injetando contexto verificado ou executando ferramentas em tempo real.
 
-### Configuração padrão OpenAI-compatible (recomendada para IDEs/MCP)
-- **Provider:** `OpenAI Compatible`
-- **Base URL:** `http://127.0.0.1:11434/v1`
-- **Model ID:** `qwen4-35b-a3b-wmap` *(ou `qwen3-4b-wmap`)*
-- **API Key:** qualquer texto (ex.: `wmap`) — ou o valor configurado em `--api-key`, se ativado.
+### Prefix Cache (VRAM + RAM LRU) e o Selo `RAM`
+- Nas conversas do **Chat**, o sistema mantém as instruções estáticas (Persona + Regras + Skills) no topo e injeta contexto dinâmico (data/hora, busca web e memórias FTS5) apenas na última mensagem.
+- Isso preserva o **Prefix Cache**: as 4 conversas mais recentes elegíveis ficam com o selo **`RAM`** na barra lateral, reduzindo drasticamente o tempo até o primeiro token (TTFT) ao alternar entre conversas.
 
-### Configuração padrão Ollama-compatible (ex.: Open WebUI, Continue, scripts Ollama)
-- **Ollama URL / Host:** `http://127.0.0.1:11434`
-- **Model:** `qwen4-35b-a3b-wmap`
-
-> **Dica:** conversas longas e alternadas entre até **4 abas/IDEs diferentes** reaproveitam automaticamente o **Prefix Cache (VRAM + RAM LRU)**, reduzindo drasticamente o tempo até o primeiro token (TTFT).
-
----
-
-## 3. Requests HTTP (`curl` e Python)
-
-### 3.1 API Estilo Ollama
-
-#### Listar modelos disponíveis e modelo carregado na GPU
-```bash
-curl http://127.0.0.1:11434/api/tags
-curl http://127.0.0.1:11434/api/ps
-```
-
-#### Chat direto (sem `<think>`)
-```bash
-curl http://127.0.0.1:11434/api/chat -d '{
-  "model": "qwen4-35b-a3b-wmap",
-  "stream": false,
-  "think": false,
-  "messages": [
-    {"role": "user", "content": "Explique em 3 frases o que é memória virtual."}
-  ]
-}'
-```
-
-#### Chat com raciocínio separado (`message.thinking`) + amostragem + `stop`
-```bash
-curl http://127.0.0.1:11434/api/chat -d '{
-  "model": "qwen4-35b-a3b-wmap",
-  "stream": false,
-  "think": true,
-  "messages": [
-    {"role": "user", "content": "Quanto é 37 * 24?"}
-  ],
-  "options": {
-    "num_predict": 512,
-    "temperature": 0.6,
-    "top_p": 0.9,
-    "top_k": 20,
-    "stop": ["FIM"]
-  }
-}'
-```
-
-#### Completar prompt simples (`/api/generate`)
-```bash
-curl http://127.0.0.1:11434/api/generate -d '{
-  "model": "qwen4-35b-a3b-wmap",
-  "stream": false,
-  "prompt": "A capital do Brasil é"
-}'
-```
+### Persistência Local 100% Privada
+- **Conversas, anexos, histórico e busca FTS5:** `~/.local/share/wmap/studio.db` (SQLite com modo WAL e indexação textual tolerante a acentos).
+- **Cache inteligente de contexto e compactação:** `~/.local/share/wmap/context_cache.db`.
+- **Regras, Skills, Hooks, MCPs e Workspaces:** `~/.config/wmap/` (ou `%APPDATA%\wmap\` no Windows).
 
 ---
 
-### 3.2 API Estilo OpenAI (`/v1/chat/completions`)
+## 2. Primeiros Passos
 
-#### Chat padrão + `max_completion_tokens` + `stop`
+1. **Inicie o servidor** (ou verifique se o serviço está ativo):
+   ```bash
+   wmap serve --models-dir ~/.local/share/wmap/models --port 11434 --max-seq 16384 --prewarm --spec-k 1
+   ```
+2. **Abra o WMap Studio** no navegador em `http://127.0.0.1:11434/` (ou clique em **Guia do WMap** na barra lateral a qualquer momento).
+3. **Baixe ou selecione um modelo `.wmap`:**
+   - Clique em **Modelos** na barra lateral para baixar pacotes direto do Hugging Face e alternar entre modelos sob demanda pelo seletor no topo.
+4. **Escolha um Projeto (opcional):**
+   - No topo da barra lateral esquerda, clique no botão de pasta (**Abrir pasta do PC**) ou em **Projetos** para navegar pelas pastas do computador e ativar seu repositório.
+
+---
+
+## 3. Modo Chat (Conversa + Internet + Ferramentas Visuais)
+
+O modo **Chat** é otimizado para conversa direta, análise multimodal e pesquisa web rápida:
+
+- **Acesso à Internet (`Web` / `/web`):** ativo por padrão no compositor (`Web`). Pesquisa em tempo real em Rust puro (cadeia automática: `SearXNG` via `WMAP_SEARCH_URL` → `Brave API` → `Tavily API` → `Bing RSS` → `Wikipedia` → `DuckDuckGo`) e lê links `http(s)://` colados na mensagem. As citações ficam disponíveis no bloco recolhível **Fontes Web**.
+- **Data e Hora Local Automáticas:** o Studio informa a data e hora exata do dispositivo em cada turno para perguntas temporais sem custo de busca.
+- **Raciocínio Interno (`<think>`):** ativa/desativa a cadeia de raciocínio em bloco expansível separado da resposta final.
+- **Anexos Multimodais & Documentos:**
+  - **Imagem:** arraste, cole (`Ctrl+V`) ou anexe PNG/JPEG/WebP (alterna automaticamente para modelo com Visão).
+  - **Doc / Áudio:** extraia texto de PDFs (`lopdf`), código-fonte e envie arquivos de texto/áudio direto pelo botão **Doc**.
+  - **`@arquivos` e `@conversa`:** digite `@` no compositor para anexar arquivos do projeto atual ou resumos de outras conversas.
+- **Fila (`Queue`) & Redirecionamento ao Vivo (`Steer`):** você pode enviar novas mensagens enquanto o modelo gera; elas entram na fila e podem ser enviadas imediatamente para corrigir/redirecionar a resposta em andamento.
+- **Editar & Ramificar (`Fork`):** passe o mouse sobre mensagens para **Editar** uma pergunta e reenviar daquele ponto, ou **Ramificar** criando uma nova conversa paralela.
+- **Visualização Rica:**
+  - **Preview HTML / SVG (`Visualizar`):** blocos `html`/`svg`/`html-widget` possuem iframe sandbox interativo com opção **Expandir**.
+  - **Diagramas Mermaid:** blocos ```` ```mermaid ```` são renderizados como SVG automaticamente.
+  - **Fórmulas Matemáticas (LaTeX / KaTeX):** renderiza `$$...$$`, `\[...\]`, `\(...\)` e `$...$` em alta definição.
+- **Leitura em Voz Alta (TTS) & Ditado por Voz:** clique no ícone de alto-falante nas respostas para ouvir (Web Speech API) ou no microfone do compositor para ditar por voz.
+- **Medidor da Janela de Contexto & `/compact`:** acompanha o uso estimado de tokens acima do campo de texto e sugere **Compactar** automaticamente acima de 70% (gerando foco automático se você não informar um).
+- **Personas por Conversa:** abra **Parâmetros** (canto superior direito) para definir instruções específicas para a conversa atual ou aplicar presets (*Engenheiro Rust*, *Revisor*, *Tradutor PT/EN*, *Professor*, *Executivo*).
+- **Organização & Exportação:** fixe conversas no topo, favorite, organize por pastas/tags, pesquise em todo o histórico via `Ctrl+K` (FTS5) e exporte em Markdown ou JSON (`/export md|json`).
+
+---
+
+## 4. Projetos & Navegador Visual de Pastas
+
+O seletor de **Projetos** no topo da barra lateral conecta todo o WMap Studio à pasta do seu código:
+
+- **Navegador de Pastas do PC (`/project`):** navegue pelas pastas reais do computador, suba diretórios (`..`), use atalhos rápidos (`Home`, `Documentos`, `Projetos`), filtre subpastas, veja indicadores **`Git`** e **`Skills`** e crie novas pastas sem digitar caminhos manualmente.
+- **Sincronização Global:** ao abrir um projeto, `@arquivos`, `Ctrl+Shift+F` (busca global no código), Explorador, Editor Inline, Review Git, Terminal PTY, Regras (`AGENTS.md` / `CLAUDE.md` / `.cursorrules`) e Skills do Projeto passam a apontar automaticamente para essa pasta.
+
+---
+
+## 5. Skills em 3 Níveis (`SKILL.md`), Regras & Bundles
+
+Compatível com o padrão **`SKILL.md`** de frontmatter YAML:
+
+| Nível | Onde fica | Como funciona |
+| :--- | :--- | :--- |
+| **Global** | `~/.config/wmap/skills/<nome>/SKILL.md` *(ou `%APPDATA%\wmap\skills\`)* | Disponível em qualquer projeto e conversa |
+| **Projeto** | `.wmap/skills/`, `.agents/skills/` ou `.claude/skills/` | Descoberta automática quando o projeto está aberto; tem prioridade sobre a Global |
+| **Conversa** | Salva no SQLite por conversa | Ative ou desative no botão **Skills** do compositor (`/skills`) sem poluir o contexto das outras conversas |
+
+Exemplo de arquivo `SKILL.md`:
+```markdown
+---
+name: "Engenheiro Rust"
+description: "Foco em segurança de memória, zero-copy e testes."
+trigger: "/rust"
+---
+
+## Diretrizes
+- Evite `unwrap()` fora de testes e extraia helpers reutilizáveis.
+- Valide sempre com `cargo test`.
+```
+
+- **Templates Prontos:** abra **Skills → Templates Prontos** para instalar skills em 1 clique no escopo Global ou no Projeto atual.
+- **Regras Persistentes (`/learn`) e Memória Fixa (`/remember`):** registre preferências aplicadas automaticamente e fatos fixados no Cache FTS5.
+- **Bundles:** exporte ou importe regras, skills, hooks e MCPs em JSON pela **Central IA → Bundles & Projeto**.
+
+---
+
+## 6. Modo Agente, Painel Lateral & Automação
+
+Alterne para **Agente** no cabeçalho para liberar execução autônoma local com auditoria no SQLite:
+
+- **Níveis de Permissão:**
+  - `ask`: pede confirmação para alterações externas/arriscadas;
+  - `workspace`: edições dentro do projeto liberadas automaticamente com **Auto-Checkpoint** (`/undo` para reverter em 1 clique);
+  - `full`: execução autônoma completa.
+- **Planejamento, Perguntas e Artifacts:** ferramentas `update_steps`, `update_focus`, `ask_question` (cartões interativos no chat) e `create_artifact` (planos versionados com **Aprovar & Executar** e **Diff**).
+- **Modos Especiais:** `/goal <objetivo> --verify "<comando>"` (iteração até passar na verificação), `/grill-me <ideia>` (entrevista requisitos antes de codar) e `/swarm <objetivo>` (equipe Multi-Agente com suporte a `git worktree` isolado).
+- **Painel Lateral (`Painel`):**
+  - **Navegador (Chrome CDP):** visualize e controle o navegador em tempo real (`/browser`).
+  - **Terminal PTY:** shell interativo real via WebSocket (`/terminal`).
+  - **Arquivos & Editor + `Ctrl+Shift+F`:** navegue no código, pesquise texto globalmente e edite arquivos com Auto-Checkpoint automático.
+  - **Review Git Hunk-a-Hunk (`/review-ui`):** faça Stage, Unstage ou Reverta cada bloco de alteração ou arquivo inteiro.
+  - **Workflows (`/workflows`), Artifacts (`/artifacts`) e Agendamentos (`/schedule`):** pipelines multi-etapas e tarefas automáticas com **Cron de 5 campos** (ex.: `0 9 * * 1-5`).
+- **MCPs & Hooks:** adicione servidores MCP na UI (com otimização automática de pool) e configure Hooks (`pre_tool`, `post_tool`, `pre_commit`, `on_stop`).
+
+---
+
+## 7. Controle Remoto Mobile, PWA & Notificações
+
+1. Clique em **Remoto** na barra lateral (ou `/remote`) para gerar o token de pareamento e o **QR Code**.
+2. Acesse pelo celular na rede Wi-Fi local, Tailscale ou **Túnel HTTPS (Cloudflare)** com sincronização em tempo real entre computador e telefone (SSE).
+3. Instale o WMap Studio como aplicativo (**PWA**) no desktop ou celular e ative o sino de **Notificações** na barra lateral para ser avisado quando agentes longos terminarem ou aguardarem aprovação.
+
+---
+
+## 8. APIs Compatíveis (OpenAI & Ollama), IDEs & CLI
+
+O WMap expõe simultaneamente endpoints **OpenAI-compatible** e **Ollama-compatible** na porta `11434`:
+
+- **OpenAI Base URL (Cursor, Cline, Continue, Roo Code, SDKs):** `http://127.0.0.1:11434/v1`
+- **Ollama URL (Open WebUI, Continue, scripts Ollama):** `http://127.0.0.1:11434`
+
 ```bash
+# Exemplo OpenAI (/v1/chat/completions)
 curl http://127.0.0.1:11434/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "qwen4-35b-a3b-wmap",
-    "max_completion_tokens": 256,
+    "model": "seu-modelo-wmap",
     "temperature": 0.0,
-    "stop": ["```end"],
-    "messages": [
-      {"role": "system", "content": "Você é um engenheiro Rust sênior."},
-      {"role": "user", "content": "Escreva uma função para inverter uma string em Rust."}
-    ]
+    "messages": [{"role": "user", "content": "Explique Prefix Cache em 3 linhas."}]
   }'
-```
 
-#### Resposta em JSON estruturado (`response_format`)
-```bash
-curl http://127.0.0.1:11434/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "qwen4-35b-a3b-wmap",
-    "response_format": {"type": "json_object"},
-    "messages": [
-      {"role": "user", "content": "Retorne um JSON com nome e população de São Paulo."}
-    ]
-  }'
-```
-
-#### Visão Multimodal / OCR (`image_url` em base64 ou `file://`)
-```bash
-IMG_B64=$(base64 -w 0 sua_imagem.png)
-curl http://127.0.0.1:11434/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"model\": \"qwen4-35b-a3b-wmap\",
-    \"messages\": [{
-      \"role\": \"user\",
-      \"content\": [
-        {\"type\": \"image_url\", \"image_url\": {\"url\": \"data:image/png;base64,${IMG_B64}\"}},
-        {\"type\": \"text\", \"text\": \"Descreva a imagem e leia o texto visível.\"}
-      ]
-    }]
-  }"
-```
-
-#### Exemplo em Python (SDK oficial `openai`)
-```python
-from openai import OpenAI
-
-client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="wmap")
-resp = client.chat.completions.create(
-    model="qwen4-35b-a3b-wmap",
-    messages=[{"role": "user", "content": "Olá! Resuma suas capacidades."}],
-    stream=True,
-)
-for chunk in resp:
-    delta = chunk.choices[0].delta.content
-    if delta:
-        print(delta, end="", flush=True)
-```
-
----
-
-### 3.3 Saúde e Métricas (Observabilidade)
-
-```bash
-# Saúde em JSON (modelo ativo, modelos disponíveis, fila, VRAM livre/total, uptime)
+# Saúde e Métricas Prometheus
 curl http://127.0.0.1:11434/health
-
-# Métricas Prometheus (requests, tokens, cancelamentos, VRAM, MoE cache, Prefix Cache)
 curl http://127.0.0.1:11434/metrics
 ```
 
----
-
-## 4. Linha de Comando Direta (`wmap` estilo `llama-cli`)
-
-Após rodar `./install.sh`, o comando `wmap` fica disponível globalmente em `~/.local/bin/wmap` (de qualquer pasta).
-
-> **Atenção sobre VRAM:** o serviço `wmap.service` já mantém o `Qwen4-35B-A3B` carregado na RTX 4070. Antes de rodar `wmap run` ou `wmap bench` diretamente na GPU, pause o serviço com `systemctl --user stop wmap` (e volte com `systemctl --user start wmap` quando terminar).
-
-### Executar geração direta no terminal (`wmap run`)
+### Comandos CLI Principais (`wmap`)
 ```bash
-# Texto com Qwen4-35B-A3B (BF16 sem perdas + prewarm + MTP)
-wmap run /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts/qwen4-35b-a3b-wmap \
-  --prompt "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>user\nExplique o que é CUDA.<|im_end|>\n<|im_start|>assistant\n<think></think>" \
-  --tokens 256 --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 1
-
-# Multimodal com imagem local (--image)
-wmap run /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts/qwen4-35b-a3b-wmap \
-  --image ./minha_imagem.png \
-  --prompt "Descreva esta imagem em português." \
-  --tokens 128 --expert-cache 1220 --prewarm --spec-k 1
-
-# Com amostragem criativa
-wmap run /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts/qwen3-4b-wmap \
-  --prompt "Escreva um poema curto sobre tecnologia." \
-  --tokens 128 --temperature 0.7 --top-p 0.9 --top-k 20 --seed 42
+wmap compile ./modelo-hf ./modelo-wmap   # Compila .safetensors -> .wmap (BF16 sem perdas)
+wmap inspect ./modelo-wmap               # Lista metadados e tensores
+wmap verify ./modelo-wmap                # Valida checksums SHA-256 bit a bit
+wmap restore ./modelo-wmap ./restaurado  # Restaura .safetensors originais bit a bit
+wmap bench ./modelo-wmap                 # Benchmark de TTFT, tok/s e VRAM
+wmap serve --models-dir ./models         # Sobe servidor HTTP + WMap Studio
 ```
 
-### Subir servidor manualmente (`wmap serve`)
-```bash
-# Modo multi-modelo (carrega Qwen4 na largada e permite trocar para outros .wmap da pasta sob demanda)
-wmap serve /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts/qwen4-35b-a3b-wmap \
-  --models-dir /home/claudinei/Computadores/BUILDSOURCE/compilador-modelo/data/artifacts \
-  --host 127.0.0.1 --port 11434 --max-seq 4096 --expert-cache 1220 \
-  --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
-
-# Opção com chave de API obrigatória (Bearer ou X-API-Key)
-wmap serve ... --api-key "sua-chave-secreta"
-```
-
-### Compilar, inspecionar, verificar e restaurar modelos `.wmap`
-```bash
-# Compilar um checkpoint HuggingFace (.safetensors) para .wmap (100% sem perdas)
-wmap compile ./meu-modelo-hf ./meu-modelo-wmap --model-id org/meu-modelo --license Apache-2.0
-
-# Inspecionar metadados, tensores e redução de tamanho
-wmap inspect ./meu-modelo-wmap
-
-# Validar integridade SHA-256 bit a bit de todos os shards e tensores
-wmap verify ./meu-modelo-wmap
-
-# Restaurar de volta para os arquivos .safetensors originais bit a bit
-wmap restore ./meu-modelo-wmap ./modelo-restaurado
-
-# Benchmark completo (TTFT, decode tok/s, p95, VRAM)
-wmap bench ./meu-modelo-wmap --length 2048 --tokens 256 --warmups 3 --repeats 10
-```
+### Variáveis de Ambiente Úteis
+- `WMAP_SEARCH_URL`: URL do seu SearXNG privado (ex.: `http://127.0.0.1:8888`) para priorizá-lo na busca web.
+- `WMAP_BRAVE_API_KEY` / `BRAVE_API_KEY`: chave opcional da Brave Search API.
+- `WMAP_TAVILY_API_KEY` / `TAVILY_API_KEY`: chave opcional da Tavily Search API.
+- `WMAP_REMOTE_TUNNEL_HOST` / `WMAP_CLOUDFLARED_TUNNEL`: hostname/túnel nomeado Cloudflare para acesso remoto HTTPS fixo.
 
 ---
 
-## 5. Gerenciar o Serviço Permanente (`systemd --user`)
+## 9. Comandos `/` e Atalhos Rápidos
 
-O serviço já está instalado, habilitado (`enabled`) e com `Linger=yes` (sobe automaticamente no boot):
-
-```bash
-# Ver status atual
-systemctl --user status wmap
-
-# Acompanhar logs em tempo real
-journalctl --user -u wmap -f
-
-# Reiniciar, pausar ou iniciar manualmente
-systemctl --user restart wmap
-systemctl --user stop wmap
-systemctl --user start wmap
-```
+| Comando / Atalho | Ação |
+| :--- | :--- |
+| `/guia` ou `/help` | Abre este Guia interativo dentro do WMap Studio |
+| `/web [consulta]` | Alterna Web no Chat ou força pesquisa imediata na internet |
+| `/project` | Abre o Seletor de Projetos e Navegador Visual de Pastas |
+| `/skills` | Abre o Gerenciador de Skills (Conversa, Projeto e Global) |
+| `/compact [foco]` | Resume a conversa para liberar contexto (cria foco automático se vazio) |
+| `/agent` / `/mode <ask\|workspace\|full>` | Liga/desliga Modo Agente e ajusta nível de aprovação |
+| `/goal <objetivo> --verify "<cmd>"` | Executa agente autônomo até o comando de verificação passar |
+| `/grill-me <ideia>` | Entrevista interativa antes de gerar plano ou código |
+| `/swarm <objetivo>` | Aciona equipe Multi-Agente (com opção de `git worktree`) |
+| `/plan <tarefa>` | Gera plano estruturado / Artifact aprovável antes de editar |
+| `/browser [url]` · `/terminal [cmd]` · `/files` | Abre Navegador CDP, Terminal PTY ou Explorador de Arquivos |
+| `/review` · `/review-ui` · `/artifacts` · `/workflows` | Auditoria Git, Artifacts versionados e Workflows |
+| `/learn <regra>` · `/remember <fato>` · `/undo` | Regras globais, memória FTS5 fixada e Checkpoints |
+| `/schedule` · `/mcps` · `/hooks` · `/cache` · `/remote` | Automações Cron, MCPs, Hooks, Cache e Controle Remoto |
+| `/export [md\|json]` · `/clear` | Exporta ou limpa a conversa atual |
+| **`Ctrl+K`** / **`Ctrl+Shift+F`** / **`Esc`** | Busca rápida global · Busca no código do projeto · Fechar modais |
 
 ---
 
-## 6. Docker e Pacote Portátil (Outras Máquinas Linux + NVIDIA)
+## 10. Boas Práticas e Dicas de Produção
 
-### Pacote portátil (sem instalar Rust nem Python)
-```bash
-# Gerar tarball (binário wmap + 4 bibliotecas CUDA runtime)
-./scripts/package_release.sh
-# Arquivo gerado: dist/wmap-linux-x86_64-cuda12.tar.gz
-
-# Em outra máquina Linux com driver NVIDIA:
-tar -xzf wmap-linux-x86_64-cuda12.tar.gz
-./wmap-linux-x86_64-cuda12/wmap serve /caminho/modelo.wmap --port 11434 --prewarm --spec-k 1
-```
-
-### Container Docker (CUDA 12.6, zero Python)
-```bash
-docker build -t wmap-server .
-docker run --gpus all -p 11434:11434 -v $(pwd)/data/artifacts:/models wmap-server
-```
+- **Temperatura `0.0` vs Criativa:** use `0.0` para código, ferramentas do Agente e respostas determinísticas com máxima velocidade (MTP); use `0.6–0.8` para escrita criativa.
+- **Mantenha o Prefix Cache ativo:** evite editar a Persona ou Regras globais no meio de conversas longas quando quiser TTFT mínimo; use **Ramificar** para testar ideias alternativas a partir de um ponto intermediário.
+- **Busca Web Privada:** se quiser total controle dos resultados de busca, suba uma instância local de SearXNG e defina `WMAP_SEARCH_URL=http://127.0.0.1:8888`.
+- **Segurança no Modo Agente:** prefira o modo `workspace` no dia a dia — todas as edições criam **Checkpoints** restauráveis em 1 clique.

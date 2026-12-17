@@ -7,6 +7,9 @@
     const closeCmdPaletteBtn = document.getElementById('close-cmd-palette-btn');
 
     const CMD_PALETTE_QUICK_ACTIONS = [
+      { id: 'cmd_guide', icon: 'menu_book', title: 'Guia do WMap (/guia)', sub: 'Como funciona, recursos, comandos e boas práticas', keywords: 'guia ajuda help manual tutorial como usar', run: () => window.openGuideModal && window.openGuideModal('overview') },
+      { id: 'cmd_project', icon: 'folder_special', title: '/project', sub: 'Alternar Projeto / Procurar pasta no PC', keywords: 'projeto project workspace pasta folder', run: () => window.openProjectsModal && window.openProjectsModal() },
+      { id: 'cmd_skills', icon: 'auto_fix_high', title: '/skills', sub: 'Gerenciar Skills (Conversa · Projeto · Global)', keywords: 'skills skill.md templates', run: () => window.openSkillsModal && window.openSkillsModal('conversation') },
       { id: 'cmd_new', icon: 'add_comment', title: 'Nova conversa', sub: 'Iniciar conversa limpa', keywords: 'new chat nova conversa criar', run: () => createNewConversation(true) },
       { id: 'cmd_compact', icon: 'compress', title: '/compact', sub: 'Compactar contexto da conversa atual', keywords: 'compact resumir contexto tokens', run: () => tryHandleSlashCommand('/compact') },
       { id: 'cmd_agent', icon: 'smart_toy', title: '/agent', sub: 'Alternar Modo Agente Local', keywords: 'agent agente ferramentas local', run: () => tryHandleSlashCommand('/agent') },

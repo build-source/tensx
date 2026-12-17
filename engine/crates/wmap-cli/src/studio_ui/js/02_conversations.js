@@ -47,6 +47,7 @@
         document.getElementById('folder-picker-modal')?.classList.add('hidden');
         document.getElementById('projects-modal')?.classList.add('hidden');
         document.getElementById('skills-modal')?.classList.add('hidden');
+        document.getElementById('guide-modal')?.classList.add('hidden');
       }
     });
 

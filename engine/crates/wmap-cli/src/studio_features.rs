@@ -3634,12 +3634,22 @@ mod tests {
         let tmp = TempDir::new("hooks");
         let hooks_path = tmp.path.join("hooks.json");
 
+        let blocker_cmd = if cfg!(windows) {
+            "echo blocked %WMAP_HOOK_EVENT% %WMAP_HOOK_TOOL% && exit /b 2"
+        } else {
+            "echo \"blocked $WMAP_HOOK_EVENT $WMAP_HOOK_TOOL\" && exit 2"
+        };
+        let logger_cmd = if cfg!(windows) {
+            "echo logged %WMAP_HOOK_TOOL%"
+        } else {
+            "echo \"logged $WMAP_HOOK_TOOL\""
+        };
         let blocker = StudioHook {
             id: "block_rm".into(),
             name: "Bloquear Shell".into(),
             event: "pre_tool".into(),
             tool_pattern: "run_shell,bash".into(),
-            command: "echo \"blocked $WMAP_HOOK_EVENT $WMAP_HOOK_TOOL\" && exit 2".into(),
+            command: blocker_cmd.into(),
             enabled: true,
             timeout_secs: 5,
         };
@@ -3648,7 +3658,7 @@ mod tests {
             name: "Log Post".into(),
             event: "post_tool".into(),
             tool_pattern: "*".into(),
-            command: "echo \"logged $WMAP_HOOK_TOOL\"".into(),
+            command: logger_cmd.into(),
             enabled: true,
             timeout_secs: 5,
         };

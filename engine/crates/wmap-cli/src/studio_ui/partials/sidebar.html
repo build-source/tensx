@@ -10,7 +10,7 @@
       <div class="flex items-center justify-between px-1.5">
         <div class="flex items-center gap-2.5 min-w-0">
           <div class="w-8 h-8 rounded-lg overflow-hidden shrink-0 border border-primary/25 bg-black shadow-[0_0_16px_rgba(254,200,3,0.18)]">
-            <img src="/icon-192.png?v=2.4.0" alt="WMap Studio" class="w-8 h-8 object-cover block" />
+            <img src="/icon-192.png?v=2.4.1" alt="WMap Studio" class="w-8 h-8 object-cover block" />
           </div>
           <div class="flex flex-col min-w-0">
             <div class="flex items-center gap-1.5">
@@ -148,6 +148,14 @@
             <span id="schedules-count-badge" class="hidden px-1.5 py-0.2 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] shrink-0">0</span>
           </button>
         </div>
+
+        <button id="open-guide-btn" type="button" class="w-full flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[11.5px] font-medium transition-all" title="Guia completo: como o WMap funciona e como usar (/guia)">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span class="material-symbols-outlined text-[15px] text-primary shrink-0">menu_book</span>
+            <span class="truncate">Guia do WMap</span>
+          </span>
+          <span class="px-1.5 py-0.2 rounded bg-primary/12 text-primary font-mono text-[9.5px] shrink-0">Como usar</span>
+        </button>
 
         <button id="pwa-install-btn" type="button" class="hidden w-full items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[11.5px] font-semibold transition-all" title="Instalar WMap Studio como aplicativo PWA no dispositivo">
           <span class="material-symbols-outlined text-[15px]">install_mobile</span>

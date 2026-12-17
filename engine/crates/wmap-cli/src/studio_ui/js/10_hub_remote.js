@@ -1092,4 +1092,386 @@
     }).catch(() => { window.refreshProjectsUi(); });
     window.loadAllSkills(agentCwd);
 
+    // ---------- 7. Guia Interativo do WMap Studio (/guia) ----------
+    const guideModal = document.getElementById('guide-modal');
+    const guideContent = document.getElementById('guide-content');
+    const guideSearchInput = document.getElementById('guide-search-input');
+    let activeGuideTab = 'overview';
+
+    const WMAP_GUIDE_SECTIONS = {
+      overview: {
+        label: 'Como Funciona',
+        cards: [
+          {
+            icon: 'architecture',
+            tone: 'primary',
+            title: 'Arquitetura em 3 Camadas (100% Local e Privada)',
+            badge: 'Núcleo',
+            summary: 'Formato .wmap sem perdas + Motor Rust/CUDA + WMap Studio em um único binário.',
+            bullets: [
+              'Formato .wmap (BF16 Lossless): compacta checkpoints HuggingFace (.safetensors) com reversibilidade bit a bit e validação SHA-256.',
+              'Motor Nativo Rust + CUDA: serve APIs compatíveis com OpenAI (/v1) e Ollama (/api) com MTP (spec-k) e baixa latência.',
+              'WMap Studio: interface web + PWA com persistência SQLite WAL (studio.db e context_cache.db) totalmente sob seu controle.',
+            ],
+          },
+          {
+            icon: 'memory',
+            tone: 'secondary',
+            title: 'Como o Modelo Pensa & O que Significa o Selo "RAM"',
+            badge: 'Performance',
+            summary: 'Entenda por que o orquestrador dá internet/data ao modelo e como o Prefix Cache acelera as respostas.',
+            bullets: [
+              'Modelo offline × Orquestrador: modelos na GPU apenas processam texto; quem busca na internet, lê data/hora, abre pastas e roda comandos é o WMap Studio.',
+              'Selo RAM na barra lateral: indica as 4 conversas mais recentes em cache LRU de Prefix Cache em RAM — ao voltar para elas, o histórico não precisa ser reprocessado do zero.',
+              'Prompt estático no topo: Persona, Regras e Skills ficam fixos em messages[0] para manter até 100% do Prefix Cache válido.',
+            ],
+          },
+          {
+            icon: 'rocket_launch',
+            tone: 'tertiary',
+            title: 'Primeiros Passos em 4 Etapas',
+            badge: 'Comece Aqui',
+            bullets: [
+              '1. Baixe ou selecione um modelo .wmap em Modelos no menu esquerdo (ou pelo seletor no topo).',
+              '2. Escolha uma pasta de trabalho em Projetos (ícone de pasta) para sincronizar código, terminal e skills do repositório.',
+              '3. Use o modo Chat para perguntas rápidas, imagens, PDFs e pesquisas na internet com o botão Web ativado.',
+              '4. Troque para Agente no cabeçalho quando quiser que o WMap edite arquivos, rode testes e controle o navegador Chrome CDP.',
+            ],
+            actions: [
+              { label: 'Abrir Projetos', action: 'projects' },
+              { label: 'Gerenciar Skills', action: 'skills' },
+            ],
+          },
+        ],
+      },
+      chat: {
+        label: 'Chat & Web',
+        cards: [
+          {
+            icon: 'language',
+            tone: 'primary',
+            title: 'Acesso à Internet em Tempo Real (Botão Web & /web)',
+            badge: 'Tempo Real',
+            summary: 'O Chat consulta a web em Rust puro, extrai páginas e cita fontes automaticamente.',
+            bullets: [
+              'Cadeia multi-provedor: SearXNG (WMAP_SEARCH_URL) → Brave API → Tavily API → Bing RSS (padrão sem chave) → Wikipedia → DuckDuckGo.',
+              'Leitura automática de links: cole qualquer URL http(s):// na mensagem para o Studio extrair o conteúdo antes de enviar ao modelo.',
+              'Data/hora local: injetada automaticamente no último turno para perguntas sobre hoje, prazos ou horários sem gastar busca web.',
+              'Bloco Fontes Web: aparece recolhível acima da resposta com links clicáveis para conferência.',
+            ],
+          },
+          {
+            icon: 'forum',
+            tone: 'secondary',
+            title: 'Edição, Ramificação (Fork), Fila & Steer ao Vivo',
+            badge: 'Produtividade',
+            bullets: [
+              'Editar e Reenviar: passe o mouse sobre uma mensagem sua, clique em Editar, ajuste o texto e reexecute a partir dali.',
+              'Ramificar (Fork): crie uma cópia paralela da conversa a partir de qualquer mensagem preservando Persona e Skills.',
+              'Fila + Redirecionar (Steer): envie mensagens enquanto a IA gera; você pode deixá-las na fila ou clicar em Enviar agora para redirecionar a resposta.',
+            ],
+          },
+          {
+            icon: 'auto_awesome',
+            tone: 'tertiary',
+            title: 'Previews HTML/SVG, KaTeX, Voz, Contexto & Personas',
+            badge: 'Recursos Visuais',
+            bullets: [
+              'Preview Interativo: blocos html, svg e html-widget exibem o botão Visualizar com iframe isolado (sandbox) e modo Expandir.',
+              'Fórmulas Matemáticas & Mermaid: renderização nativa de LaTeX/KaTeX ($$...$$, $...$) e diagramas Mermaid.',
+              'Voz & Leitura (TTS): use o microfone no compositor para ditar ou clique no alto-falante das respostas para ouvir.',
+              'Medidor de Contexto + /compact: barra acima do texto mostra uso da janela e sugere Compactar acima de 70%.',
+              'Persona por Conversa: abra Parâmetros (topo direito) para aplicar presets (Engenheiro Rust, Revisor, Tradutor...) só nesta conversa.',
+            ],
+          },
+        ],
+      },
+      projects: {
+        label: 'Projetos & Skills',
+        cards: [
+          {
+            icon: 'folder_special',
+            tone: 'secondary',
+            title: 'Projetos & Navegador Visual de Pastas (/project)',
+            badge: 'Workspace',
+            summary: 'Selecione qualquer pasta do computador e todo o WMap Studio passa a operar dentro dela.',
+            bullets: [
+              'Navegador visual: clique em Global / Pasta no topo da sidebar para navegar pelas pastas reais, criar subpastas (+ Nova) e ver selos Git e Skills.',
+              'Sincronização total: ao ativar um projeto, @arquivos no Chat, busca Ctrl+Shift+F, Explorador, Review Git, Terminal PTY, Regras e Agente usam essa raiz.',
+              'Modo Global: volte a qualquer momento para trabalhar sem pasta fixa.',
+            ],
+            actions: [{ label: 'Abrir Seletor de Projetos', action: 'projects' }],
+          },
+          {
+            icon: 'auto_fix_high',
+            tone: 'primary',
+            title: 'Skills em 3 Níveis Compatíveis com SKILL.md (/skills)',
+            badge: 'Antigravity Parity',
+            summary: 'Organize instruções especializadas em Global, Projeto ou ativação pontual por Conversa.',
+            bullets: [
+              '1. Global (~/.config/wmap/skills/<id>/SKILL.md): disponível em todo o WMap Studio.',
+              '2. Do Projeto (.wmap/skills/, .agents/skills/, .claude/skills/): descobertas automaticamente ao abrir o projeto e têm prioridade sobre a Global.',
+              '3. Da Conversa (botão Skills no compositor): ative apenas na conversa atual sem gastar contexto nas outras; ou invoque via /trigger.',
+              'Templates Prontos: instale skills de Rust, Code Review, SQL/APIs, Tailwind, Debug e Docs em 1 clique.',
+            ],
+            code: "---\nname: \"Engenheiro Rust\"\ndescription: \"Boas práticas e zero-copy.\"\ntrigger: \"/rust\"\n---\n\n## Diretrizes\n- Evite unwrap() fora de testes e valide com cargo test.",
+            actions: [{ label: 'Abrir Skills', action: 'skills' }],
+          },
+          {
+            icon: 'rule',
+            tone: 'tertiary',
+            title: 'Regras Persistentes (/learn), Memória FTS5 (/remember) & Bundles',
+            badge: 'Memória',
+            bullets: [
+              'Auto-descoberta de regras: AGENTS.md, CLAUDE.md, .cursorrules e .wmap/rules.md no projeto são carregados no prompt do sistema.',
+              '/learn <regra> e /remember <fato>: salvam preferências permanentes e fatos fixados no Cache SQLite FTS5.',
+              'Bundles JSON: exporte ou importe seu pacote completo (Regras + Skills + Hooks + MCPs) na Central IA.',
+            ],
+            actions: [{ label: 'Abrir Central IA', action: 'hub' }],
+          },
+        ],
+      },
+      agent: {
+        label: 'Agente & Painel',
+        cards: [
+          {
+            icon: 'smart_toy',
+            tone: 'primary',
+            title: 'Modo Agente Local, Permissões & Checkpoints (/undo)',
+            badge: 'Autonomia',
+            bullets: [
+              'Permissões: ask (confirma ações externas/arriscadas), workspace (edita dentro do projeto com Auto-Checkpoint) e full (autônomo total).',
+              'Checkpoints & Desfazer (/undo): cada edição de arquivo grava snapshot anterior para reverter em 1 clique.',
+              'Artifacts & Perguntas: planos gerados em Artifacts possuem botão Aprovar & Executar e Diff entre versões; perguntas interativas pausam aguardando sua escolha.',
+            ],
+          },
+          {
+            icon: 'groups',
+            tone: 'secondary',
+            title: '/goal, /grill-me & Multi-Agente Swarm (/swarm)',
+            badge: 'Orquestração',
+            bullets: [
+              '/goal <objetivo> --verify "<cmd>": itera automaticamente até o comando de verificação passar.',
+              '/grill-me <ideia>: faz uma entrevista curta de múltipla escolha antes de codificar.',
+              '/swarm <objetivo>: coordena Planejador → Implementador → Revisor → QA, com suporte a git worktree isolado.',
+            ],
+          },
+          {
+            icon: 'dock_to_left',
+            tone: 'tertiary',
+            title: 'Painel Lateral, MCPs, Hooks & Agendamentos Cron',
+            badge: 'Ferramentas',
+            bullets: [
+              'Painel Lateral: Navegador Interno (Chrome CDP), Terminal PTY real via WebSocket, Explorador/Editor + Ctrl+Shift+F, Review Git hunk a hunk, Artifacts e Workflows.',
+              'MCPs & Otimização: adicione servidores MCP na UI e aqueça o pool automaticamente para economizar tokens.',
+              'Hooks & Cron: execute hooks (pre_tool, post_tool, pre_commit, on_stop) e agende tarefas recorrentes com expressão Cron de 5 campos.',
+            ],
+            actions: [
+              { label: 'Gerenciar MCPs', action: 'mcps' },
+              { label: 'Abrir Central IA', action: 'hub' },
+            ],
+          },
+        ],
+      },
+      remote: {
+        label: 'Remoto, PWA & API',
+        cards: [
+          {
+            icon: 'smartphone',
+            tone: 'tertiary',
+            title: 'Controle Remoto Mobile, Túnel HTTPS, PWA & Notificações',
+            badge: 'Mobilidade',
+            bullets: [
+              'Pareamento rápido: abra Remoto na barra lateral para gerar token + QR Code via Wi-Fi local, Tailscale ou Túnel Cloudflare.',
+              'Sincronização em tempo real: conversas e streaming sincronizam automaticamente entre PC e celular via SSE.',
+              'Instalar App (PWA) & Sino: instale o WMap Studio como aplicativo e ative notificações para ser avisado ao fim de tarefas longas.',
+            ],
+            actions: [{ label: 'Abrir Controle Remoto', action: 'remote' }],
+          },
+          {
+            icon: 'api',
+            tone: 'primary',
+            title: 'APIs Compatíveis (OpenAI /v1 & Ollama /api) + IDEs',
+            badge: 'Integração',
+            summary: 'Use o WMap no Cursor, Cline, Continue, Roo Code, Open WebUI ou scripts Python/curl na porta 11434.',
+            bullets: [
+              'OpenAI Base URL: http://127.0.0.1:11434/v1 · Ollama URL: http://127.0.0.1:11434.',
+              'Observabilidade: GET /health (JSON de status, modelos e fila) e GET /metrics (métricas Prometheus).',
+              'Variáveis opcionais de busca web: WMAP_SEARCH_URL (SearXNG privado), WMAP_BRAVE_API_KEY e WMAP_TAVILY_API_KEY.',
+            ],
+            code: "curl http://127.0.0.1:11434/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"seu-modelo-wmap\",\"temperature\":0.0,\"messages\":[{\"role\":\"user\",\"content\":\"Olá!\"}]}'",
+          },
+          {
+            icon: 'terminal',
+            tone: 'secondary',
+            title: 'Comandos de Linha de Comando (CLI wmap)',
+            badge: 'CLI',
+            code: "wmap compile ./modelo-hf ./modelo-wmap   # .safetensors -> .wmap (BF16 lossless)\nwmap verify ./modelo-wmap                # Validação SHA-256 bit a bit\nwmap bench ./modelo-wmap                 # Benchmark TTFT, tok/s e VRAM\nwmap serve --models-dir ./models         # Sobe servidor HTTP + Studio",
+          },
+        ],
+      },
+      shortcuts: {
+        label: 'Comandos & FAQ',
+        cards: [
+          {
+            icon: 'keyboard_command_key',
+            tone: 'primary',
+            title: 'Comandos Nativos (/) & Atalhos de Teclado',
+            badge: 'Referência',
+            bullets: [
+              'Ctrl+K · Ctrl+Shift+F · Esc: Busca rápida global · Busca no código do projeto · Fechar modais.',
+              '/guia · /project · /skills · /web [consulta]: Abre Guia · Projetos · Skills · Força busca na web.',
+              '/compact [foco] · /agent · /mode <ask|workspace|full> · /export [md|json] · /clear.',
+              '/goal <obj> --verify "<cmd>" · /grill-me <ideia> · /plan <tarefa> · /swarm <obj>.',
+              '/browser · /terminal · /files · /artifacts · /review · /review-ui · /workflows · /hooks · /schedule · /mcps · /cache · /remote · /undo.',
+            ],
+          },
+          {
+            icon: 'quiz',
+            tone: 'secondary',
+            title: 'Boas Práticas & Dúvidas Frequentes (FAQ)',
+            badge: 'Dicas',
+            bullets: [
+              'Qual temperatura usar? Use 0.0 para código, ferramentas do Agente e velocidade máxima (MTP); use 0.6–0.8 para escrita criativa.',
+              'Por que aparece "Nenhum modelo encontrado"? Baixe um modelo em Modelos na barra lateral ou aponte --models-dir para sua pasta de pacotes .wmap.',
+              'Como manter respostas rápidas? Evite alterar Persona/Regras globais no meio de conversas longas para não invalidar o Prefix Cache VRAM/RAM.',
+              'Como ter busca web 100% privada? Suba um container SearXNG local e defina WMAP_SEARCH_URL=http://127.0.0.1:8888.',
+            ],
+          },
+        ],
+      },
+    };
+
+    function runGuideQuickAction(action) {
+      if (!action) return;
+      guideModal?.classList.add('hidden');
+      if (action === 'projects' && typeof window.openProjectsModal === 'function') window.openProjectsModal();
+      else if (action === 'skills' && typeof window.openSkillsModal === 'function') window.openSkillsModal('conversation');
+      else if (action === 'mcps' && typeof openMcpsModal === 'function') openMcpsModal('installed');
+      else if (action === 'hub' && typeof openHubModal === 'function') openHubModal('cache');
+      else if (action === 'remote' && typeof openRemoteModal === 'function') openRemoteModal();
+    }
+
+    function renderGuideCardsList(cards, showSectionBadge) {
+      if (!cards.length) {
+        return '<div class="py-10 text-center text-[12.5px] text-outline">Nenhum tópico encontrado para essa busca no guia.</div>';
+      }
+      return cards.map((card) => {
+        const toneColor = card.tone === 'secondary'
+          ? 'text-secondary border-secondary/30 bg-secondary/10'
+          : (card.tone === 'tertiary'
+            ? 'text-tertiary border-tertiary/30 bg-tertiary/10'
+            : 'text-primary border-primary/30 bg-primary/10');
+        const bulletsHtml = Array.isArray(card.bullets) && card.bullets.length
+          ? `<ul class="flex flex-col gap-1.5 text-[12.5px] text-on-surface-variant leading-relaxed">${card.bullets.map(b => `<li class="flex items-start gap-2"><span class="text-primary mt-0.5 shrink-0">•</span><span>${escHtml(b)}</span></li>`).join('')}</ul>`
+          : '';
+        const codeHtml = card.code
+          ? `<div class="rounded-xl bg-surface-container-lowest border border-outline-variant/70 overflow-hidden mt-1">
+               <div class="flex items-center justify-between px-3 py-1 bg-surface-container-low border-b border-outline-variant/50 text-[10.5px] font-mono text-outline">
+                 <span>Exemplo</span>
+                 <button type="button" class="guide-copy-code px-2 py-0.5 rounded hover:bg-surface-container-high hover:text-on-surface transition-colors" data-copy="${encodeURIComponent(card.code)}">Copiar</button>
+               </div>
+               <pre class="p-3 overflow-x-auto font-mono text-[11.5px] text-on-surface leading-relaxed">${escHtml(card.code)}</pre>
+             </div>`
+          : '';
+        const actionsHtml = Array.isArray(card.actions) && card.actions.length
+          ? `<div class="flex flex-wrap gap-1.5 pt-1">${card.actions.map(a => `<button type="button" data-guide-action="${escHtml(a.action)}" class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/70 hover:border-primary/45 text-[11.5px] font-medium text-on-surface hover:text-primary transition-colors">${escHtml(a.label)}</button>`).join('')}</div>`
+          : '';
+        return `
+          <div class="p-4 rounded-xl bg-surface-container-low border border-outline-variant/65 flex flex-col gap-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${toneColor}">
+                  <span class="material-symbols-outlined text-[18px]">${escHtml(card.icon || 'menu_book')}</span>
+                </div>
+                <div class="min-w-0">
+                  <h3 class="text-[13.5px] sm:text-[14px] font-semibold text-on-surface leading-snug">${escHtml(card.title)}</h3>
+                  ${card.summary ? `<p class="text-[11.5px] text-outline mt-0.5">${escHtml(card.summary)}</p>` : ''}
+                </div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                ${showSectionBadge && card._sectionLabel ? `<span class="px-2 py-0.5 rounded-md bg-surface-container-high text-outline font-mono text-[10px]">${escHtml(card._sectionLabel)}</span>` : ''}
+                ${card.badge ? `<span class="px-2 py-0.5 rounded-md border font-mono text-[10px] ${toneColor}">${escHtml(card.badge)}</span>` : ''}
+              </div>
+            </div>
+            ${bulletsHtml}
+            ${codeHtml}
+            ${actionsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderGuideContent() {
+      if (!guideContent) return;
+      const q = (guideSearchInput?.value || '').trim().toLowerCase();
+      if (q) {
+        const matches = [];
+        Object.values(WMAP_GUIDE_SECTIONS).forEach((sec) => {
+          sec.cards.forEach((c) => {
+            const hay = `${sec.label} ${c.title} ${c.summary || ''} ${(c.bullets || []).join(' ')} ${c.code || ''}`.toLowerCase();
+            if (hay.includes(q)) {
+              matches.push({ ...c, _sectionLabel: sec.label });
+            }
+          });
+        });
+        guideContent.innerHTML = renderGuideCardsList(matches, true);
+      } else {
+        const sec = WMAP_GUIDE_SECTIONS[activeGuideTab] || WMAP_GUIDE_SECTIONS.overview;
+        guideContent.innerHTML = renderGuideCardsList(sec.cards, false);
+      }
+      guideContent.scrollTop = 0;
+    }
+
+    function switchGuideTab(tab = 'overview') {
+      activeGuideTab = WMAP_GUIDE_SECTIONS[tab] ? tab : 'overview';
+      document.querySelectorAll('.guidetab-btn').forEach((btn) => {
+        const on = btn.dataset.guidetab === activeGuideTab;
+        btn.classList.toggle('bg-primary/20', on);
+        btn.classList.toggle('text-primary', on);
+        btn.classList.toggle('border-primary/40', on);
+        btn.classList.toggle('bg-surface-container-low', !on);
+        btn.classList.toggle('border-outline-variant/50', !on);
+        btn.classList.toggle('text-on-surface-variant', !on);
+      });
+      renderGuideContent();
+    }
+
+    window.openGuideModal = function (tab = 'overview', searchTerm = '') {
+      if (!guideModal) return;
+      guideModal.classList.remove('hidden');
+      if (guideSearchInput) guideSearchInput.value = searchTerm || '';
+      switchGuideTab(tab || 'overview');
+    };
+
+    document.getElementById('open-guide-btn')?.addEventListener('click', () => window.openGuideModal('overview'));
+    document.getElementById('header-guide-btn')?.addEventListener('click', () => window.openGuideModal('overview'));
+    document.getElementById('close-guide-modal')?.addEventListener('click', () => guideModal?.classList.add('hidden'));
+    document.getElementById('guide-footer-close-btn')?.addEventListener('click', () => guideModal?.classList.add('hidden'));
+    guideModal?.addEventListener('click', (e) => {
+      if (e.target === guideModal) {
+        guideModal.classList.add('hidden');
+        return;
+      }
+      const actBtn = e.target.closest('[data-guide-action]');
+      if (actBtn) {
+        runGuideQuickAction(actBtn.dataset.guideAction);
+        return;
+      }
+      const copyBtn = e.target.closest('.guide-copy-code');
+      if (copyBtn) {
+        navigator.clipboard?.writeText(decodeURIComponent(copyBtn.dataset.copy || ''));
+        copyBtn.textContent = 'Copiado!';
+        setTimeout(() => { copyBtn.textContent = 'Copiar'; }, 1400);
+      }
+    });
+    document.querySelectorAll('.guidetab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (guideSearchInput) guideSearchInput.value = '';
+        switchGuideTab(btn.dataset.guidetab);
+      });
+    });
+    guideSearchInput?.addEventListener('input', renderGuideContent);
+
+
 

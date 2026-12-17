@@ -729,3 +729,52 @@
     </div>
   </div>
 
+  <!-- Interactive WMap User & Architecture Guide Modal (/guia) -->
+  <div id="guide-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+    <div class="w-full max-w-4xl h-[88vh] max-h-[800px] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/85 shadow-2xl overflow-hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between px-4 sm:px-5 py-3.5 border-b border-outline-variant/60 bg-surface-container-low/95 gap-3 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/40 flex items-center justify-center text-primary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">menu_book</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[15.5px] sm:text-[16px] font-semibold text-on-surface leading-tight truncate">Guia Completo do WMap Studio</h2>
+            <p class="text-[11px] text-outline truncate mt-0.5">Como funciona, recursos, fluxos profissionais, comandos e API</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 min-w-0">
+          <div class="relative flex-1 sm:w-64 min-w-0">
+            <span class="material-symbols-outlined text-[16px] text-outline absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+            <input id="guide-search-input" type="text" placeholder="Buscar no guia (ex: skills, RAM, cron)..." class="w-full pl-8 pr-3 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/75 focus:border-primary focus:ring-0 text-[12px] text-on-surface placeholder:text-outline" />
+          </div>
+          <button type="button" id="close-guide-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="guide-tabs-bar" class="flex items-center gap-1.5 px-4 py-2.5 border-b border-outline-variant/50 bg-surface-container-low/70 overflow-x-auto shrink-0">
+        <button type="button" data-guidetab="overview" class="guidetab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/20 text-primary border border-primary/40 shrink-0">Como Funciona</button>
+        <button type="button" data-guidetab="chat" class="guidetab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Chat &amp; Web</button>
+        <button type="button" data-guidetab="projects" class="guidetab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Projetos &amp; Skills</button>
+        <button type="button" data-guidetab="agent" class="guidetab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Agente &amp; Painel</button>
+        <button type="button" data-guidetab="remote" class="guidetab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Remoto, PWA &amp; API</button>
+        <button type="button" data-guidetab="shortcuts" class="guidetab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Comandos &amp; FAQ</button>
+      </div>
+
+      <div id="guide-content" class="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col gap-3 min-h-0"></div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t border-outline-variant/60 bg-surface-container-low/90 shrink-0 text-[11.5px]">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10.5px] font-mono text-outline mr-1 hidden sm:inline">Atalhos rápidos:</span>
+          <button type="button" data-guide-action="projects" class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-secondary transition-colors">Projetos</button>
+          <button type="button" data-guide-action="skills" class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-primary transition-colors">Skills</button>
+          <button type="button" data-guide-action="mcps" class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-primary transition-colors">MCPs</button>
+          <button type="button" data-guide-action="hub" class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-tertiary transition-colors">Central IA</button>
+          <button type="button" data-guide-action="remote" class="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-tertiary transition-colors">Remoto</button>
+        </div>
+        <button type="button" id="guide-footer-close-btn" class="px-3.5 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary font-semibold transition-colors">Entendi</button>
+      </div>
+    </div>
+  </div>
+
