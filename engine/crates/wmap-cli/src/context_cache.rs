@@ -81,6 +81,311 @@ pub fn hash_text(text: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+fn extract_message_plain_text(msg: &serde_json::Value) -> String {
+    match msg.get("content") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Array(items)) => items
+            .iter()
+            .filter_map(|item| {
+                item.get("text")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| item.get("content").and_then(serde_json::Value::as_str))
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn clean_user_snippet_for_focus(raw: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    let mut in_injected_block = false;
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("--- Arquivo @") || t.starts_with("[Memórias relevantes") || t.starts_with("<contexto_") {
+            in_injected_block = true;
+            continue;
+        }
+        if in_injected_block {
+            if t.starts_with("--- Fim") || t.starts_with("</contexto_") {
+                in_injected_block = false;
+            }
+            continue;
+        }
+        if t.is_empty()
+            || t.starts_with("[Contexto compactado]")
+            || t.starts_with("### Contexto Compactado")
+            || t.starts_with("/compact")
+        {
+            continue;
+        }
+        lines.push(t);
+    }
+    lines
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_trivial_ack(text: &str) -> bool {
+    let folded = strip_diacritics_pt(text)
+        .trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
+        .trim()
+        .to_string();
+    if folded.chars().count() < 16 {
+        return matches!(
+            folded.as_str(),
+            "" | "s"
+                | "n"
+                | "ok"
+                | "oi"
+                | "ola"
+                | "alo"
+                | "opa"
+                | "eai"
+                | "e ai"
+                | "hi"
+                | "hey"
+                | "hello"
+                | "sim"
+                | "nao"
+                | "faca"
+                | "pode"
+                | "beleza"
+                | "blz"
+                | "valeu"
+                | "vlw"
+                | "obrigado"
+                | "obrigada"
+                | "continue"
+                | "continua"
+                | "vai"
+                | "bora"
+                | "perfeito"
+                | "certo"
+                | "show"
+                | "top"
+                | "teste"
+                | "test"
+                | "bom dia"
+                | "boa tarde"
+                | "boa noite"
+                | "tudo bem"
+        );
+    }
+    false
+}
+
+fn looks_like_file_or_route(token: &str) -> Option<String> {
+    let cleaned = token
+        .trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ':' | '!' | '?'))
+        .trim_start_matches('@');
+    if cleaned.len() < 4 || cleaned.len() > 80 {
+        return None;
+    }
+    if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
+        return None;
+    }
+    if cleaned.starts_with("/api/") || cleaned.starts_with("/v1/") {
+        return Some(cleaned.to_string());
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    let exts = [
+        ".rs", ".cu", ".c", ".cpp", ".h", ".hpp", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".py",
+        ".go", ".java", ".html", ".css", ".scss", ".json", ".toml", ".yaml", ".yml", ".sql",
+        ".md", ".sh", ".ps1", ".deb", ".wmap", ".env",
+    ];
+    if exts.iter().any(|ext| lower.ends_with(ext)) && cleaned.chars().any(|c| c.is_alphabetic()) {
+        // Prefere o basename + último diretório para manter conciso
+        let normalized = cleaned.replace('\\', "/");
+        let short = if let Some((parent, name)) = normalized.rsplit_once('/') {
+            if let Some((_, dir)) = parent.rsplit_once('/') {
+                format!("{}/{}", dir, name)
+            } else if !parent.is_empty() && parent != "." {
+                format!("{}/{}", parent, name)
+            } else {
+                name.to_string()
+            }
+        } else {
+            normalized
+        };
+        return Some(short);
+    }
+    None
+}
+
+/// Analisa automaticamente o histórico da conversa em Rust (< 1 ms, sem chamada extra à GPU)
+/// e sintetiza um foco conciso e relevante quando o usuário executa `/compact` sem informar `[foco]`.
+pub fn infer_auto_compaction_focus(messages: &[serde_json::Value]) -> String {
+    let mut non_system: Vec<(&str, String)> = Vec::new();
+    for msg in messages {
+        let role = msg
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("user");
+        if role == "system" {
+            continue;
+        }
+        let text = extract_message_plain_text(msg);
+        if !text.trim().is_empty() {
+            non_system.push((role, text));
+        }
+    }
+
+    if non_system.is_empty() {
+        return "estado atual da conversa, decisões e próximos passos".to_string();
+    }
+
+    let total = non_system.len();
+    let recent_start = total.saturating_sub(4);
+
+    // 1. Última solicitação substancial do usuário (ignora "sim", "ok", "/compact", etc.)
+    let mut recent_user_intent: Option<String> = None;
+    for (role, text) in non_system.iter().rev() {
+        if *role != "user" {
+            continue;
+        }
+        let cleaned = clean_user_snippet_for_focus(text);
+        if cleaned.is_empty() || is_trivial_ack(&cleaned) {
+            continue;
+        }
+        recent_user_intent = Some(truncate_chars(&cleaned, 78));
+        break;
+    }
+
+    // 2. Arquivos/rotas citados, domínio técnico e termos-chave ponderados por recência e papel
+    let mut file_scores: HashMap<String, f64> = HashMap::new();
+    let mut term_scores: HashMap<String, (f64, String)> = HashMap::new();
+    let mut domain_scores: [(&str, f64); 5] = [
+        ("correção de erros", 0.0),
+        ("otimização de performance", 0.0),
+        ("implementação e código", 0.0),
+        ("configuração e deploy", 0.0),
+        ("arquitetura e planejamento", 0.0),
+    ];
+
+    for (idx, (role, text)) in non_system.iter().enumerate() {
+        let recency_w = if idx >= recent_start { 2.2 } else { 1.0 };
+        let role_w = match *role {
+            "user" => 2.4,
+            "assistant" => 1.0,
+            _ => 0.7,
+        };
+        let weight = recency_w * role_w;
+        let sample: String = text.chars().take(1800).collect();
+
+        for raw_tok in sample.split_whitespace() {
+            if let Some(path_or_route) = looks_like_file_or_route(raw_tok) {
+                *file_scores.entry(path_or_route).or_insert(0.0) += weight;
+            }
+        }
+
+        let folded_sample = strip_diacritics_pt(&sample);
+        for (di, keywords) in [
+            (0usize, &["erro", "error", "bug", "falha", "travar", "travou", "timeout", "502", "404", "panic", "corrig", "fix"][..]),
+            (1usize, &["otimiz", "perform", "veloc", "latenc", "cache", "prefill", "rapido", "lento", "vram", "cuda", "rust", "binario"][..]),
+            (2usize, &["implement", "criar", "crie", "adicion", "botao", "modal", "funcao", "endpoint", "componente", "ui", "pwa"][..]),
+            (3usize, &["deploy", "release", "git", "github", "cloudflare", "tunel", "tunnel", "systemd", "servico", "dominio", "docker", "instalar"][..]),
+            (4usize, &["planej", "arquitet", "estrateg", "design", "plano", "compar", "benchmark", "roadmap"][..]),
+        ] {
+            let mut hits = 0usize;
+            for kw in keywords {
+                if folded_sample.contains(kw) {
+                    hits += 1;
+                }
+            }
+            if hits > 0 {
+                domain_scores[di].1 += weight * (hits.min(3) as f64);
+            }
+        }
+
+        let clean_for_terms = if *role == "user" {
+            clean_user_snippet_for_focus(&sample)
+        } else {
+            sample
+        };
+        for raw in clean_for_terms.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-') {
+            let trimmed = raw.trim_matches(|c: char| c == '_' || c == '-');
+            if trimmed.chars().count() < 4 || trimmed.chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let lowered = trimmed.to_lowercase();
+            let folded = strip_diacritics_pt(&lowered);
+            if is_stopword(&folded)
+                || matches!(
+                    folded.as_str(),
+                    "quero"
+                        | "preciso"
+                        | "fazer"
+                        | "agora"
+                        | "aqui"
+                        | "isso"
+                        | "esse"
+                        | "essa"
+                        | "pode"
+                        | "melhor"
+                        | "sobre"
+                        | "forma"
+                        | "coisa"
+                        | "coisas"
+                        | "contexto"
+                        | "conversa"
+                        | "resumo"
+                        | "compactar"
+                        | "compact"
+                        | "usuario"
+                        | "assistente"
+                )
+            {
+                continue;
+            }
+            let entry = term_scores.entry(folded).or_insert((0.0, lowered));
+            entry.0 += weight;
+        }
+    }
+
+    let mut top_files: Vec<(String, f64)> = file_scores.into_iter().collect();
+    top_files.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.0.cmp(&b.0)));
+    let files_list: Vec<String> = top_files.into_iter().take(3).map(|(f, _)| f).collect();
+
+    domain_scores.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let top_domain = (domain_scores[0].1 >= 3.0).then_some(domain_scores[0].0);
+
+    let mut top_terms: Vec<(f64, String)> = term_scores.into_values().collect();
+    top_terms.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(&b.1)));
+    let keywords: Vec<String> = top_terms
+        .into_iter()
+        .map(|(_, word)| word)
+        .filter(|w| !files_list.iter().any(|f| f.to_ascii_lowercase().contains(w)))
+        .take(4)
+        .collect();
+
+    let mut parts: Vec<String> = Vec::new();
+    match (top_domain, files_list.is_empty()) {
+        (Some(dom), false) => parts.push(format!("{} em {}", dom, files_list.join(", "))),
+        (Some(dom), true) => parts.push(dom.to_string()),
+        (None, false) => parts.push(format!("arquivos/rotas {}", files_list.join(", "))),
+        (None, true) => {}
+    }
+    if let Some(intent) = recent_user_intent {
+        parts.push(format!("foco recente: {}", intent));
+    }
+    if !keywords.is_empty() && parts.len() < 2 {
+        parts.push(format!("temas: {}", keywords.join(", ")));
+    } else if !keywords.is_empty() && files_list.is_empty() && top_domain.is_none() {
+        parts.push(format!("temas: {}", keywords.join(", ")));
+    }
+
+    let assembled = if parts.is_empty() {
+        "estado atual da conversa, decisões e próximos passos".to_string()
+    } else {
+        parts.join(" · ")
+    };
+
+    truncate_chars(&assembled, 160)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryChunk {
     pub id: i64,
@@ -639,6 +944,9 @@ impl ContextCacheDb {
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
             PRAGMA busy_timeout = 5000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -16000;
+            PRAGMA mmap_size = 67108864;
 
             CREATE TABLE IF NOT EXISTS compaction_cache (
                 conversation_id TEXT PRIMARY KEY,
@@ -1677,5 +1985,38 @@ mod tests {
         // Testa list_memories com filtro curto
         let short_filter = tmp.db.list_memories(Some("BM25"), 10).unwrap();
         assert_eq!(short_filter.len(), 1);
+    }
+
+    #[test]
+    fn test_infer_auto_compaction_focus_code_and_general() {
+        let code_msgs = vec![
+            serde_json::json!({"role": "system", "content": "Você é um assistente."}),
+            serde_json::json!({"role": "user", "content": "O prefill em engine/crates/wmap-model/src/qwen4_mtp.rs está lento com erro de timeout."}),
+            serde_json::json!({"role": "assistant", "content": "Vou analisar qwen4_mtp.rs e server.rs para otimizar o prefill."}),
+            serde_json::json!({"role": "user", "content": "Otimize o cache LRU e o endpoint /api/studio/cache/compact em server.rs"}),
+            serde_json::json!({"role": "user", "content": "sim"}),
+        ];
+        let focus = infer_auto_compaction_focus(&code_msgs);
+        assert!(
+            focus.contains("qwen4_mtp.rs") || focus.contains("server.rs"),
+            "deveria detectar arquivos citados no foco automático: {}",
+            focus
+        );
+        assert!(
+            focus.contains("Otimize o cache LRU") || focus.contains("foco recente"),
+            "deveria ignorar 'sim' trivial e usar o último pedido substancial: {}",
+            focus
+        );
+
+        let general_msgs = vec![
+            serde_json::json!({"role": "user", "content": "Quero montar uma estratégia comercial para lançamento SaaS de bancos de dados."}),
+            serde_json::json!({"role": "assistant", "content": "Podemos focar em posicionamento, precificação e funil de aquisição."}),
+            serde_json::json!({"role": "user", "content": "Defina os planos de assinatura mensal e metas do primeiro trimestre."}),
+            serde_json::json!({"role": "user", "content": "oi"}),
+        ];
+        let gen_focus = infer_auto_compaction_focus(&general_msgs);
+        assert!(!gen_focus.is_empty());
+        assert!(gen_focus.contains("Defina os planos de assinatura"));
+        assert!(!gen_focus.ends_with("foco recente: oi"));
     }
 }

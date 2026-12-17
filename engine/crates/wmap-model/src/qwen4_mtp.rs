@@ -8,21 +8,88 @@
 
 use crate::qwen4::{
     AttnBlock, HyperConnWeights, QsaWeights, Qwen4Layer, Qwen4Linear, Qwen4RuntimeState,
-    Qwen4TextConfig, Qwen4WmapModel, MAX_BATCH, MAX_DECODE_BATCH,
+    Qwen4TextConfig, Qwen4WmapModel, MAX_BATCH, MAX_DECODE_BATCH, MAX_DMA_STAGING_SLOTS,
+    PREFILL_BYPASS_SLOTS,
 };
 use crate::qwen4_vision::build_mrope_positions;
 use crate::sampling::{sample_from_bf16_logits, SamplingParams, SplitMix64};
-use crate::GenerationResult;
+use crate::{GenerationResult, PrefillProgress};
 use anyhow::{bail, Result};
-use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-use wmap_cuda::{CuDevicePtr, CudaEngine, DeviceBuf, Wxe1GpuView};
+use wmap_cuda::{CuDevicePtr, CudaEngine, DeviceBuf, PinnedBuf, Wxe1GpuView};
 use wmap_format::WmapBundle;
 
 const IMAGE_PAD_TOKEN_ID: u32 = 248056;
 const IM_END_TOKEN_ID: u32 = 248046;
+
+/// Workspace reutilizável pré-alocado para `run_moe_layer_batch` (ZERO alocações por camada + 1 único sync de roteador!).
+pub(crate) struct MoeBatchWorkspace {
+    pub(crate) groups: Vec<Vec<(usize, f32)>>,
+    pub(crate) active_eids: Vec<usize>,
+    pub(crate) hit_groups: Vec<(Wxe1GpuView, Wxe1GpuView, usize)>,
+    pub(crate) protected_slots: Vec<usize>,
+    pub(crate) lru_miss_eids: Vec<usize>,
+    pub(crate) bypass_miss_eids: Vec<usize>,
+    pub(crate) router_pinned: PinnedBuf,
+    pub(crate) top_w_off: usize,
+    pub(crate) sh_gate_off: usize,
+}
+
+impl MoeBatchWorkspace {
+    pub(crate) fn new(eng: &CudaEngine, cfg: &Qwen4TextConfig) -> Result<Self> {
+        let ne = cfg.num_experts;
+        let top_k = cfg.num_experts_per_tok;
+        let top_idx_bytes = MAX_BATCH * top_k * 4;
+        let top_w_off = (top_idx_bytes + 63) & !63;
+        let top_w_bytes = MAX_BATCH * top_k * 4;
+        let sh_gate_off = (top_w_off + top_w_bytes + 63) & !63;
+        let total_bytes = sh_gate_off + MAX_BATCH * 2;
+        let router_pinned = eng.alloc_pinned(total_bytes)?;
+        let mut groups = Vec::with_capacity(ne);
+        for _ in 0..ne {
+            groups.push(Vec::with_capacity(4));
+        }
+        Ok(Self {
+            groups,
+            active_eids: Vec::with_capacity(ne),
+            hit_groups: Vec::with_capacity(ne),
+            protected_slots: Vec::with_capacity(ne),
+            lru_miss_eids: Vec::with_capacity(ne),
+            bypass_miss_eids: Vec::with_capacity(ne),
+            router_pinned,
+            top_w_off,
+            sh_gate_off,
+        })
+    }
+
+    #[inline]
+    fn sh_gates_slice(&self, count: usize) -> &[u16] {
+        unsafe { std::slice::from_raw_parts(self.router_pinned.ptr.add(self.sh_gate_off) as *const u16, count) }
+    }
+
+    fn populate_groups(&mut self, t: usize, top_k: usize) {
+        let count = t * top_k;
+        let top_indices = unsafe { std::slice::from_raw_parts(self.router_pinned.ptr as *const i32, count) };
+        let top_weights = unsafe {
+            std::slice::from_raw_parts(self.router_pinned.ptr.add(self.top_w_off) as *const f32, count)
+        };
+        for ti in 0..t {
+            for k in 0..top_k {
+                let eid = top_indices[ti * top_k + k] as usize;
+                let ew = top_weights[ti * top_k + k];
+                let g = &mut self.groups[eid];
+                if g.is_empty() {
+                    self.active_eids.push(eid);
+                }
+                g.push((ti, ew));
+            }
+        }
+        // Mantém ordem crescente determinística (100% bit-exact com BTreeMap em acumulação BF16)
+        self.active_eids.sort_unstable();
+    }
+}
 
 /// Cabeça nativa de Multi-Token Prediction (`mtp.layers.0`, ~56 MiB WXE1 na VRAM).
 pub(crate) struct MtpDraftHead {
@@ -319,6 +386,7 @@ impl RamPrefixEntry {
 enum PrefixMatchSource {
     Gpu(usize),
     Ram(usize),
+    SystemRam,
 }
 
 /// Checkpoint de prefixo para reutilizar KV + estados DeltaNet/PLE entre turnos e entre conversas simultâneas!
@@ -329,8 +397,9 @@ pub(crate) struct PrefixSlot {
 }
 
 pub(crate) struct PrefixCacheState {
-    pub slots: Vec<PrefixSlot>,         // Slot ativo em VRAM (~60 MiB, restaura em 0,12 ms DtoD)
-    pub ram_entries: Vec<RamPrefixEntry>, // LRU de até 4 conversas em RAM DDR5 (0 VRAM extra, ~4 ms PCIe)
+    pub slots: Vec<PrefixSlot>,              // Slot ativo em VRAM (~60 MiB, restaura em 0,12 ms DtoD)
+    pub ram_entries: Vec<RamPrefixEntry>,    // LRU de até 4 conversas em RAM DDR5 (0 VRAM extra, ~4 ms PCIe)
+    pub system_checkpoint: Option<RamPrefixEntry>, // Checkpoint dedicado de `system + tools` (NUNCA despejado pelo LRU!)
     pub clock: u64,
     pub hits: u64,
     pub ram_hits: u64,
@@ -347,6 +416,7 @@ impl PrefixCacheState {
         Ok(Self {
             slots: vec![s0],
             ram_entries: Vec::with_capacity(MAX_RAM_PREFIX_CONVS),
+            system_checkpoint: None,
             clock: 0,
             hits: 0,
             ram_hits: 0,
@@ -377,6 +447,14 @@ impl PrefixCacheState {
                 // Empate fica no GPU slot (0,12 ms); RAM vence se for prefixo estritamente mais longo
                 if best.map(|(_, bl)| len > bl).unwrap_or(true) {
                     best = Some((PrefixMatchSource::Ram(idx), len));
+                }
+            }
+        }
+        if let Some(sys) = &self.system_checkpoint {
+            if sys.tokens.len() >= 4 && sys.tokens.len() <= max_usable && prompt.starts_with(&sys.tokens) {
+                let len = sys.tokens.len();
+                if best.map(|(_, bl)| len > bl).unwrap_or(true) {
+                    best = Some((PrefixMatchSource::SystemRam, len));
                 }
             }
         }
@@ -723,12 +801,14 @@ impl Qwen4WmapModel {
         }
     }
 
-    /// Executa MoE (1 Shared + Top-8 Routed) em lote de `t` tokens (`1 <= t <= 4`),
-    /// agrupando especialistas repetidos entre os tokens para ler cada especialista WXE1 **UMA ÚNICA VEZ**!
+    /// Executa MoE (1 Shared + Top-8 Routed) em lote de `t` tokens (`1 <= t <= MAX_BATCH`),
+    /// agrupando especialistas repetidos entre os tokens para ler cada especialista WXE1 **UMA ÚNICA VEZ**,
+    /// com ZERO alocações por camada e janela circular `bypass-LRU` para misses `m == 1` em prefill!
     fn run_moe_layer_batch(
         &self,
         layer: &Qwen4Layer,
         exp_cache: &mut crate::qwen4::ExpertLruCache,
+        moe_ws: &mut MoeBatchWorkspace,
         expert_layer_idx: usize,
         t: usize,
     ) -> Result<()> {
@@ -759,7 +839,7 @@ impl Qwen4WmapModel {
         layer.shared_down.matmul_batch(&self.eng, self.sc.sh_mid.ptr, self.sc.sh_out.ptr, t)?;
         layer.shared_expert_gate.matmul_batch(&self.eng, self.sc.mixed.ptr, self.sc.sh_scalar.ptr, t)?;
 
-        // Roteador Top-8 em lote (1 único sync para todos os T tokens!)
+        // Roteador Top-8 em lote: 3 cópias DtoH assíncronas para 1 PinnedBuf + 1 ÚNICO sync!
         layer.router_gate.matmul_batch(&self.eng, self.sc.mixed.ptr, self.sc.router_logits.ptr, t)?;
         {
             let mut lp = self.sc.router_logits.ptr;
@@ -776,38 +856,54 @@ impl Qwen4WmapModel {
             ];
             unsafe { self.eng.launch(self.eng.k_moe_router_topk, t as u32, 256, &mut params)? };
         }
-        self.eng.sync()?;
-        let top_indices = self.eng.download_i32(&self.sc.top_idx, t * top_k)?;
-        let top_weights = self.eng.download_f32(&self.sc.top_w, t * top_k)?;
-        let sh_gates = self.eng.download_u16(&self.sc.sh_scalar, t)?;
-
-        for ti in 0..t {
-            let sg_f = f32::from_bits((sh_gates[ti] as u32) << 16);
-            let sh_sig = 1.0f32 / (1.0f32 + (-sg_f).exp());
-            let mut ap = self.sc.block_out.ptr + (ti * h * 2) as u64;
-            let mut sp = self.sc.sh_out.ptr + (ti * h * 2) as u64;
-            let mut w = sh_sig;
-            let mut n = h as i32;
-            let mut zf = 1i32;
-            let mut params: [*mut c_void; 5] = [
-                &mut ap as *mut _ as *mut c_void,
-                &mut sp as *mut _ as *mut c_void,
-                &mut w as *mut _ as *mut c_void,
-                &mut n as *mut _ as *mut c_void,
-                &mut zf as *mut _ as *mut c_void,
-            ];
-            unsafe { self.eng.launch(self.eng.k_weighted_add, ((h + 255) / 256) as u32, 256, &mut params)? };
+        unsafe {
+            self.eng.download_dtoh_async(moe_ws.router_pinned.ptr, self.sc.top_idx.ptr, t * top_k * 4)?;
+            self.eng.download_dtoh_async(
+                moe_ws.router_pinned.ptr.add(moe_ws.top_w_off),
+                self.sc.top_w.ptr,
+                t * top_k * 4,
+            )?;
+            self.eng.download_dtoh_async(
+                moe_ws.router_pinned.ptr.add(moe_ws.sh_gate_off),
+                self.sc.sh_scalar.ptr,
+                t * 2,
+            )?;
         }
+        self.eng.sync()?;
 
-        // Agrupa especialistas distintos entre os T tokens do lote!
-        let mut grouped: BTreeMap<usize, Vec<(usize, f32)>> = BTreeMap::new();
-        for ti in 0..t {
-            for k in 0..top_k {
-                let eid = top_indices[ti * top_k + k] as usize;
-                let ew = top_weights[ti * top_k + k];
-                grouped.entry(eid).or_default().push((ti, ew));
+        {
+            let sh_gates = moe_ws.sh_gates_slice(t);
+            for (ti, &sg_u16) in sh_gates.iter().enumerate() {
+                let sg_f = f32::from_bits((sg_u16 as u32) << 16);
+                let sh_sig = 1.0f32 / (1.0f32 + (-sg_f).exp());
+                let mut ap = self.sc.block_out.ptr + (ti * h * 2) as u64;
+                let mut sp = self.sc.sh_out.ptr + (ti * h * 2) as u64;
+                let mut w = sh_sig;
+                let mut n = h as i32;
+                let mut zf = 1i32;
+                let mut params: [*mut c_void; 5] = [
+                    &mut ap as *mut _ as *mut c_void,
+                    &mut sp as *mut _ as *mut c_void,
+                    &mut w as *mut _ as *mut c_void,
+                    &mut n as *mut _ as *mut c_void,
+                    &mut zf as *mut _ as *mut c_void,
+                ];
+                unsafe { self.eng.launch(self.eng.k_weighted_add, ((h + 255) / 256) as u32, 256, &mut params)? };
             }
         }
+
+        // Limpa apenas os especialistas ativos da camada anterior (ZERO alocações!)
+        for &eid in &moe_ws.active_eids {
+            moe_ws.groups[eid].clear();
+        }
+        moe_ws.active_eids.clear();
+        moe_ws.hit_groups.clear();
+        moe_ws.protected_slots.clear();
+        moe_ws.lru_miss_eids.clear();
+        moe_ws.bypass_miss_eids.clear();
+
+        // Agrupa especialistas distintos entre os T tokens do lote em O(T * top_k) sem heap!
+        moe_ws.populate_groups(t, top_k);
 
         let run_expert_group = |gu: Wxe1GpuView, dn: Wxe1GpuView, items: &[(usize, f32)]| -> Result<()> {
             let m = items.len();
@@ -885,35 +981,122 @@ impl Qwen4WmapModel {
             Ok(())
         };
 
-        // 1. Classifica HITS vs MISSES protegendo os slots de HIT para não serem despejados
-        let mut hit_groups: Vec<(Wxe1GpuView, Wxe1GpuView, Vec<(usize, f32)>)> = Vec::new();
-        let mut protected_slots: Vec<usize> = Vec::new();
-        let mut miss_eids: Vec<usize> = Vec::new();
-        let mut miss_groups: Vec<Vec<(usize, f32)>> = Vec::new();
-        for (eid, items) in grouped {
+        // 1. Classifica HITS vs MISSES (LRU principal vs bypass-LRU para m==1 em prefill grande t >= 8)
+        let allow_bypass = t >= 8
+            && expert_layer_idx != exp_cache.mtp_layer_idx
+            && exp_cache.bypass_slot_count() > 0;
+        for &eid in &moe_ws.active_eids {
             if let Some((slot, gu, dn)) = exp_cache.try_get_hit_with_slot(expert_layer_idx, eid) {
-                protected_slots.push(slot);
-                hit_groups.push((gu, dn, items));
+                moe_ws.protected_slots.push(slot);
+                moe_ws.hit_groups.push((gu, dn, eid));
+            } else if allow_bypass && moe_ws.groups[eid].len() == 1 {
+                moe_ws.bypass_miss_eids.push(eid);
             } else {
-                miss_eids.push(eid);
-                miss_groups.push(items);
+                moe_ws.lru_miss_eids.push(eid);
             }
         }
-        // 2. Enfileira TODOS os misses no `dma_stream` dedicado ANTES de rodar os HITS,
-        //    sobrepondo PCIe 4.0 DMA dos misses com computação GPU dos HITS + misses anteriores!
-        let miss_views = if !miss_eids.is_empty() {
-            exp_cache.load_misses_on_dma(&self.bundle, &self.eng, expert_layer_idx, &miss_eids, &protected_slots)?
+
+        // 2. Fase A: enfileira a primeira fatia de misses no `dma_stream` ANTES de rodar os HITS (máxima sobreposição PCIe!)
+        let main_avail = exp_cache.main_lru_available(expert_layer_idx, &moe_ws.protected_slots);
+        let first_lru_n = moe_ws
+            .lru_miss_eids
+            .len()
+            .min(MAX_DMA_STAGING_SLOTS)
+            .min(main_avail);
+        let first_lru_views = if first_lru_n > 0 {
+            exp_cache.load_misses_on_dma(
+                &self.bundle,
+                &self.eng,
+                expert_layer_idx,
+                &moe_ws.lru_miss_eids[..first_lru_n],
+                &moe_ws.protected_slots,
+                false,
+            )?
         } else {
             Vec::new()
         };
-        // 3. Executa imediatamente todos os HITS na VRAM enquanto o `dma_stream` já transfere os misses!
-        for (gu, dn, items) in &hit_groups {
-            run_expert_group(*gu, *dn, items)?;
+
+        let first_bypass_n = if first_lru_n == 0 && !moe_ws.bypass_miss_eids.is_empty() {
+            let bypass_avail = exp_cache.bypass_available(&moe_ws.protected_slots);
+            moe_ws
+                .bypass_miss_eids
+                .len()
+                .min(PREFILL_BYPASS_SLOTS)
+                .min(bypass_avail)
+        } else {
+            0
+        };
+        let first_bypass_views = if first_bypass_n > 0 {
+            exp_cache.load_misses_on_dma(
+                &self.bundle,
+                &self.eng,
+                expert_layer_idx,
+                &moe_ws.bypass_miss_eids[..first_bypass_n],
+                &moe_ws.protected_slots,
+                true,
+            )?
+        } else {
+            Vec::new()
+        };
+
+        // 3. Fase B: executa imediatamente todos os HITS na VRAM enquanto o `dma_stream` já transfere a Fase A!
+        for &(gu, dn, eid) in &moe_ws.hit_groups {
+            run_expert_group(gu, dn, &moe_ws.groups[eid])?;
         }
-        // 4. Para cada miss, aguarda apenas o evento do SEU DMA (enquanto os próximos misses continuam transferindo!)
-        for ((gu, dn, ev_idx), items) in miss_views.into_iter().zip(miss_groups.iter()) {
+
+        // 4. Fase C: executa os misses da Fase A aguardando apenas o evento individual de cada DMA
+        for ((gu, dn, ev_idx), &eid) in first_lru_views.into_iter().zip(moe_ws.lru_miss_eids[..first_lru_n].iter()) {
             self.eng.compute_wait_dma(ev_idx)?;
-            run_expert_group(gu, dn, items)?;
+            run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+        }
+        for ((gu, dn, ev_idx), &eid) in first_bypass_views
+            .into_iter()
+            .zip(moe_ws.bypass_miss_eids[..first_bypass_n].iter())
+        {
+            self.eng.compute_wait_dma(ev_idx)?;
+            run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+        }
+
+        // 5. Fase D: fatias restantes de `lru_miss_eids` (em blocos seguros <= MAX_DMA_STAGING_SLOTS)
+        let lru_chunk_cap = MAX_DMA_STAGING_SLOTS.min(exp_cache.main_lru_capacity(expert_layer_idx).max(1));
+        let mut lru_off = first_lru_n;
+        while lru_off < moe_ws.lru_miss_eids.len() {
+            let end = (lru_off + lru_chunk_cap).min(moe_ws.lru_miss_eids.len());
+            self.eng.dma_wait_compute()?;
+            let views = exp_cache.load_misses_on_dma(
+                &self.bundle,
+                &self.eng,
+                expert_layer_idx,
+                &moe_ws.lru_miss_eids[lru_off..end],
+                &[],
+                false,
+            )?;
+            for ((gu, dn, ev_idx), &eid) in views.into_iter().zip(moe_ws.lru_miss_eids[lru_off..end].iter()) {
+                self.eng.compute_wait_dma(ev_idx)?;
+                run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+            }
+            lru_off = end;
+        }
+
+        // 6. Fase E: fatias restantes de `bypass_miss_eids` (em blocos seguros <= PREFILL_BYPASS_SLOTS = 16)
+        let bypass_chunk_cap = PREFILL_BYPASS_SLOTS.min(exp_cache.bypass_slot_count().max(1));
+        let mut bp_off = first_bypass_n;
+        while bp_off < moe_ws.bypass_miss_eids.len() {
+            let end = (bp_off + bypass_chunk_cap).min(moe_ws.bypass_miss_eids.len());
+            self.eng.dma_wait_compute()?;
+            let views = exp_cache.load_misses_on_dma(
+                &self.bundle,
+                &self.eng,
+                expert_layer_idx,
+                &moe_ws.bypass_miss_eids[bp_off..end],
+                &[],
+                true,
+            )?;
+            for ((gu, dn, ev_idx), &eid) in views.into_iter().zip(moe_ws.bypass_miss_eids[bp_off..end].iter()) {
+                self.eng.compute_wait_dma(ev_idx)?;
+                run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+            }
+            bp_off = end;
         }
         Ok(())
     }
@@ -975,6 +1158,7 @@ impl Qwen4WmapModel {
         }
         let mut snaps_guard = self.snaps.lock().unwrap();
         let mut exp_cache = self.experts.lock().unwrap();
+        let mut moe_ws = self.moe_ws.lock().unwrap();
 
         for (li, layer) in self.layers.iter().enumerate() {
             // A. PLE / N-gram (camada 1)
@@ -1248,7 +1432,7 @@ impl Qwen4WmapModel {
 
             // D. MLP Hyper-Connection + Sparse MoE agrupado em lote!
             self.run_hc_mix_batch(&layer.mlp_hc, t)?;
-            self.run_moe_layer_batch(layer, &mut exp_cache, li, t)?;
+            self.run_moe_layer_batch(layer, &mut exp_cache, &mut moe_ws, li, t)?;
             self.run_hc_inject_batch(t)?;
         }
 
@@ -1436,6 +1620,7 @@ impl Qwen4WmapModel {
         // 4. Executa `mtp.layers.0` (QSA + MoE camada 40)
         let st = self.state.lock().unwrap();
         let mut exp_cache = self.experts.lock().unwrap();
+        let mut moe_ws = self.moe_ws.lock().unwrap();
         self.run_hc_mix_batch(&mtp.layer0.attn_hc, 1)?;
         if let AttnBlock::Full(qsa) = &mtp.layer0.attn {
             qsa.q_proj.matvec(&self.eng, self.sc.mixed.ptr, self.sc.q_gate.ptr)?;
@@ -1516,7 +1701,7 @@ impl Qwen4WmapModel {
         }
         self.run_hc_inject_batch(1)?;
         self.run_hc_mix_batch(&mtp.layer0.mlp_hc, 1)?;
-        self.run_moe_layer_batch(&mtp.layer0, &mut exp_cache, mtp.expert_layer_idx, 1)?;
+        self.run_moe_layer_batch(&mtp.layer0, &mut exp_cache, &mut moe_ws, mtp.expert_layer_idx, 1)?;
         self.run_hc_inject_batch(1)?;
 
         // Salva saída do MTP em `last_hyper[0]` para permitir encadear o 2º/3º rascunho!
@@ -1550,12 +1735,12 @@ impl Qwen4WmapModel {
     }
 
     /// Geração completa no `Qwen4-35B-A3B` com:
-    /// - **Prefix Cache multi-turno (VRAM) + multi-conversa (RAM LRU 4 conversas, 0 VRAM extra)**,
-    /// - **Prefill ultrarrápido em lotes de até 16 tokens** + preenchimento do KV da camada MTP (`mtp.layers.0`),
+    /// - **Prefix Cache multi-turno (VRAM) + multi-conversa (RAM LRU 4 conversas) + checkpoint dedicado `system + tools`**,
+    /// - **Prefill ultrarrápido em lotes de até 64 tokens** + preenchimento do KV da camada MTP (`mtp.layers.0`),
+    /// - **Progresso atômico de prefill (`PrefillProgress`)** e cancelamento instantâneo (`cancel`),
     /// - **3D M-RoPE oficial (`[11, 11, 10]`)** para imagens/OCR/tabelas quando `image_grids` é fornecido,
-    /// - **Cancelamento instantâneo (`cancel: Option<&AtomicBool>`)** e parada antecipada (`on_token -> bool`),
     /// - **Amostragem completa** ou modo **greedy 100% lossless com MTP nativo (`mtp_k = 1..3`)**.
-    pub fn generate_mtp_controlled<F>(
+    pub fn generate_mtp_controlled_with_progress<F>(
         &self,
         prompt_ids: &[u32],
         visual_embeds: Option<&[Vec<u16>]>,
@@ -1565,6 +1750,7 @@ impl Qwen4WmapModel {
         mtp_k: usize,
         sampling: &SamplingParams,
         cancel: Option<&AtomicBool>,
+        prefill_progress: Option<&PrefillProgress>,
         mut on_token: F,
     ) -> Result<GenerationResult>
     where
@@ -1607,7 +1793,7 @@ impl Qwen4WmapModel {
         };
         let rope_delta = mrope_data.as_ref().map(|x| x.3).unwrap_or(0);
 
-        // 0. Prefix Cache (VRAM ativo 0,12ms + RAM LRU 4 conversas ~4ms; em multimodal reseta limpo)
+        // 0. Prefix Cache (VRAM ativo 0,12ms + RAM LRU 4 conversas ~4ms + system_checkpoint dedicado; em multimodal reseta limpo)
         let t_pre = Instant::now();
         let mut start_pos = 0usize;
         if !has_images {
@@ -1634,6 +1820,17 @@ impl Qwen4WmapModel {
                             pc.slots[0].valid = true;
                             pc.ram_hits += 1;
                         }
+                        PrefixMatchSource::SystemRam => {
+                            if let Some(sys) = pc.system_checkpoint.as_mut() {
+                                pc.clock += 1;
+                                sys.last_used = pc.clock;
+                                sys.restore(&self.eng, &self.cfg, &mut st)?;
+                                pc.slots[0].snap.save_all(&self.eng, &st)?;
+                                pc.slots[0].tokens = sys.tokens.clone();
+                                pc.slots[0].valid = true;
+                                pc.ram_hits += 1;
+                            }
+                        }
                     }
                     pc.hits += 1;
                     pc.tokens_saved += matched_len as u64;
@@ -1655,6 +1852,24 @@ impl Qwen4WmapModel {
             self.reset_state()?;
         }
 
+        if let Some(pp) = prefill_progress {
+            pp.total.store(prompt_ids.len(), Ordering::Relaxed);
+            pp.cached.store(start_pos, Ordering::Relaxed);
+            pp.done.store(start_pos, Ordering::Relaxed);
+        }
+
+        // Fronteira do bloco `system + tools` (primeiro `<|im_end|>` com prefixo >= 24 tokens) para checkpoint permanente em RAM!
+        let sys_ckpt_len = if !has_images {
+            let search_limit = prompt_ids.len().saturating_sub(2);
+            prompt_ids[..search_limit]
+                .iter()
+                .position(|&id| id == IM_END_TOKEN_ID)
+                .map(|idx| idx + 1)
+                .filter(|&l| l >= 24 && l < prompt_ids.len())
+        } else {
+            None
+        };
+
         // Ponto de checkpoint inteligente: última fronteira `<|im_end|>` (ideal para chat multi-turno)
         // ou penúltimo token do prompt (ideal para continuações / prompts repetidos).
         let ckpt_len = if !has_images {
@@ -1672,7 +1887,7 @@ impl Qwen4WmapModel {
         let mut history: Vec<u32> = Vec::with_capacity(prompt_ids.len() + max_new_tokens);
         history.extend_from_slice(prompt_ids);
 
-        // 1. Prefill ultrarrápido em lotes de até 16 tokens (respeitando fronteira de checkpoint!)
+        // 1. Prefill ultrarrápido em lotes de até 64 tokens (respeitando fronteiras de checkpoint!)
         let populate_mtp_kv = self.mtp.is_some() && !use_sampling && mtp_k > 0 && rope_delta == 0;
         let mut next_tok = 0u32;
         let mut p_off = start_pos;
@@ -1688,6 +1903,11 @@ impl Qwen4WmapModel {
                 });
             }
             let mut take = (prompt_ids.len() - p_off).min(MAX_BATCH);
+            if let Some(sys_ckpt) = sys_ckpt_len {
+                if sys_ckpt > p_off && sys_ckpt < p_off + take {
+                    take = sys_ckpt - p_off;
+                }
+            }
             if let Some(ckpt) = ckpt_len {
                 if ckpt > p_off && ckpt < p_off + take {
                     take = ckpt - p_off;
@@ -1734,6 +1954,35 @@ impl Qwen4WmapModel {
             }
 
             let new_off = p_off + take;
+            if let Some(pp) = prefill_progress {
+                pp.done.store(new_off, Ordering::Relaxed);
+            }
+
+            // Salva/atualiza checkpoint dedicado de `system + tools` em RAM (nunca despejado pelo LRU!)
+            if !has_images && sys_ckpt_len == Some(new_off) {
+                let st = self.state.lock().unwrap();
+                if let Some(pc) = self.prefix_cache.lock().unwrap().as_mut() {
+                    let prefix_slice = &prompt_ids[..new_off];
+                    let already_same = pc
+                        .system_checkpoint
+                        .as_ref()
+                        .is_some_and(|e| e.tokens.as_slice() == prefix_slice);
+                    if !already_same {
+                        pc.clock += 1;
+                        let clk = pc.clock;
+                        if let Ok(entry) = RamPrefixEntry::capture(
+                            &self.eng,
+                            &self.cfg,
+                            &st,
+                            prefix_slice.to_vec(),
+                            clk,
+                        ) {
+                            pc.system_checkpoint = Some(entry);
+                        }
+                    }
+                }
+            }
+
             if !has_images && ckpt_len == Some(new_off) {
                 let st = self.state.lock().unwrap();
                 if let Some(pc) = self.prefix_cache.lock().unwrap().as_mut() {
@@ -1948,6 +2197,35 @@ impl Qwen4WmapModel {
             spec_proposed,
             spec_accepted,
         })
+    }
+
+    pub fn generate_mtp_controlled<F>(
+        &self,
+        prompt_ids: &[u32],
+        visual_embeds: Option<&[Vec<u16>]>,
+        image_grids: &[(usize, usize)],
+        max_new_tokens: usize,
+        stop_on_eos: bool,
+        mtp_k: usize,
+        sampling: &SamplingParams,
+        cancel: Option<&AtomicBool>,
+        on_token: F,
+    ) -> Result<GenerationResult>
+    where
+        F: FnMut(u32) -> bool,
+    {
+        self.generate_mtp_controlled_with_progress(
+            prompt_ids,
+            visual_embeds,
+            image_grids,
+            max_new_tokens,
+            stop_on_eos,
+            mtp_k,
+            sampling,
+            cancel,
+            None,
+            on_token,
+        )
     }
 
     /// Wrapper com amostragem completa (sem cancelamento externo).

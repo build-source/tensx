@@ -5,62 +5,76 @@
 //! e Chat Web multimodal com botão Parar embutido em `GET /`.
 
 use crate::agent_runtime::{
-    delete_mcp_server, import_mcp_json, list_mcp_servers, mcp_templates, set_mcp_server_disabled,
-    test_mcp_server, upsert_mcp_server, AgentRunManager, ApprovalDecisionReq, McpServerEntry,
-    StartAgentRunReq,
+    delete_artifact, delete_mcp_server, diff_artifact_versions, import_mcp_json, list_artifacts,
+    list_mcp_servers, mcp_templates, optimize_all_mcp_servers, read_artifact, save_artifact,
+    set_mcp_server_disabled, test_mcp_server, upsert_mcp_server, AgentRunManager,
+    ApprovalDecisionReq, McpServerEntry, StartAgentRunReq,
 };
+use crate::agent_tools::extract_uploaded_document_text;
 use crate::browser_ctrl::BrowserController;
+use crate::mcp_client::{default_mcp_config_path, McpPool};
 use crate::context_cache::{default_context_cache_path, estimate_tokens, hash_text, ContextCacheDb};
 use crate::hub::{
     download_hf_model, fetch_remote_catalog, safe_delete_model_path, sanitize_model_name,
     DownloadManager,
 };
 use crate::remote_access::RemoteAccessManager;
-use crate::storage::{default_db_path, StudioDb, UpsertConversationInput};
+use crate::storage::{default_db_path, ConversationMetaUpdate, StudioDb, UpsertConversationInput};
 use crate::studio_features::{
-    build_active_rules_prompt, collect_workspace_git_diff, delete_rule, delete_schedule,
-    due_schedules, list_checkpoints, list_rules, list_schedules, mark_schedule_result,
-    read_workspace_file_snippet, restore_checkpoint, search_workspace_files, toggle_rule,
-    toggle_schedule, upsert_rule, upsert_schedule, RuleSkillEntry, ScheduledTask,
+    build_active_rules_prompt, collect_workspace_git_diff, delete_hook, delete_rule,
+    delete_schedule, delete_workflow, detect_project_rules, due_schedules,
+    export_customization_bundle, import_customization_bundle, list_checkpoints, list_hooks,
+    list_rules, list_schedules, list_workflow_runs, list_workflows, mark_schedule_result,
+    read_workspace_file_snippet, restore_checkpoint, run_workflow_shell_steps, toggle_rule,
+    toggle_schedule, upsert_hook, upsert_rule, upsert_schedule, upsert_workflow, CheckpointManager,
+    CustomizationBundle, RuleSkillEntry, ScheduledTask, StudioHook, WorkflowDefinition,
 };
 use crate::updater::{perform_self_update, UpdateManager, CURRENT_VERSION};
 use crate::workspace_ops::{
-    delete_workspace, list_directory_tree, list_workspaces, read_explorer_file, upsert_workspace,
-    BackgroundTaskManager, StartSwarmReq, SwarmManager, WorkspaceProfile,
+    delete_workspace, git_apply_hunk, git_revert_file, git_workspace_review,
+    list_directory_tree, list_workspaces, read_explorer_file, search_workspace_content,
+    search_workspace_files, upsert_workspace, write_workspace_file, BackgroundTaskManager,
+    PtyManager, StartSwarmReq, SwarmManager, WorkspaceProfile,
 };
 use anyhow::{anyhow, bail, Result};
 use axum::body::Bytes;
+use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, options, post};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, options, patch, post};
 use axum::{Json, Router};
-use futures_util::Stream;
+use base64::Engine as _;
+use flate2::write::GzEncoder;
+use flate2::Compression;
+use futures_util::{SinkExt, Stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use std::time::Instant;
-use tokio::sync::{broadcast, mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use wmap_model::qwen4_vision::{
     decode_image_source, IMAGE_PAD_TOKEN_ID, VISION_END_TOKEN_ID, VISION_START_TOKEN_ID,
 };
-use wmap_model::{AnyWmapModel, SamplingParams};
+use wmap_model::{AnyWmapModel, ModelMetrics, SamplingParams};
 
-const CHAT_UI_HTML: &str = include_str!("chat_ui.html");
+// Interface WMap Studio modularizada em `studio_ui.rs` + `studio_ui/*` (HTML/CSS/JS embutidos em Rust).
 const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-studio.svg");
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.1.7';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.3.0';
 const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -104,6 +118,18 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(req))
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) return c.focus();
+      }
+      if (clients.openWindow) return clients.openWindow('/');
+    })
   );
 });
 "#;
@@ -174,6 +200,48 @@ pub struct ActiveModelSlot {
     pub model: Option<AnyWmapModel>,
 }
 
+/// Snapshot lock-free do modelo ativo para `/health`, `/metrics`, `/api/ps`, `/api/show` e `/api/studio/models`.
+/// Impede que endpoints de telemetria bloqueiem worker threads do Tokio enquanto a GPU executa prefill/geração.
+#[derive(Clone)]
+pub struct ActiveModelSnapshot {
+    pub name: String,
+    pub loaded: bool,
+    pub max_seq: usize,
+    pub gpu_name: String,
+    pub vram_bytes: usize,
+    pub family: String,
+    pub has_vision: bool,
+    pub metrics: ModelMetrics,
+}
+
+impl ActiveModelSnapshot {
+    fn from_slot(slot: &ActiveModelSlot, fallback_max_seq: usize) -> Self {
+        if let Some(m) = &slot.model {
+            Self {
+                name: slot.name.clone(),
+                loaded: true,
+                max_seq: m.max_seq(),
+                gpu_name: m.gpu_name().to_string(),
+                vram_bytes: m.vram_bytes(),
+                family: m.family().to_string(),
+                has_vision: m.has_vision(),
+                metrics: m.metrics_snapshot(),
+            }
+        } else {
+            Self {
+                name: slot.name.clone(),
+                loaded: false,
+                max_seq: fallback_max_seq,
+                gpu_name: "NVIDIA CUDA".to_string(),
+                vram_bytes: 0,
+                family: String::new(),
+                has_vision: false,
+                metrics: ModelMetrics::default(),
+            }
+        }
+    }
+}
+
 pub struct ServerMetrics {
     pub started_at: Instant,
     pub requests_total: AtomicU64,
@@ -188,6 +256,7 @@ pub struct AppState {
     pub catalog: RwLock<BTreeMap<String, DiscoveredModel>>,
     pub default_model: RwLock<String>,
     pub active: Mutex<ActiveModelSlot>,
+    pub active_snapshot: RwLock<ActiveModelSnapshot>,
     pub queue_sem: Arc<Semaphore>,
     pub metrics: ServerMetrics,
     pub db: Arc<StudioDb>,
@@ -196,15 +265,44 @@ pub struct AppState {
     pub updater: Arc<UpdateManager>,
     pub agent: Arc<AgentRunManager>,
     pub browser: Arc<Mutex<BrowserController>>,
+    pub mcp_pool: Arc<Mutex<McpPool>>,
     pub remote: Arc<RemoteAccessManager>,
     pub bg_tasks: Arc<BackgroundTaskManager>,
+    pub pty: Arc<PtyManager>,
     pub swarm: Arc<SwarmManager>,
     pub sync_tx: broadcast::Sender<String>,
+    pub shutdown_tx: watch::Sender<bool>,
 }
 
 impl AppState {
     pub fn broadcast_sync_event(&self, payload: Value) {
         let _ = self.sync_tx.send(payload.to_string());
+    }
+
+    pub fn broadcast_notification(&self, title: &str, body: &str, tag: &str, conv_id: Option<&str>) {
+        self.broadcast_sync_event(json!({
+            "type": "notification",
+            "title": title,
+            "body": body,
+            "tag": tag,
+            "conv_id": conv_id,
+        }));
+    }
+
+    pub fn refresh_active_snapshot(&self, slot: &ActiveModelSlot) {
+        let snap = ActiveModelSnapshot::from_slot(slot, self.cfg.max_seq);
+        *self.active_snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap;
+    }
+
+    /// Lê estado do modelo sem NUNCA bloquear o runtime Tokio: se a GPU estiver ociosa, atualiza em tempo real via `try_lock()`;
+    /// se a GPU estiver ocupada gerando/fazendo prefill, retorna imediatamente o último snapshot válido.
+    pub fn snapshot_active(&self) -> ActiveModelSnapshot {
+        if let Ok(slot) = self.active.try_lock() {
+            let snap = ActiveModelSnapshot::from_slot(&slot, self.cfg.max_seq);
+            *self.active_snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap.clone();
+            return snap;
+        }
+        self.active_snapshot.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 
@@ -276,9 +374,40 @@ impl AppState {
             )?;
             slot.name = info.name.clone();
             slot.model = Some(loaded);
+            self.refresh_active_snapshot(slot);
         }
         let name = slot.name.clone();
         Ok((slot.model.as_ref().unwrap(), name))
+    }
+}
+
+/// Garante que requisições canceladas/abortadas ENQUANTO aguardam na fila (`ready_rx.await`)
+/// sinalizem `cancel = true` imediatamente, evitando desperdício de GPU após o cliente desconectar.
+struct PendingCancelGuard {
+    cancel: Arc<AtomicBool>,
+    state: Arc<AppState>,
+    armed: bool,
+}
+
+impl PendingCancelGuard {
+    fn new(cancel: Arc<AtomicBool>, state: Arc<AppState>) -> Self {
+        Self {
+            cancel,
+            state,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingCancelGuard {
+    fn drop(&mut self) {
+        if self.armed && !self.cancel.swap(true, Ordering::Relaxed) {
+            self.state.metrics.cancelled_total.fetch_add(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -1124,7 +1253,7 @@ async fn add_cors(req: axum::http::Request<axum::body::Body>, next: Next) -> Res
     };
     let h = res.headers_mut();
     h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, OPTIONS"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
     h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
     res
 }
@@ -1161,7 +1290,14 @@ async fn auth_middleware(
         .get("x-api-key")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|tok| tok == expected);
-    if bearer_ok || xkey_ok {
+    let ws_query_ok = path.ends_with("/ws")
+        && req.uri().query().is_some_and(|q| {
+            q.split('&').any(|kv| {
+                let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+                (k == "token" || k == "api_key") && v == expected
+            })
+        });
+    if bearer_ok || xkey_ok || ws_query_ok {
         next.run(req).await
     } else {
         (
@@ -1172,38 +1308,154 @@ async fn auth_middleware(
     }
 }
 
-async fn icon_svg_handler() -> Response {
+static CHAT_UI_GZIP_ETAG: OnceLock<(Vec<u8>, String)> = OnceLock::new();
+static ICON_SVG_ETAG: OnceLock<String> = OnceLock::new();
+static ICON_192_ETAG: OnceLock<String> = OnceLock::new();
+static ICON_512_ETAG: OnceLock<String> = OnceLock::new();
+static MANIFEST_ASSET: OnceLock<(Vec<u8>, String)> = OnceLock::new();
+
+fn compute_short_etag(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    format!("\"{}\"", hex::encode(&digest[..8]))
+}
+
+fn chat_ui_gzip_and_etag() -> &'static (Vec<u8>, String) {
+    CHAT_UI_GZIP_ETAG.get_or_init(|| {
+        let raw = crate::studio_ui::html().as_bytes();
+        let etag = compute_short_etag(raw);
+        let mut enc = GzEncoder::new(Vec::with_capacity(raw.len() / 4), Compression::best());
+        let gz = if enc.write_all(raw).is_ok() {
+            enc.finish().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        (gz, etag)
+    })
+}
+
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ae| ae.to_ascii_lowercase().contains("gzip"))
+}
+
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| {
+            raw.split(',').any(|part| {
+                let candidate = part.trim().strip_prefix("W/").unwrap_or(part.trim());
+                candidate == "*" || candidate == etag
+            })
+        })
+}
+
+fn static_asset_response(
+    headers: &HeaderMap,
+    content_type: &'static str,
+    bytes: &'static [u8],
+    etag: &str,
+    cache_control: &'static str,
+) -> Response {
+    let etag_val = HeaderValue::from_str(etag).unwrap_or_else(|_| HeaderValue::from_static("\"wmap\""));
+    if if_none_match_matches(headers, etag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag_val),
+                (header::CACHE_CONTROL, HeaderValue::from_static(cache_control)),
+            ],
+        )
+            .into_response();
+    }
     (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static(cache_control)),
+            (header::ETAG, etag_val),
         ],
-        STUDIO_ICON_SVG,
+        Bytes::from_static(bytes),
     )
         .into_response()
 }
 
-async fn icon_192_handler() -> Response {
+fn json_response_maybe_gzip<T: Serialize>(headers: &HeaderMap, value: &T) -> Response {
+    let raw = match serde_json::to_vec(value) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("Erro ao serializar JSON: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+    if accepts_gzip(headers) && raw.len() > 4096 {
+        let mut enc = GzEncoder::new(Vec::with_capacity(raw.len() / 3), Compression::fast());
+        if enc.write_all(&raw).is_ok() {
+            if let Ok(gz) = enc.finish() {
+                if gz.len() < raw.len() {
+                    return (
+                        StatusCode::OK,
+                        [
+                            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+                            (header::CONTENT_ENCODING, HeaderValue::from_static("gzip")),
+                            (header::VARY, HeaderValue::from_static("Accept-Encoding")),
+                        ],
+                        gz,
+                    )
+                        .into_response();
+                }
+            }
+        }
+    }
     (
+        StatusCode::OK,
         [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (header::VARY, HeaderValue::from_static("Accept-Encoding")),
         ],
+        raw,
+    )
+        .into_response()
+}
+
+async fn icon_svg_handler(headers: HeaderMap) -> Response {
+    let etag = ICON_SVG_ETAG.get_or_init(|| compute_short_etag(STUDIO_ICON_SVG.as_bytes()));
+    static_asset_response(
+        &headers,
+        "image/svg+xml; charset=utf-8",
+        STUDIO_ICON_SVG.as_bytes(),
+        etag,
+        "public, max-age=86400",
+    )
+}
+
+async fn icon_192_handler(headers: HeaderMap) -> Response {
+    let etag = ICON_192_ETAG.get_or_init(|| compute_short_etag(STUDIO_ICON_192_PNG));
+    static_asset_response(
+        &headers,
+        "image/png",
         STUDIO_ICON_192_PNG,
+        etag,
+        "public, max-age=86400",
     )
-        .into_response()
 }
 
-async fn icon_512_handler() -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
+async fn icon_512_handler(headers: HeaderMap) -> Response {
+    let etag = ICON_512_ETAG.get_or_init(|| compute_short_etag(STUDIO_ICON_512_PNG));
+    static_asset_response(
+        &headers,
+        "image/png",
         STUDIO_ICON_512_PNG,
+        etag,
+        "public, max-age=86400",
     )
-        .into_response()
 }
 
 async fn sw_js_handler() -> Response {
@@ -1218,84 +1470,119 @@ async fn sw_js_handler() -> Response {
         .into_response()
 }
 
-async fn manifest_json_handler() -> Response {
-    let body = json!({
-        "id": "/",
-        "name": "WMap Studio",
-        "short_name": "WMap Studio",
-        "description": "Motor nativo Rust + CUDA BF16 sem perdas, Agente Local, Navegador Interno, MCPs e Controle Remoto",
-        "start_url": "/",
-        "scope": "/",
-        "display": "standalone",
-        "display_override": ["window-controls-overlay", "standalone"],
-        "orientation": "any",
-        "background_color": "#070709",
-        "theme_color": "#070709",
-        "categories": ["developer", "productivity", "utilities"],
-        "icons": [
-            {
-                "src": "/icon-192.png?v=2.1.7",
-                "sizes": "192x192",
-                "type": "image/png",
-                "purpose": "any"
-            },
-            {
-                "src": "/icon-192.png?v=2.1.7",
-                "sizes": "192x192",
-                "type": "image/png",
-                "purpose": "maskable"
-            },
-            {
-                "src": "/icon-512.png?v=2.1.7",
-                "sizes": "512x512",
-                "type": "image/png",
-                "purpose": "any"
-            },
-            {
-                "src": "/icon-512.png?v=2.1.7",
-                "sizes": "512x512",
-                "type": "image/png",
-                "purpose": "maskable"
-            },
-            {
-                "src": "/icon.svg?v=2.1.7",
-                "sizes": "any",
-                "type": "image/svg+xml",
-                "purpose": "any"
-            }
-        ]
+async fn manifest_json_handler(headers: HeaderMap) -> Response {
+    let (bytes, etag) = MANIFEST_ASSET.get_or_init(|| {
+        let body = json!({
+            "id": "/",
+            "name": "WMap Studio",
+            "short_name": "WMap Studio",
+            "description": "Motor nativo Rust + CUDA BF16 sem perdas, Agente Local, Navegador Interno, MCPs e Controle Remoto",
+            "start_url": "/",
+            "scope": "/",
+            "display": "standalone",
+            "display_override": ["window-controls-overlay", "standalone"],
+            "orientation": "any",
+            "background_color": "#070709",
+            "theme_color": "#070709",
+            "categories": ["developer", "productivity", "utilities"],
+            "icons": [
+                {
+                    "src": "/icon-192.png?v=2.2.0",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                    "purpose": "any"
+                },
+                {
+                    "src": "/icon-192.png?v=2.2.0",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                    "purpose": "maskable"
+                },
+                {
+                    "src": "/icon-512.png?v=2.2.0",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "any"
+                },
+                {
+                    "src": "/icon-512.png?v=2.2.0",
+                    "sizes": "512x512",
+                    "type": "image/png",
+                    "purpose": "maskable"
+                },
+                {
+                    "src": "/icon.svg?v=2.2.0",
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                    "purpose": "any"
+                }
+            ]
+        });
+        let raw = body.to_string().into_bytes();
+        let etag = compute_short_etag(&raw);
+        (raw, etag)
     });
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/manifest+json; charset=utf-8")],
-        body.to_string(),
+    static_asset_response(
+        &headers,
+        "application/manifest+json; charset=utf-8",
+        bytes.as_slice(),
+        etag,
+        "public, max-age=86400",
     )
-        .into_response()
 }
 
-/// Rota raiz `GET /`: navegador recebe Chat Web embutido; clientes Ollama/curl recebem "Ollama is running".
+/// Rota raiz `GET /`: navegador recebe Chat Web embutido (Gzip pré-computado + ETag/304); clientes Ollama/curl recebem "Ollama is running".
 async fn root_handler(headers: HeaderMap) -> Response {
     let wants_html = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|a| a.contains("text/html"));
-    if wants_html {
-        Html(CHAT_UI_HTML).into_response()
-    } else {
-        "Ollama is running".into_response()
+    if !wants_html {
+        return "Ollama is running".into_response();
     }
+    let (gz_bytes, etag) = chat_ui_gzip_and_etag();
+    let etag_val = HeaderValue::from_str(etag).unwrap_or_else(|_| HeaderValue::from_static("\"wmap-ui\""));
+    if if_none_match_matches(&headers, etag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag_val),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+                (header::VARY, HeaderValue::from_static("Accept-Encoding")),
+            ],
+        )
+            .into_response();
+    }
+    if accepts_gzip(&headers) && !gz_bytes.is_empty() {
+        return (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
+                (header::CONTENT_ENCODING, HeaderValue::from_static("gzip")),
+                (header::VARY, HeaderValue::from_static("Accept-Encoding")),
+                (header::ETAG, etag_val),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+            ],
+            Bytes::from_static(gz_bytes.as_slice()),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
+            (header::VARY, HeaderValue::from_static("Accept-Encoding")),
+            (header::ETAG, etag_val),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        crate::studio_ui::html(),
+    )
+        .into_response()
 }
 
 async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let (active_name, max_seq, gpu_name, metrics) = {
-        let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-        let (ms, gn, mm) = slot
-            .model
-            .as_ref()
-            .map(|m| (m.max_seq(), m.gpu_name().to_string(), m.metrics_snapshot()))
-            .unwrap_or((state.cfg.max_seq, "NVIDIA CUDA".to_string(), Default::default()));
-        (slot.name.clone(), ms, gn, mm)
-    };
+    let snap = state.snapshot_active();
+    let (active_name, max_seq, gpu_name, metrics) = (snap.name, snap.max_seq, snap.gpu_name, snap.metrics);
     let available: Vec<String> = state
         .catalog
         .read()
@@ -1323,12 +1610,21 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
 
 // ---------- WMap Studio SQLite Persistence API ----------
 
-async fn studio_list_conversations(State(state): State<Arc<AppState>>) -> Response {
-    match state.db.list_conversations() {
-        Ok(list) => Json(json!({ "conversations": list })).into_response(),
-        Err(e) => (
+async fn studio_list_conversations(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let db = Arc::clone(&state.db);
+    match tokio::task::spawn_blocking(move || db.list_conversations()).await {
+        Ok(Ok(list)) => json_response_maybe_gzip(&headers, &json!({ "conversations": list })),
+        Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Erro ao listar conversas: {}", e) })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao listar conversas: {}", e) })),
         )
             .into_response(),
     }
@@ -1337,17 +1633,24 @@ async fn studio_list_conversations(State(state): State<Arc<AppState>>) -> Respon
 async fn studio_get_conversation(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
-    match state.db.get_conversation(&id) {
-        Ok(Some(conv)) => Json(conv).into_response(),
-        Ok(None) => (
+    let db = Arc::clone(&state.db);
+    match tokio::task::spawn_blocking(move || db.get_conversation(&id)).await {
+        Ok(Ok(Some(conv))) => json_response_maybe_gzip(&headers, &conv),
+        Ok(Ok(None)) => (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "Conversa não encontrada" })),
         )
             .into_response(),
-        Err(e) => (
+        Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Erro ao carregar conversa: {}", e) })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao carregar conversa: {}", e) })),
         )
             .into_response(),
     }
@@ -1371,8 +1674,10 @@ async fn studio_upsert_conversation(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    match state.db.upsert_conversation(&id, payload) {
-        Ok(saved) => {
+    let db = Arc::clone(&state.db);
+    let id_for_db = id.clone();
+    match tokio::task::spawn_blocking(move || db.upsert_conversation(&id_for_db, payload)).await {
+        Ok(Ok(saved)) => {
             state.broadcast_sync_event(json!({
                 "type": "conversation_updated",
                 "id": saved.id,
@@ -1384,9 +1689,14 @@ async fn studio_upsert_conversation(
             }));
             Json(saved).into_response()
         }
-        Err(e) => (
+        Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": format!("Erro ao salvar conversa: {}", e) })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao salvar conversa: {}", e) })),
         )
             .into_response(),
     }
@@ -1402,8 +1712,10 @@ async fn studio_delete_conversation(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    match state.db.delete_conversation(&id) {
-        Ok(deleted) => {
+    let db = Arc::clone(&state.db);
+    let id_for_db = id.clone();
+    match tokio::task::spawn_blocking(move || db.delete_conversation(&id_for_db)).await {
+        Ok(Ok(deleted)) => {
             if deleted {
                 state.broadcast_sync_event(json!({
                     "type": "conversation_deleted",
@@ -1413,9 +1725,14 @@ async fn studio_delete_conversation(
             }
             Json(json!({ "deleted": deleted, "id": id })).into_response()
         }
-        Err(e) => (
+        Ok(Err(e)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Erro ao remover conversa: {}", e) })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao remover conversa: {}", e) })),
         )
             .into_response(),
     }
@@ -1467,32 +1784,50 @@ async fn studio_sync_live(
 
 async fn studio_sync_events(State(state): State<Arc<AppState>>) -> Response {
     let mut bcast_rx = state.sync_tx.subscribe();
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
     let (tx, rx) = mpsc::unbounded_channel::<Result<Event, Infallible>>();
-    let _ = tx.send(Ok(Event::default().data(
-        json!({ "type": "connected", "ts": chrono_like_now_ms() }).to_string(),
-    )));
 
-    tokio::spawn(async move {
-        loop {
-            match bcast_rx.recv().await {
-                Ok(msg) => {
-                    if tx.send(Ok(Event::default().data(msg))).is_err() {
-                        break;
+    if !*shutdown_rx.borrow() {
+        let _ = tx.send(Ok(Event::default().data(
+            json!({ "type": "connected", "ts": chrono_like_now_ms() }).to_string(),
+        )));
+
+        tokio::spawn(async move {
+            loop {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = tx.closed() => break,
+                    recv = bcast_rx.recv() => {
+                        match recv {
+                            Ok(msg) => {
+                                if tx.send(Ok(Event::default().data(msg))).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                if tx
+                                    .send(Ok(Event::default()
+                                        .data(json!({ "type": "resync" }).to_string())))
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
                     }
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if tx
-                        .send(Ok(Event::default()
-                            .data(json!({ "type": "resync" }).to_string())))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(broadcast::error::RecvError::Closed) => break,
             }
-        }
-    });
+        });
+    }
 
     let stream = UnboundedReceiverStream::new(rx);
     let mut resp = Sse::new(stream)
@@ -1579,9 +1914,9 @@ async fn studio_models_catalog(State(state): State<Arc<AppState>>) -> Response {
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let active_name = {
-        let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.model.is_some() {
-            slot.name.clone()
+        let snap = state.snapshot_active();
+        if snap.loaded {
+            snap.name
         } else {
             String::new()
         }
@@ -1750,14 +2085,20 @@ async fn studio_delete_model(
             .into_response();
     };
 
-    // Descarrega o modelo da GPU se ele estiver ativo antes de remover os arquivos mmap do disco
+    // Descarrega o modelo da GPU se ele estiver ativo antes de remover os arquivos mmap do disco (sem bloquear Tokio)
     {
-        let mut slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.name == clean_name {
-            slot.model = None;
-            slot.name.clear();
-            eprintln!("[wmap-hub] Modelo '{}' descarregado da VRAM para exclusão.", clean_name);
-        }
+        let st_unload = Arc::clone(&state);
+        let target_name = clean_name.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut slot = st_unload.active.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.name == target_name {
+                slot.model = None;
+                slot.name.clear();
+                st_unload.refresh_active_snapshot(&slot);
+                eprintln!("[wmap-hub] Modelo '{}' descarregado da VRAM para exclusão.", target_name);
+            }
+        })
+        .await;
     }
 
     if let Err(e) = safe_delete_model_path(&state.cfg.models_dir, &path) {
@@ -1880,12 +2221,19 @@ async fn studio_update_apply(State(state): State<Arc<AppState>>) -> Response {
 
 // ---------- WMap Studio: Gerenciador de MCPs (~/.config/wmap/mcp.json) ----------
 
-async fn studio_list_mcps() -> Response {
+async fn studio_list_mcps(State(state): State<Arc<AppState>>) -> Response {
+    let pool_status = state
+        .mcp_pool
+        .try_lock()
+        .map(|p| p.status_json())
+        .unwrap_or_else(|_| json!({ "warm": true, "busy": true }));
     match list_mcp_servers() {
         Ok((path, servers)) => Json(json!({
             "config_path": path.display().to_string(),
             "servers": servers,
             "templates": mcp_templates(),
+            "pool": pool_status,
+            "auto_optimize": true,
         }))
         .into_response(),
         Err(e) => (
@@ -1896,16 +2244,35 @@ async fn studio_list_mcps() -> Response {
     }
 }
 
-async fn studio_upsert_mcp(body: Bytes) -> Response {
+async fn studio_upsert_mcp(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let entry: McpServerEntry = match parse_json_lenient(&body) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    match upsert_mcp_server(entry) {
-        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
-        Err(e) => (
+    let pool = Arc::clone(&state.mcp_pool);
+    match tokio::task::spawn_blocking(move || {
+        let res = upsert_mcp_server(entry)?;
+        if let Ok(mut p) = pool.lock() {
+            p.invalidate();
+        }
+        Ok::<_, anyhow::Error>(res)
+    })
+    .await
+    {
+        Ok(Ok((servers, optimizations))) => Json(json!({
+            "ok": true,
+            "servers": servers,
+            "optimizations": optimizations,
+        }))
+        .into_response(),
+        Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao salvar MCP: {}", e) })),
         )
             .into_response(),
     }
@@ -1916,13 +2283,25 @@ struct ToggleMcpReq {
     disabled: bool,
 }
 
-async fn studio_toggle_mcp(AxumPath(name): AxumPath<String>, body: Bytes) -> Response {
+async fn studio_toggle_mcp(
+    State(state): State<Arc<AppState>>,
+    AxumPath(name): AxumPath<String>,
+    body: Bytes,
+) -> Response {
     let req: ToggleMcpReq = match parse_json_lenient(&body) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
     match set_mcp_server_disabled(&name, req.disabled) {
-        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
+        Ok(servers) => {
+            let pool = Arc::clone(&state.mcp_pool);
+            tokio::task::spawn_blocking(move || {
+                if let Ok(mut p) = pool.lock() {
+                    p.invalidate();
+                }
+            });
+            Json(json!({ "ok": true, "servers": servers })).into_response()
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": e.to_string() })),
@@ -1931,9 +2310,20 @@ async fn studio_toggle_mcp(AxumPath(name): AxumPath<String>, body: Bytes) -> Res
     }
 }
 
-async fn studio_delete_mcp(AxumPath(name): AxumPath<String>) -> Response {
+async fn studio_delete_mcp(
+    State(state): State<Arc<AppState>>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
     match delete_mcp_server(&name) {
-        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
+        Ok(servers) => {
+            let pool = Arc::clone(&state.mcp_pool);
+            tokio::task::spawn_blocking(move || {
+                if let Ok(mut p) = pool.lock() {
+                    p.invalidate();
+                }
+            });
+            Json(json!({ "ok": true, "servers": servers })).into_response()
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": e.to_string() })),
@@ -1947,16 +2337,70 @@ struct ImportMcpReq {
     raw_json: String,
 }
 
-async fn studio_import_mcp_json(body: Bytes) -> Response {
+async fn studio_import_mcp_json(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let req: ImportMcpReq = match parse_json_lenient(&body) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
-    match import_mcp_json(&req.raw_json) {
-        Ok(servers) => Json(json!({ "ok": true, "servers": servers })).into_response(),
-        Err(e) => (
+    let pool = Arc::clone(&state.mcp_pool);
+    match tokio::task::spawn_blocking(move || {
+        let servers = import_mcp_json(&req.raw_json)?;
+        if let Ok(mut p) = pool.lock() {
+            p.invalidate();
+        }
+        Ok::<_, anyhow::Error>(servers)
+    })
+    .await
+    {
+        Ok(Ok(servers)) => Json(json!({
+            "ok": true,
+            "servers": servers,
+            "optimized": true,
+        }))
+        .into_response(),
+        Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao importar MCPs: {}", e) })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_optimize_mcps(State(state): State<Arc<AppState>>) -> Response {
+    let pool = Arc::clone(&state.mcp_pool);
+    match tokio::task::spawn_blocking(move || {
+        let (servers, report) = optimize_all_mcp_servers()?;
+        let pool_status = {
+            let mut p = pool.lock().unwrap_or_else(|e| e.into_inner());
+            p.invalidate();
+            let cfg_path = default_mcp_config_path();
+            let _ = p.ensure_loaded(&cfg_path);
+            p.status_json()
+        };
+        Ok::<_, anyhow::Error>((servers, report, pool_status))
+    })
+    .await
+    {
+        Ok(Ok((servers, report, pool_status))) => Json(json!({
+            "ok": true,
+            "servers": servers,
+            "report": report,
+            "pool": pool_status,
+        }))
+        .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha ao otimizar MCPs: {}", e) })),
         )
             .into_response(),
     }
@@ -2030,6 +2474,7 @@ async fn studio_agent_run(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         base_url,
         state.cfg.api_key.clone(),
         Some(Arc::clone(&state.browser)),
+        Some(Arc::clone(&state.mcp_pool)),
         req,
         Some(Arc::clone(&state.db)),
     );
@@ -2463,6 +2908,122 @@ struct CompactReq {
     focus: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    stream: bool,
+}
+
+fn build_compaction_result_json(
+    state: &AppState,
+    conversation_id: &str,
+    src_hash: &str,
+    effective_focus: &str,
+    auto_focus: bool,
+    summary: String,
+    msg_count: usize,
+    orig_tokens: usize,
+) -> Value {
+    match state
+        .context_cache
+        .put_compaction(conversation_id, src_hash, &summary, msg_count, orig_tokens)
+    {
+        Ok(rec) => json!({
+            "done": true,
+            "ok": true,
+            "cache_hit": false,
+            "focus": effective_focus,
+            "auto_focus": auto_focus,
+            "summary": rec.summary,
+            "original_messages": rec.original_messages,
+            "original_tokens_est": rec.original_tokens_est,
+            "compacted_tokens_est": rec.compacted_tokens_est,
+            "tokens_saved": rec.tokens_saved,
+        }),
+        Err(e) => json!({
+            "done": true,
+            "ok": true,
+            "cache_hit": false,
+            "focus": effective_focus,
+            "auto_focus": auto_focus,
+            "summary": summary,
+            "original_messages": msg_count,
+            "original_tokens_est": orig_tokens,
+            "compacted_tokens_est": estimate_tokens(&summary),
+            "tokens_saved": orig_tokens.saturating_sub(estimate_tokens(&summary)),
+            "warn": e.to_string(),
+        }),
+    }
+}
+
+fn run_compaction_inference_blocking(
+    state: &AppState,
+    req_model: Option<&str>,
+    messages: &[ChatMessage],
+    cancel: Option<&AtomicBool>,
+    prefill_prog: Option<&wmap_model::PrefillProgress>,
+    gen_tokens_counter: Option<&AtomicUsize>,
+) -> std::result::Result<String, (StatusCode, String)> {
+    let mut slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
+    let (model, _mname) = match state.ensure_model_loaded(&mut slot, req_model) {
+        Ok(pair) => pair,
+        Err(_) if req_model.is_some() => state
+            .ensure_model_loaded(&mut slot, None)
+            .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?,
+        Err(e) => return Err((StatusCode::BAD_REQUEST, e.to_string())),
+    };
+    model
+        .bind_current_thread()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (prompt, started_think) = format_chat_prompt(model.family(), messages, None, false, false);
+    let (prompt_ids, vis_embeds, img_grids) = encode_prompt_and_images(model, &prompt, &[])
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
+    check_context_limit(prompt_ids.len(), model.max_seq())?;
+    let ve = if vis_embeds.is_empty() {
+        None
+    } else {
+        Some(vis_embeds.as_slice())
+    };
+    let mut sampling = SamplingParams::greedy();
+    sampling.temperature = 0.1;
+    let gen = model
+        .generate_controlled_with_progress(
+            &prompt_ids,
+            ve,
+            &img_grids,
+            512,
+            true,
+            state.cfg.spec_k,
+            &sampling,
+            cancel,
+            prefill_prog,
+            |_tid| {
+                if let Some(cnt) = gen_tokens_counter {
+                    cnt.fetch_add(1, Ordering::Relaxed);
+                }
+                true
+            },
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    state
+        .metrics
+        .tokens_generated_total
+        .fetch_add(gen.generated_ids.len() as u64, Ordering::Relaxed);
+    let raw = model
+        .tokenizer()
+        .decode(&gen.generated_ids, false)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let (thinking, body_text) = split_thinking(&raw, started_think);
+    let summary = if !body_text.trim().is_empty() {
+        body_text.trim().to_string()
+    } else {
+        thinking.trim().to_string()
+    };
+    if summary.is_empty() {
+        return Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "O modelo retornou um resumo vazio.".to_string(),
+        ));
+    }
+    Ok(summary)
 }
 
 async fn studio_cache_compact(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
@@ -2486,16 +3047,38 @@ async fn studio_cache_compact(State(state): State<Arc<AppState>>, body: Bytes) -
         }
         transcript.push_str(&format!("[{}]: {}\n\n", role, content.chars().take(2400).collect::<String>()));
     }
-    let focus_str = req.focus.as_deref().unwrap_or("").trim();
-    let source_key = format!("{}||{}", focus_str, transcript);
+    if transcript.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Nenhuma mensagem com texto disponível para compactar." })),
+        )
+            .into_response();
+    }
+    let explicit_focus = req.focus.as_deref().unwrap_or("").trim();
+    let (effective_focus, auto_focus) = if explicit_focus.is_empty() {
+        (crate::context_cache::infer_auto_compaction_focus(&req.messages), true)
+    } else {
+        (explicit_focus.to_string(), false)
+    };
+    let source_key = format!("{}||{}", effective_focus, transcript);
     let src_hash = hash_text(&source_key);
     let orig_tokens = estimate_tokens(&transcript);
 
     // 1. Tenta cache instantâneo por SHA-256 (0 ms na GPU!)
-    if let Ok(Some(cached)) = state.context_cache.get_compaction(&req.conversation_id, &src_hash) {
+    let st_cache = Arc::clone(&state);
+    let cid_cache = req.conversation_id.clone();
+    let hash_cache = src_hash.clone();
+    if let Ok(Ok(Some(cached))) = tokio::task::spawn_blocking(move || {
+        st_cache.context_cache.get_compaction(&cid_cache, &hash_cache)
+    })
+    .await
+    {
         return Json(json!({
+            "done": true,
             "ok": true,
             "cache_hit": true,
+            "focus": effective_focus,
+            "auto_focus": auto_focus,
             "summary": cached.summary,
             "original_messages": cached.original_messages,
             "original_tokens_est": cached.original_tokens_est,
@@ -2505,115 +3088,188 @@ async fn studio_cache_compact(State(state): State<Arc<AppState>>, body: Bytes) -
         .into_response();
     }
 
-    // 2. Gera resumo compacto via /v1/chat/completions local
-    let host = if state.cfg.host == "0.0.0.0" || state.cfg.host == "::" {
-        "127.0.0.1"
-    } else {
-        state.cfg.host.as_str()
+    // 2. Gera resumo compacto diretamente no motor local em processo (sem loopback HTTP)
+    let guard = match acquire_queue_slot(&state) {
+        Ok(g) => g,
+        Err(resp) => return resp,
     };
-    let url = format!("http://{}:{}/v1/chat/completions", host, state.cfg.port);
+
     let mut prompt = "Compacte a conversa abaixo em um resumo estruturado e denso em português (máximo 250 palavras), preservando: 1) objetivo principal; 2) decisões técnicas tomadas; 3) arquivos/código/comandos relevantes; 4) próximos passos pendentes.".to_string();
-    if !focus_str.is_empty() {
-        prompt.push_str(&format!(" Dê prioridade especial ao foco: {}.", focus_str));
+    if auto_focus {
+        prompt.push_str(&format!(
+            " Foco detectado automaticamente a partir do contexto: {}. Priorize esse foco e mantenha os fatos essenciais para continuar exatamente de onde paramos.",
+            effective_focus
+        ));
+    } else {
+        prompt.push_str(&format!(" Dê prioridade especial ao foco indicado pelo usuário: {}.", effective_focus));
     }
     prompt.push_str("\n\n--- CONVERSA ---\n");
     prompt.push_str(&transcript.chars().take(18_000).collect::<String>());
 
-    let mut payload = json!({
-        "messages": [
-            {"role": "system", "content": "Você é um especialista em compactação de contexto técnico. Responda apenas com o resumo estruturado em Markdown limpo."},
-            {"role": "user", "content": prompt}
-        ],
-        "stream": false,
-        "temperature": 0.1,
-        "max_tokens": 900,
-        "enable_thinking": false
-    });
-    if let Some(m) = req.model.as_deref().filter(|s| !s.trim().is_empty()) {
-        payload["model"] = json!(m);
+    let chat_msgs = vec![
+        ChatMessage {
+            role: "system".to_string(),
+            content: Some(Value::String(
+                "Você é um especialista em compactação de contexto técnico. Responda apenas com o resumo estruturado em Markdown limpo.".to_string(),
+            )),
+            images: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            reasoning_content: None,
+            reasoning: None,
+            thinking: None,
+        },
+        ChatMessage {
+            role: "user".to_string(),
+            content: Some(Value::String(prompt)),
+            images: None,
+            tool_calls: None,
+            tool_call_id: None,
+            name: None,
+            reasoning_content: None,
+            reasoning: None,
+            thinking: None,
+        },
+    ];
+    let req_model = req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let msg_count = req.messages.len();
+    let conversation_id = req.conversation_id;
+
+    if req.stream {
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let prefill_prog = Arc::new(wmap_model::PrefillProgress::default());
+        let gen_tokens = Arc::new(AtomicUsize::new(0));
+
+        // Emite frame inicial imediatamente para evitar timeout de proxy/Cloudflare (524)
+        let _ = tx.send(
+            json!({
+                "done": false,
+                "phase": "starting",
+                "focus": effective_focus,
+                "auto_focus": auto_focus,
+            })
+            .to_string()
+                + "\n",
+        );
+
+        let ka_tx = tx.clone();
+        let ka_fin = Arc::clone(&finished);
+        let ka_cancel = Arc::clone(&cancel);
+        let ka_prog = Arc::clone(&prefill_prog);
+        let ka_gen = Arc::clone(&gen_tokens);
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(1200));
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                if ka_fin.load(Ordering::Relaxed) || ka_cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                let toks = ka_gen.load(Ordering::Relaxed);
+                let line = if toks > 0 {
+                    json!({ "done": false, "phase": "generating", "tokens": toks }).to_string() + "\n"
+                } else {
+                    let p_done = ka_prog.done.load(Ordering::Relaxed);
+                    let p_total = ka_prog.total.load(Ordering::Relaxed);
+                    json!({ "done": false, "phase": "prefill", "prefill_done": p_done, "prefill_total": p_total }).to_string() + "\n"
+                };
+                if ka_tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let st_bg = Arc::clone(&state);
+        let cancel_bg = Arc::clone(&cancel);
+        let fin_bg = Arc::clone(&finished);
+        let prog_bg = Arc::clone(&prefill_prog);
+        let gen_bg = Arc::clone(&gen_tokens);
+        tokio::task::spawn_blocking(move || {
+            let _g = guard;
+            let res = run_compaction_inference_blocking(
+                &st_bg,
+                req_model.as_deref(),
+                &chat_msgs,
+                Some(&cancel_bg),
+                Some(&prog_bg),
+                Some(&gen_bg),
+            );
+            fin_bg.store(true, Ordering::Relaxed);
+            match res {
+                Ok(summary) => {
+                    let payload = build_compaction_result_json(
+                        &st_bg,
+                        &conversation_id,
+                        &src_hash,
+                        &effective_focus,
+                        auto_focus,
+                        summary,
+                        msg_count,
+                        orig_tokens,
+                    );
+                    let _ = tx.send(payload.to_string() + "\n");
+                }
+                Err((_code, msg)) => {
+                    let _ = tx.send(json!({ "done": true, "error": msg }).to_string() + "\n");
+                }
+            }
+        });
+
+        let stream = CancelOnDropStreamGlobal {
+            inner: UnboundedReceiverStream::new(rx),
+            cancel,
+            finished,
+            state: Arc::clone(&state),
+        };
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-cache")
+            .header("x-accel-buffering", "no")
+            .body(axum::body::Body::from_stream(stream))
+            .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     }
 
-    let mut cb = reqwest::Client::builder().timeout(std::time::Duration::from_secs(180));
-    if let Some(key) = state.cfg.api_key.as_deref().filter(|k| !k.is_empty()) {
-        let mut hdrs = reqwest::header::HeaderMap::new();
-        if let Ok(v) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", key)) {
-            hdrs.insert(reqwest::header::AUTHORIZATION, v);
-        }
-        cb = cb.default_headers(hdrs);
-    }
-    let client = match cb.build() {
-        Ok(c) => c,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": e.to_string() })),
-            )
-                .into_response()
-        }
-    };
+    let st_bg = Arc::clone(&state);
+    let res = tokio::task::spawn_blocking(move || {
+        let _g = guard;
+        let summary = run_compaction_inference_blocking(
+            &st_bg,
+            req_model.as_deref(),
+            &chat_msgs,
+            None,
+            None,
+            None,
+        )?;
+        Ok::<Value, (StatusCode, String)>(build_compaction_result_json(
+            &st_bg,
+            &conversation_id,
+            &src_hash,
+            &effective_focus,
+            auto_focus,
+            summary,
+            msg_count,
+            orig_tokens,
+        ))
+    })
+    .await;
 
-    let resp = match client.post(&url).json(&payload).send().await {
-        Ok(r) => r,
-        Err(e) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({ "error": format!("Falha ao chamar motor local para compactação: {}", e) })),
-            )
-                .into_response()
-        }
-    };
-    let val: Value = match resp.json().await {
-        Ok(v) => v,
-        Err(e) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({ "error": format!("Resposta inválida na compactação: {}", e) })),
-            )
-                .into_response()
-        }
-    };
-    let summary = val
-        .pointer("/choices/0/message/content")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if summary.is_empty() {
-        return (
+    match res {
+        Ok(Ok(val)) => Json(val).into_response(),
+        Ok(Err((code, msg))) => (code, Json(json!({ "error": msg }))).into_response(),
+        Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": "O modelo retornou um resumo vazio." })),
+            Json(json!({ "error": format!("Falha interna na compactação: {}", e) })),
         )
-            .into_response();
-    }
-
-    match state.context_cache.put_compaction(
-        &req.conversation_id,
-        &src_hash,
-        &summary,
-        req.messages.len(),
-        orig_tokens,
-    ) {
-        Ok(rec) => Json(json!({
-            "ok": true,
-            "cache_hit": false,
-            "summary": rec.summary,
-            "original_messages": rec.original_messages,
-            "original_tokens_est": rec.original_tokens_est,
-            "compacted_tokens_est": rec.compacted_tokens_est,
-            "tokens_saved": rec.tokens_saved,
-        }))
-        .into_response(),
-        Err(e) => Json(json!({
-            "ok": true,
-            "cache_hit": false,
-            "summary": summary,
-            "original_messages": req.messages.len(),
-            "original_tokens_est": orig_tokens,
-            "compacted_tokens_est": estimate_tokens(&summary),
-            "tokens_saved": orig_tokens.saturating_sub(estimate_tokens(&summary)),
-            "warn": e.to_string(),
-        }))
-        .into_response(),
+            .into_response(),
     }
 }
 
@@ -2684,17 +3340,24 @@ struct FileReadReq {
     max_chars: Option<usize>,
 }
 
-async fn studio_files_read(body: Bytes) -> Response {
+async fn studio_files_read(headers: HeaderMap, body: Bytes) -> Response {
     let req: FileReadReq = match parse_json_lenient(&body) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
     let cwd = resolve_studio_cwd(req.cwd.as_deref());
-    let max_c = req.max_chars.unwrap_or(12_000);
-    match read_workspace_file_snippet(&cwd, &req.path, max_c) {
-        Ok(v) => Json(v).into_response(),
-        Err(e) => (
+    let max_c = req.max_chars.unwrap_or(6_000).clamp(512, 24_000);
+    let path = req.path;
+    match tokio::task::spawn_blocking(move || read_workspace_file_snippet(&cwd, &path, max_c)).await
+    {
+        Ok(Ok(v)) => json_response_maybe_gzip(&headers, &v),
+        Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
@@ -2895,6 +3558,7 @@ fn spawn_scheduled_task_execution(state: Arc<AppState>, task: ScheduledTask) -> 
         base_url,
         state.cfg.api_key.clone(),
         Some(Arc::clone(&state.browser)),
+        Some(Arc::clone(&state.mcp_pool)),
         StartAgentRunReq {
             prompt: task.prompt.clone(),
             model: task.model.clone(),
@@ -2906,11 +3570,13 @@ fn spawn_scheduled_task_execution(state: Arc<AppState>, task: ScheduledTask) -> 
             max_steps: Some(12),
             session_id: Some(format!("sched_{}", task.id)),
             history: Vec::new(),
+            ..Default::default()
         },
         Some(Arc::clone(&state.db)),
     );
     let st = Arc::clone(&state);
     let tid = task.id.clone();
+    let tname = task.name.clone();
     let rid = run_id.clone();
     tokio::spawn(async move {
         let mut after = 0usize;
@@ -2938,6 +3604,13 @@ fn spawn_scheduled_task_execution(state: Arc<AppState>, task: ScheduledTask) -> 
             let status = poll["status"].as_str().unwrap_or("running");
             if matches!(status, "done" | "error" | "stopped") {
                 mark_schedule_result(&tid, if status == "done" { "ok" } else { "error" }, &final_text);
+                let preview: String = final_text.chars().take(160).collect();
+                st.broadcast_notification(
+                    &format!("Agendamento concluído: {}", tname),
+                    if preview.is_empty() { "Execução finalizada." } else { &preview },
+                    &format!("sched_{}", tid),
+                    None,
+                );
                 return;
             }
         }
@@ -3254,11 +3927,738 @@ async fn studio_agent_audit(
     }
 }
 
-async fn metrics_handler(State(state): State<Arc<AppState>>) -> Response {
-    let mm = {
-        let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-        slot.model.as_ref().map(|m| m.metrics_snapshot()).unwrap_or_default()
+// ---------- WMap Studio v2.3.0: Questions, Artifacts, Docs, FTS5 Search, PTY, Review, Workflows, Hooks, Bundles ----------
+
+#[derive(Deserialize)]
+struct AgentQuestionAnswerReq {
+    question_id: String,
+    answers: Value,
+}
+
+async fn studio_agent_answer_question(
+    State(state): State<Arc<AppState>>,
+    AxumPath(run_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let req: AgentQuestionAnswerReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
     };
+    match state
+        .agent
+        .answer_question(&run_id, &req.question_id, req.answers)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ArtifactFeedbackReq {
+    artifact_id: String,
+    approved: bool,
+    #[serde(default)]
+    comment: Option<String>,
+}
+
+async fn studio_agent_artifact_feedback(
+    State(state): State<Arc<AppState>>,
+    AxumPath(run_id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let req: ArtifactFeedbackReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match state
+        .agent
+        .respond_artifact_feedback(&run_id, &req.artifact_id, req.approved, req.comment)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ArtifactsQuery {
+    #[serde(default)]
+    conv_id: Option<String>,
+}
+
+async fn studio_list_artifacts(Query(q): Query<ArtifactsQuery>) -> Response {
+    let conv_id = q.conv_id.unwrap_or_else(|| "*".to_string());
+    match tokio::task::spawn_blocking(move || list_artifacts(&conv_id)).await {
+        Ok(artifacts) => Json(json!({ "artifacts": artifacts })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SaveArtifactReq {
+    #[serde(default)]
+    conv_id: String,
+    title: String,
+    #[serde(default = "default_artifact_kind")]
+    kind: String,
+    content: String,
+    #[serde(default)]
+    artifact_id: Option<String>,
+}
+
+fn default_artifact_kind() -> String {
+    "report".to_string()
+}
+
+async fn studio_save_artifact(body: Bytes) -> Response {
+    let req: SaveArtifactReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let conv_id = if req.conv_id.trim().is_empty() {
+        "global".to_string()
+    } else {
+        req.conv_id
+    };
+    match tokio::task::spawn_blocking(move || {
+        save_artifact(
+            &conv_id,
+            &req.title,
+            &req.kind,
+            &req.content,
+            req.artifact_id.as_deref(),
+        )
+    })
+    .await
+    {
+        Ok(Ok(doc)) => Json(doc).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_get_artifact(AxumPath((conv_id, artifact_id)): AxumPath<(String, String)>) -> Response {
+    match tokio::task::spawn_blocking(move || read_artifact(&conv_id, &artifact_id)).await {
+        Ok(Ok(doc)) => Json(doc).into_response(),
+        Ok(Err(e)) => (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_delete_artifact(
+    AxumPath((conv_id, artifact_id)): AxumPath<(String, String)>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || delete_artifact(&conv_id, &artifact_id)).await {
+        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ArtifactDiffQuery {
+    from: u32,
+    to: u32,
+}
+
+async fn studio_diff_artifact(
+    AxumPath((conv_id, artifact_id)): AxumPath<(String, String)>,
+    Query(q): Query<ArtifactDiffQuery>,
+) -> Response {
+    match tokio::task::spawn_blocking(move || {
+        diff_artifact_versions(&conv_id, &artifact_id, q.from, q.to)
+    })
+    .await
+    {
+        Ok(Ok(diff)) => Json(json!({ "diff": diff })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ExtractDocumentReq {
+    filename: String,
+    content_base64: String,
+}
+
+async fn studio_extract_document(body: Bytes) -> Response {
+    let req: ExtractDocumentReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let b64_clean = req
+        .content_base64
+        .split_once(";base64,")
+        .map(|(_, rhs)| rhs)
+        .unwrap_or(req.content_base64.as_str())
+        .trim();
+    let bytes = match base64::engine::general_purpose::STANDARD.decode(b64_clean) {
+        Ok(b) => b,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Base64 inválido: {}", e) })),
+            )
+                .into_response();
+        }
+    };
+    let filename = req.filename;
+    match tokio::task::spawn_blocking(move || extract_uploaded_document_text(&filename, &bytes))
+        .await
+    {
+        Ok(Ok(doc)) => Json(doc).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ConversationSearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn studio_search_conversations(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<ConversationSearchQuery>,
+) -> Response {
+    let db = Arc::clone(&state.db);
+    let query = q.q;
+    let limit = q.limit.unwrap_or(30).clamp(1, 100);
+    match tokio::task::spawn_blocking(move || db.search_messages_fts(&query, limit)).await {
+        Ok(Ok(hits)) => Json(json!({ "hits": hits })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_update_conversation_meta(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let patch: ConversationMetaUpdate = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let client_id = headers
+        .get("x-wmap-client-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let db = Arc::clone(&state.db);
+    let id_for_db = id.clone();
+    match tokio::task::spawn_blocking(move || db.update_conversation_meta(&id_for_db, patch)).await {
+        Ok(Ok(updated)) => {
+            if updated {
+                state.broadcast_sync_event(json!({
+                    "type": "conversation_updated",
+                    "id": id,
+                    "client_id": client_id,
+                }));
+                Json(json!({ "ok": true, "id": id })).into_response()
+            } else {
+                (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": "Conversa não encontrada." })),
+                )
+                    .into_response()
+            }
+        }
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ExportConvQuery {
+    #[serde(default)]
+    format: Option<String>,
+}
+
+async fn studio_export_conversation(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<ExportConvQuery>,
+) -> Response {
+    let fmt = q.format.unwrap_or_else(|| "md".to_string()).to_lowercase();
+    let db = Arc::clone(&state.db);
+    let is_json = fmt == "json";
+    match tokio::task::spawn_blocking(move || {
+        if is_json {
+            db.export_conversation_json(&id)
+        } else {
+            db.export_conversation_markdown(&id)
+        }
+    })
+    .await
+    {
+        Ok(Ok(Some((filename, content)))) => {
+            let ct = if is_json {
+                "application/json; charset=utf-8"
+            } else {
+                "text/markdown; charset=utf-8"
+            };
+            let mut resp = Response::new(axum::body::Body::from(content));
+            let h = resp.headers_mut();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+            if let Ok(disp) = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", filename.replace('"', ""))) {
+                h.insert(header::CONTENT_DISPOSITION, disp);
+            }
+            resp
+        }
+        Ok(Ok(None)) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Conversa não encontrada." })),
+        )
+            .into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkspaceFileWriteReq {
+    #[serde(default)]
+    cwd: Option<String>,
+    path: String,
+    content: String,
+}
+
+async fn studio_files_write(body: Bytes) -> Response {
+    let req: WorkspaceFileWriteReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let cwd = resolve_studio_cwd(req.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || {
+        let cp = CheckpointManager::new();
+        write_workspace_file(&cwd_str, &req.path, &req.content, Some(&cp))
+    })
+    .await
+    {
+        Ok(Ok(val)) => Json(val).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WorkspaceGrepQuery {
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn studio_files_grep(Query(q): Query<WorkspaceGrepQuery>) -> Response {
+    let cwd = resolve_studio_cwd(q.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    let query = q.q;
+    let limit = q.limit.unwrap_or(100).clamp(1, 300);
+    match tokio::task::spawn_blocking(move || search_workspace_content(&cwd_str, &query, limit))
+        .await
+    {
+        Ok(Ok(hits)) => Json(json!({ "hits": hits })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_git_review(Query(q): Query<ExplorerTreeQuery>) -> Response {
+    let cwd = resolve_studio_cwd(q.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || git_workspace_review(&cwd_str)).await {
+        Ok(Ok(summary)) => Json(summary).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct GitHunkReq {
+    #[serde(default)]
+    cwd: Option<String>,
+    file: String,
+    hunk_index: usize,
+    action: String,
+}
+
+async fn studio_git_hunk(body: Bytes) -> Response {
+    let req: GitHunkReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let cwd = resolve_studio_cwd(req.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || {
+        git_apply_hunk(&cwd_str, &req.file, req.hunk_index, &req.action)
+    })
+    .await
+    {
+        Ok(Ok(message)) => Json(json!({ "ok": true, "message": message })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct GitRevertFileReq {
+    #[serde(default)]
+    cwd: Option<String>,
+    file: String,
+}
+
+async fn studio_git_revert_file(body: Bytes) -> Response {
+    let req: GitRevertFileReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let cwd = resolve_studio_cwd(req.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || git_revert_file(&cwd_str, &req.file)).await {
+        Ok(Ok(message)) => Json(json!({ "ok": true, "message": message })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PtyCreateReq {
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    cols: Option<u16>,
+    #[serde(default)]
+    rows: Option<u16>,
+}
+
+async fn studio_pty_create(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let req: PtyCreateReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let cwd = resolve_studio_cwd(req.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    let cols = req.cols.unwrap_or(100).clamp(20, 400);
+    let rows = req.rows.unwrap_or(28).clamp(5, 200);
+    match state.pty.create_session(&cwd_str, cols, rows) {
+        Ok(info) => Json(info).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn studio_pty_list(State(state): State<Arc<AppState>>) -> Response {
+    Json(json!({ "sessions": state.pty.list_sessions() })).into_response()
+}
+
+async fn studio_pty_kill(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.pty.kill_session(&id) {
+        Ok(killed) => Json(json!({ "ok": killed })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn studio_pty_ws(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let (scrollback, rx) = match state.pty.get_scrollback_and_subscribe(&id) {
+        Ok(v) => v,
+        Err(e) => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response();
+        }
+    };
+    ws.on_upgrade(move |socket| handle_pty_ws_socket(socket, state, id, scrollback, rx))
+}
+
+async fn handle_pty_ws_socket(
+    socket: WebSocket,
+    state: Arc<AppState>,
+    id: String,
+    scrollback: String,
+    mut rx: broadcast::Receiver<String>,
+) {
+    let (mut sender, mut receiver) = socket.split();
+    if !scrollback.is_empty() {
+        let init_msg = json!({ "type": "output", "data": scrollback }).to_string();
+        if sender.send(WsMessage::Text(init_msg)).await.is_err() {
+            return;
+        }
+    }
+
+    let send_task = tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(chunk) => {
+                    let msg = json!({ "type": "output", "data": chunk }).to_string();
+                    if sender.send(WsMessage::Text(msg)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    while let Some(Ok(msg)) = receiver.next().await {
+        match msg {
+            WsMessage::Text(txt) => {
+                if let Ok(val) = serde_json::from_str::<Value>(&txt) {
+                    let kind = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                    if kind == "input" {
+                        if let Some(data) = val.get("data").and_then(|v| v.as_str()) {
+                            let _ = state.pty.write_input(&id, data.as_bytes());
+                        }
+                    } else if kind == "resize" {
+                        let cols = val.get("cols").and_then(|v| v.as_u64()).unwrap_or(100) as u16;
+                        let rows = val.get("rows").and_then(|v| v.as_u64()).unwrap_or(28) as u16;
+                        let _ = state.pty.resize(&id, cols.clamp(20, 400), rows.clamp(5, 200));
+                    }
+                } else {
+                    let _ = state.pty.write_input(&id, txt.as_bytes());
+                }
+            }
+            WsMessage::Binary(bin) => {
+                let _ = state.pty.write_input(&id, &bin);
+            }
+            WsMessage::Close(_) => break,
+            _ => {}
+        }
+    }
+    send_task.abort();
+}
+
+async fn studio_list_hooks() -> Response {
+    Json(json!({ "hooks": list_hooks() })).into_response()
+}
+
+async fn studio_upsert_hook(body: Bytes) -> Response {
+    let hook: StudioHook = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match upsert_hook(hook) {
+        Ok(saved) => Json(saved).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn studio_delete_hook(AxumPath(id): AxumPath<String>) -> Response {
+    match delete_hook(&id) {
+        Ok(deleted) => Json(json!({ "ok": deleted })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn studio_project_detected_rules(Query(q): Query<ExplorerTreeQuery>) -> Response {
+    let cwd = resolve_studio_cwd(q.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || detect_project_rules(&cwd_str)).await {
+        Ok(rules) => Json(json!({ "rules": rules })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_bundles_export() -> Response {
+    match tokio::task::spawn_blocking(export_customization_bundle).await {
+        Ok(Ok(bundle)) => Json(bundle).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct BundleImportReq {
+    bundle: CustomizationBundle,
+    #[serde(default)]
+    merge: Option<bool>,
+}
+
+async fn studio_bundles_import(body: Bytes) -> Response {
+    let req: BundleImportReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let merge = req.merge.unwrap_or(true);
+    match tokio::task::spawn_blocking(move || import_customization_bundle(req.bundle, merge)).await {
+        Ok(Ok(res)) => Json(json!({ "ok": true, "imported": res })).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_list_workflows(Query(q): Query<ExplorerTreeQuery>) -> Response {
+    let cwd = resolve_studio_cwd(q.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match tokio::task::spawn_blocking(move || {
+        let workflows = list_workflows(Some(&cwd_str));
+        let runs = list_workflow_runs(20);
+        json!({ "workflows": workflows, "runs": runs })
+    })
+    .await
+    {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_upsert_workflow(body: Bytes) -> Response {
+    let wf: WorkflowDefinition = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match upsert_workflow(wf) {
+        Ok(saved) => Json(saved).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn studio_delete_workflow(AxumPath(id): AxumPath<String>) -> Response {
+    match delete_workflow(&id) {
+        Ok(deleted) => Json(json!({ "ok": deleted })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct RunWorkflowReq {
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+async fn studio_run_workflow(
+    AxumPath(id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let req: RunWorkflowReq = if body.is_empty() {
+        RunWorkflowReq::default()
+    } else {
+        match parse_json_lenient(&body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        }
+    };
+    let cwd = resolve_studio_cwd(req.cwd.as_deref());
+    let cwd_str = cwd.to_string_lossy().to_string();
+    match run_workflow_shell_steps(&id, &cwd_str).await {
+        Ok(report) => Json(report).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct NotifyTestReq {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    body: Option<String>,
+}
+
+async fn studio_notify_test(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let req: NotifyTestReq = if body.is_empty() {
+        NotifyTestReq::default()
+    } else {
+        match parse_json_lenient(&body) {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        }
+    };
+    let title = req.title.unwrap_or_else(|| "WMap Studio".to_string());
+    let msg = req
+        .body
+        .unwrap_or_else(|| "Notificações ao vivo ativas neste navegador.".to_string());
+    state.broadcast_notification(&title, &msg, "wmap_test", None);
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn metrics_handler(State(state): State<Arc<AppState>>) -> Response {
+    let mm = state.snapshot_active().metrics;
     let body = format!(
         concat!(
             "# HELP wmap_requests_total Total de requisições de inferência aceitas\n",
@@ -3340,19 +4740,17 @@ async fn api_tags(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn api_ps(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(m) = &slot.model {
-        let size = m.vram_bytes();
-        let family = m.family();
+    let snap = state.snapshot_active();
+    if snap.loaded {
         Json(json!({
             "models": [{
-                "name": slot.name,
-                "model": slot.name,
-                "size": size,
-                "size_vram": size,
+                "name": snap.name,
+                "model": snap.name,
+                "size": snap.vram_bytes,
+                "size_vram": snap.vram_bytes,
                 "details": {
                     "format": "wmap-v1",
-                    "family": family,
+                    "family": snap.family,
                     "quantization_level": "BF16-lossless-WXE1"
                 }
             }]
@@ -3363,14 +4761,13 @@ async fn api_ps(State(state): State<Arc<AppState>>) -> Json<Value> {
 }
 
 async fn api_show(State(state): State<Arc<AppState>>) -> Json<Value> {
-    let slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
-    let has_vis = slot.model.as_ref().is_some_and(|m| m.has_vision());
+    let snap = state.snapshot_active();
     let mut caps = vec!["completion", "tools", "thinking"];
-    if has_vis {
+    if snap.has_vision {
         caps.push("vision");
     }
     Json(json!({
-        "model": slot.name,
+        "model": snap.name,
         "format": "wmap-v1",
         "quantization_level": "BF16-lossless-WXE1",
         "capabilities": caps
@@ -3473,11 +4870,16 @@ async fn api_generate(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
     let finished = Arc::new(AtomicBool::new(false));
     let cancel_bg = Arc::clone(&cancel);
     let finished_bg = Arc::clone(&finished);
+    let mut pending_guard = PendingCancelGuard::new(Arc::clone(&cancel), Arc::clone(&state));
     let st = Arc::clone(&state);
 
     tokio::task::spawn_blocking(move || {
         let _g = guard;
         let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        if cancel_bg.load(Ordering::Relaxed) {
+            finished_bg.store(true, Ordering::Relaxed);
+            return;
+        }
         let (model, mname) = match st.ensure_model_loaded(&mut slot, req_model.as_deref()) {
             Ok(v) => v,
             Err(e) => {
@@ -3501,10 +4903,70 @@ async fn api_generate(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
             return;
         }
         let _ = ready_tx.send(Ok(()));
+        // Envia chunk inicial imediato + keepalive a cada 10s durante prefill longo para evitar timeout HTTP/3 QUIC (Cloudflare)
+        let first_emitted = Arc::new(AtomicBool::new(false));
+        let keepalive_tx = tx.clone();
+        let keepalive_model = mname.clone();
+        let keepalive_first = Arc::clone(&first_emitted);
+        let keepalive_done = Arc::clone(&finished_bg);
+        let keepalive_cancel = Arc::clone(&cancel_bg);
+        let prefill_prog = Arc::new(wmap_model::PrefillProgress::default());
+        let keepalive_prog = Arc::clone(&prefill_prog);
+        let _ = tx.send(
+            json!({
+                "model": mname,
+                "response": "",
+                "done": false,
+                "prefill_done": 0,
+                "prefill_total": enc.get_ids().len(),
+                "prefix_cached": 0
+            })
+            .to_string()
+                + "\n",
+        );
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(800));
+            ticker.tick().await;
+            let mut last_sent = (usize::MAX, usize::MAX, usize::MAX);
+            let mut idle_ticks = 0u32;
+            loop {
+                ticker.tick().await;
+                if keepalive_first.load(Ordering::Relaxed)
+                    || keepalive_done.load(Ordering::Relaxed)
+                    || keepalive_cancel.load(Ordering::Relaxed)
+                {
+                    break;
+                }
+                let cur = (
+                    keepalive_prog.done.load(Ordering::Relaxed),
+                    keepalive_prog.total.load(Ordering::Relaxed),
+                    keepalive_prog.cached.load(Ordering::Relaxed),
+                );
+                idle_ticks += 1;
+                if cur == last_sent && idle_ticks < 10 {
+                    continue;
+                }
+                last_sent = cur;
+                idle_ticks = 0;
+                let ka = json!({
+                    "model": keepalive_model,
+                    "response": "",
+                    "done": false,
+                    "prefill_done": cur.0,
+                    "prefill_total": cur.1,
+                    "prefix_cached": cur.2
+                })
+                .to_string()
+                    + "\n";
+                if keepalive_tx.send(ka).is_err() {
+                    break;
+                }
+            }
+        });
 
         let mut acc_ids: Vec<u32> = Vec::new();
         let mut emitted_len = 0usize;
-        let res = model.generate_controlled(
+        let res = model.generate_controlled_with_progress(
             enc.get_ids(),
             None,
             &[],
@@ -3513,7 +4975,9 @@ async fn api_generate(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
             spec_k,
             &sampling,
             Some(&cancel_bg),
+            Some(&prefill_prog),
             |tid| {
+                first_emitted.store(true, Ordering::Relaxed);
                 acc_ids.push(tid);
                 if let Ok(cur) = model.tokenizer().decode(&acc_ids, true) {
                     let (trimmed, hit_stop) = trim_stop_sequences(&cur, &stops);
@@ -3566,21 +5030,37 @@ async fn api_generate(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
                 let _ = tx.send(done_line);
             }
         }
+        st.refresh_active_snapshot(&slot);
         finished_bg.store(true, Ordering::Relaxed);
     });
 
     match ready_rx.await {
         Ok(Ok(())) => {
+            pending_guard.disarm();
             let stream = CancelOnDropStreamGlobal {
                 inner: UnboundedReceiverStream::new(rx),
                 cancel,
                 finished,
                 state: Arc::clone(&state),
             };
-            axum::body::Body::from_stream(stream).into_response()
+            (
+                [
+                    (header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-cache, no-transform"),
+                    (header::HeaderName::from_static("x-accel-buffering"), "no"),
+                ],
+                axum::body::Body::from_stream(stream),
+            )
+                .into_response()
         }
-        Ok(Err((code, msg))) => (code, Json(json!({"error": {"message": msg}}))).into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar geração").into_response(),
+        Ok(Err((code, msg))) => {
+            pending_guard.disarm();
+            (code, Json(json!({"error": {"message": msg}}))).into_response()
+        }
+        Err(_) => {
+            pending_guard.disarm();
+            (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar geração").into_response()
+        }
     }
 }
 
@@ -3696,11 +5176,16 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let finished = Arc::new(AtomicBool::new(false));
     let cancel_bg = Arc::clone(&cancel);
     let finished_bg = Arc::clone(&finished);
+    let mut pending_guard = PendingCancelGuard::new(Arc::clone(&cancel), Arc::clone(&state));
     let st = Arc::clone(&state);
 
     tokio::task::spawn_blocking(move || {
         let _g = guard;
         let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        if cancel_bg.load(Ordering::Relaxed) {
+            finished_bg.store(true, Ordering::Relaxed);
+            return;
+        }
         let (model, mname) = match st.ensure_model_loaded(&mut slot, req_model.as_deref()) {
             Ok(v) => v,
             Err(e) => {
@@ -3726,6 +5211,66 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
             return;
         }
         let _ = ready_tx.send(Ok(()));
+        // Envia chunk inicial imediato + keepalive a cada 10s durante prefill longo para evitar timeout HTTP/3 QUIC (Cloudflare)
+        let first_emitted = Arc::new(AtomicBool::new(false));
+        let keepalive_tx = tx.clone();
+        let keepalive_model = mname.clone();
+        let keepalive_first = Arc::clone(&first_emitted);
+        let keepalive_done = Arc::clone(&finished_bg);
+        let keepalive_cancel = Arc::clone(&cancel_bg);
+        let _ = tx.send(
+            json!({
+                "model": mname,
+                "message": {"role": "assistant", "content": ""},
+                "done": false,
+                "prefill_done": 0,
+                "prefill_total": prompt_ids.len(),
+                "prefix_cached": 0
+            })
+            .to_string()
+                + "\n",
+        );
+        let prefill_prog = Arc::new(wmap_model::PrefillProgress::default());
+        let keepalive_prog = Arc::clone(&prefill_prog);
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(800));
+            ticker.tick().await;
+            let mut last_sent = (usize::MAX, usize::MAX, usize::MAX);
+            let mut idle_ticks = 0u32;
+            loop {
+                ticker.tick().await;
+                if keepalive_first.load(Ordering::Relaxed)
+                    || keepalive_done.load(Ordering::Relaxed)
+                    || keepalive_cancel.load(Ordering::Relaxed)
+                {
+                    break;
+                }
+                let cur = (
+                    keepalive_prog.done.load(Ordering::Relaxed),
+                    keepalive_prog.total.load(Ordering::Relaxed),
+                    keepalive_prog.cached.load(Ordering::Relaxed),
+                );
+                idle_ticks += 1;
+                if cur == last_sent && idle_ticks < 10 {
+                    continue;
+                }
+                last_sent = cur;
+                idle_ticks = 0;
+                let ka = json!({
+                    "model": keepalive_model,
+                    "message": {"role": "assistant", "content": ""},
+                    "done": false,
+                    "prefill_done": cur.0,
+                    "prefill_total": cur.1,
+                    "prefix_cached": cur.2
+                })
+                .to_string()
+                    + "\n";
+                if keepalive_tx.send(ka).is_err() {
+                    break;
+                }
+            }
+        });
 
         let ve = if vis_embeds.is_empty() {
             None
@@ -3737,7 +5282,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         let mut emitted_think_len = 0usize;
         let mut emitted_content_len = 0usize;
         let mut last_content_full = String::new();
-        let res = model.generate_controlled(
+        let res = model.generate_controlled_with_progress(
             &prompt_ids,
             ve,
             &img_grids,
@@ -3746,7 +5291,9 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
             spec_k,
             &sampling,
             Some(&cancel_bg),
+            Some(&prefill_prog),
             |tid| {
+                first_emitted.store(true, Ordering::Relaxed);
                 acc_ids.push(tid);
                 if let Ok(raw) = model.tokenizer().decode(&acc_ids, false) {
                     let (cur_think, cur_content_raw) = split_thinking(&raw, started_think);
@@ -3812,10 +5359,12 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 if !ollama_tcs.is_empty() {
                     msg["tool_calls"] = Value::Array(ollama_tcs);
                 }
+                let cached_toks = prefill_prog.cached.load(Ordering::Relaxed);
                 let done_line = json!({
                     "model": mname,
                     "message": msg,
                     "done": true,
+                    "prefix_cached": cached_toks,
                     "eval_count": gen.generated_ids.len(),
                     "eval_duration": (gen.decode_seconds * 1e9) as u64
                 })
@@ -3824,21 +5373,37 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 let _ = tx.send(done_line);
             }
         }
+        st.refresh_active_snapshot(&slot);
         finished_bg.store(true, Ordering::Relaxed);
     });
 
     match ready_rx.await {
         Ok(Ok(())) => {
+            pending_guard.disarm();
             let stream = CancelOnDropStreamGlobal {
                 inner: UnboundedReceiverStream::new(rx),
                 cancel,
                 finished,
                 state: Arc::clone(&state),
             };
-            axum::body::Body::from_stream(stream).into_response()
+            (
+                [
+                    (header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-cache, no-transform"),
+                    (header::HeaderName::from_static("x-accel-buffering"), "no"),
+                ],
+                axum::body::Body::from_stream(stream),
+            )
+                .into_response()
         }
-        Ok(Err((code, msg))) => (code, Json(json!({"error": {"message": msg}}))).into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar chat").into_response(),
+        Ok(Err((code, msg))) => {
+            pending_guard.disarm();
+            (code, Json(json!({"error": {"message": msg}}))).into_response()
+        }
+        Err(_) => {
+            pending_guard.disarm();
+            (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar chat").into_response()
+        }
     }
 }
 
@@ -4007,11 +5572,16 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
     let finished = Arc::new(AtomicBool::new(false));
     let cancel_bg = Arc::clone(&cancel);
     let finished_bg = Arc::clone(&finished);
+    let mut pending_guard = PendingCancelGuard::new(Arc::clone(&cancel), Arc::clone(&state));
     let st = Arc::clone(&state);
 
     tokio::task::spawn_blocking(move || {
         let _g = guard;
         let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        if cancel_bg.load(Ordering::Relaxed) {
+            finished_bg.store(true, Ordering::Relaxed);
+            return;
+        }
         let (model, mname) = match st.ensure_model_loaded(&mut slot, req_model.as_deref()) {
             Ok(v) => v,
             Err(e) => {
@@ -4201,11 +5771,13 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
             }
             let _ = tx.send(Event::default().data("[DONE]"));
         }
+        st.refresh_active_snapshot(&slot);
         finished_bg.store(true, Ordering::Relaxed);
     });
 
     match ready_rx.await {
         Ok(Ok(())) => {
+            pending_guard.disarm();
             let stream = CancelOnDropStreamGlobal {
                 inner: UnboundedReceiverStream::new(rx),
                 cancel,
@@ -4214,16 +5786,22 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
             };
             Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
         }
-        Ok(Err((code, msg))) => (
-            code,
-            Json(json!({"error": {"message": msg, "type": "invalid_request_error"}})),
-        )
-            .into_response(),
-        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar stream OpenAI").into_response(),
+        Ok(Err((code, msg))) => {
+            pending_guard.disarm();
+            (
+                code,
+                Json(json!({"error": {"message": msg, "type": "invalid_request_error"}})),
+            )
+                .into_response()
+        }
+        Err(_) => {
+            pending_guard.disarm();
+            (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar stream OpenAI").into_response()
+        }
     }
 }
 
-async fn shutdown_signal() {
+async fn shutdown_signal(shutdown_tx: watch::Sender<bool>) {
     let ctrl_c = async {
         let _ = tokio::signal::ctrl_c().await;
     };
@@ -4240,6 +5818,7 @@ async fn shutdown_signal() {
         _ = ctrl_c => { eprintln!("[wmap-server] Recebido SIGINT, encerrando graciosamente..."); }
         _ = terminate => { eprintln!("[wmap-server] Recebido SIGTERM, encerrando graciosamente..."); }
     }
+    let _ = shutdown_tx.send(true);
 }
 
 pub async fn serve_http(
@@ -4286,11 +5865,16 @@ pub async fn serve_http(
     let cache_path = default_context_cache_path();
     let context_cache = Arc::new(ContextCacheDb::open(&cache_path)?);
 
+    let initial_snapshot = ActiveModelSnapshot::from_slot(&active_slot, cfg.max_seq);
+
+    let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+
     let state = Arc::new(AppState {
         cfg,
         catalog: RwLock::new(cat_map),
         default_model: RwLock::new(default_model),
         active: Mutex::new(active_slot),
+        active_snapshot: RwLock::new(initial_snapshot),
         queue_sem: Arc::new(Semaphore::new(max_queue)),
         metrics: ServerMetrics {
             started_at: Instant::now(),
@@ -4306,10 +5890,13 @@ pub async fn serve_http(
         updater: Arc::new(UpdateManager::default()),
         agent: Arc::new(AgentRunManager::new()),
         browser: Arc::new(Mutex::new(BrowserController::new())),
+        mcp_pool: Arc::new(Mutex::new(McpPool::new())),
         remote: Arc::new(RemoteAccessManager::new()),
         bg_tasks: Arc::new(BackgroundTaskManager::new()),
+        pty: Arc::new(PtyManager::new()),
         swarm: Arc::new(SwarmManager::new()),
         sync_tx: broadcast::channel(256).0,
+        shutdown_tx: shutdown_tx.clone(),
     });
 
     // Scheduler de automações locais em background (verifica a cada 30s)
@@ -4336,6 +5923,43 @@ pub async fn serve_http(
         }
     }
 
+    // Pré-aquecimento automático do McpPool em background (2s após subir o servidor)
+    let mcp_warmup_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        let mut srx = mcp_warmup_state.shutdown_tx.subscribe();
+        tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+            _ = srx.changed() => {
+                if *srx.borrow() {
+                    return;
+                }
+            }
+        }
+        if *srx.borrow() {
+            return;
+        }
+        let pool = Arc::clone(&mcp_warmup_state.mcp_pool);
+        let _ = tokio::task::spawn_blocking(move || {
+            let Ok((cfg_path, servers)) = list_mcp_servers() else {
+                return;
+            };
+            let enabled_count = servers.iter().filter(|s| !s.disabled).count();
+            if enabled_count == 0 {
+                return;
+            }
+            if let Ok(mut guard) = pool.lock() {
+                let _ = guard.ensure_loaded(&cfg_path);
+                let st = guard.status_json();
+                let tools = st["tools_count"].as_u64().unwrap_or(0);
+                eprintln!(
+                    "[wmap-mcp] Pool pré-aquecido em background: {} servidor(es) ativo(s), {} ferramenta(s) prontas.",
+                    enabled_count, tools
+                );
+            }
+        })
+        .await;
+    });
+
     println!(
         "WMap Server v6 pronto em http://{} (modelos: [{}], spec_k={}, max_queue={}, auth={}, sqlite={}, /health, /metrics)",
         addr, model_list, spec_k, max_queue, auth_label, db_display
@@ -4343,12 +5967,16 @@ pub async fn serve_http(
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let cleanup_state = Arc::clone(&state);
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown_signal(shutdown_tx))
         .await?;
     cleanup_state.remote.shutdown();
     cleanup_state.bg_tasks.shutdown();
+    cleanup_state.pty.shutdown();
     if let Ok(mut b) = cleanup_state.browser.lock() {
         b.shutdown();
+    }
+    if let Ok(mut m) = cleanup_state.mcp_pool.lock() {
+        m.shutdown();
     }
     Ok(())
 }
@@ -4370,15 +5998,20 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/generate", post(api_generate))
         .route("/api/chat", post(api_chat))
         .route("/api/studio/conversations", get(studio_list_conversations))
+        .route("/api/studio/conversations/search", get(studio_search_conversations))
         .route("/api/studio/sync/events", get(studio_sync_events))
         .route("/api/studio/sync/live", post(studio_sync_live))
+        .route("/api/studio/notify/test", post(studio_notify_test))
         .route(
             "/api/studio/conversations/:id",
             get(studio_get_conversation)
                 .put(studio_upsert_conversation)
                 .delete(studio_delete_conversation),
         )
+        .route("/api/studio/conversations/:id/meta", patch(studio_update_conversation_meta))
+        .route("/api/studio/conversations/:id/export", get(studio_export_conversation))
         .route("/api/studio/attachments/:id", get(studio_get_attachment))
+        .route("/api/studio/documents/extract", post(studio_extract_document))
         .route("/api/studio/stats", get(studio_stats))
         .route("/api/studio/models/catalog", get(studio_models_catalog))
         .route("/api/studio/models/download", post(studio_download_model))
@@ -4390,6 +6023,7 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/update/apply", post(studio_update_apply))
         .route("/api/studio/mcps", get(studio_list_mcps).post(studio_upsert_mcp))
         .route("/api/studio/mcps/import", post(studio_import_mcp_json))
+        .route("/api/studio/mcps/optimize", post(studio_optimize_mcps))
         .route("/api/studio/mcps/test", post(studio_test_mcp))
         .route("/api/studio/mcps/:name/toggle", post(studio_toggle_mcp))
         .route("/api/studio/mcps/:name", delete(studio_delete_mcp))
@@ -4397,8 +6031,16 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/agent/run", post(studio_agent_run))
         .route("/api/studio/agent/events/:id", get(studio_agent_events))
         .route("/api/studio/agent/approve/:id", post(studio_agent_approve))
+        .route("/api/studio/agent/question/:id", post(studio_agent_answer_question))
+        .route("/api/studio/agent/artifact-feedback/:id", post(studio_agent_artifact_feedback))
         .route("/api/studio/agent/stop/:id", post(studio_agent_stop))
         .route("/api/studio/agent/audit", get(studio_agent_audit))
+        .route("/api/studio/artifacts", get(studio_list_artifacts).post(studio_save_artifact))
+        .route(
+            "/api/studio/artifacts/:conv_id/:artifact_id",
+            get(studio_get_artifact).delete(studio_delete_artifact),
+        )
+        .route("/api/studio/artifacts/:conv_id/:artifact_id/diff", get(studio_diff_artifact))
         .route("/api/studio/browser/frame", get(studio_browser_frame))
         .route("/api/studio/browser/navigate", post(studio_browser_navigate))
         .route("/api/studio/browser/click", post(studio_browser_click))
@@ -4414,13 +6056,30 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/cache/compact", post(studio_cache_compact))
         .route("/api/studio/cache/index", post(studio_cache_auto_index))
         .route("/api/studio/files/search", get(studio_files_search))
+        .route("/api/studio/files/grep", get(studio_files_grep))
         .route("/api/studio/files/read", post(studio_files_read))
+        .route("/api/studio/files/write", post(studio_files_write))
         .route("/api/studio/files/tree", get(studio_files_tree))
         .route("/api/studio/files/view", get(studio_files_view))
         .route("/api/studio/git/diff", get(studio_git_diff))
+        .route("/api/studio/git/review", get(studio_git_review))
+        .route("/api/studio/git/hunk", post(studio_git_hunk))
+        .route("/api/studio/git/revert-file", post(studio_git_revert_file))
         .route("/api/studio/rules", get(studio_list_rules).post(studio_upsert_rule))
+        .route("/api/studio/rules/project-detected", get(studio_project_detected_rules))
         .route("/api/studio/rules/:id/toggle", post(studio_toggle_rule))
         .route("/api/studio/rules/:id", delete(studio_delete_rule))
+        .route("/api/studio/hooks", get(studio_list_hooks).post(studio_upsert_hook))
+        .route("/api/studio/hooks/:id", delete(studio_delete_hook))
+        .route("/api/studio/bundles/export", get(studio_bundles_export))
+        .route("/api/studio/bundles/import", post(studio_bundles_import))
+        .route("/api/studio/workflows", get(studio_list_workflows).post(studio_upsert_workflow))
+        .route("/api/studio/workflows/:id", delete(studio_delete_workflow))
+        .route("/api/studio/workflows/:id/run", post(studio_run_workflow))
+        .route("/api/studio/pty/create", post(studio_pty_create))
+        .route("/api/studio/pty/list", get(studio_pty_list))
+        .route("/api/studio/pty/:id", delete(studio_pty_kill))
+        .route("/api/studio/pty/:id/ws", get(studio_pty_ws))
         .route("/api/studio/checkpoints", get(studio_list_checkpoints))
         .route("/api/studio/checkpoints/:id/restore", post(studio_restore_checkpoint))
         .route("/api/studio/schedules", get(studio_list_schedules).post(studio_upsert_schedule))

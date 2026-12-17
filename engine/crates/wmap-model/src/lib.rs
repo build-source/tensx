@@ -1045,6 +1045,51 @@ impl Qwen3WmapModel {
         Ok(tok0)
     }
 
+    /// Prefill em chunks com cancelamento instantâneo e progresso atômico entre lotes de 256 tokens.
+    pub fn prefill_cancelable_with_progress(
+        &self,
+        prompt_ids: &[u32],
+        cancel: Option<&AtomicBool>,
+        prefill_progress: Option<&PrefillProgress>,
+    ) -> Result<Option<u32>> {
+        let t = prompt_ids.len();
+        if t == 0 {
+            bail!("Prompt vazio");
+        }
+        if let Some(pp) = prefill_progress {
+            pp.total.store(t, Ordering::Relaxed);
+            pp.cached.store(0, Ordering::Relaxed);
+            pp.done.store(0, Ordering::Relaxed);
+        }
+        const CHUNK: usize = 256;
+        let mut off = 0usize;
+        let mut tok0 = 0u32;
+        while off < t {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Ok(None);
+            }
+            let end = (off + CHUNK).min(t);
+            tok0 = self.forward_batch_argmax(&prompt_ids[off..end], off, false)?[0];
+            off = end;
+            if let Some(pp) = prefill_progress {
+                pp.done.store(off, Ordering::Relaxed);
+            }
+        }
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Ok(None);
+        }
+        self.eng.upload_i32_async(&self.dec.token_id, &[tok0 as i32])?;
+        self.eng.upload_i32_async(&self.dec.pos_dev, &[t as i32])?;
+        self.eng.upload_i32_async(&self.dec.seq_len_dev, &[(t + 1) as i32])?;
+        self.eng.sync()?;
+        Ok(Some(tok0))
+    }
+
+    /// Prefill em chunks com cancelamento instantâneo entre lotes de 256 tokens.
+    pub fn prefill_cancelable(&self, prompt_ids: &[u32], cancel: Option<&AtomicBool>) -> Result<Option<u32>> {
+        self.prefill_cancelable_with_progress(prompt_ids, cancel, None)
+    }
+
     /// Busca sufixo n-grama no histórico para propor até `draft_k` tokens candidatos (especulação sem perdas).
     fn propose_ngram(history: &[u32], draft_k: usize) -> Vec<u32> {
         for n in [5usize, 4] {
@@ -1217,8 +1262,8 @@ impl Qwen3WmapModel {
         self.generate_speculative_greedy(prompt_ids, max_new_tokens, stop_on_eos, 0, on_token)
     }
 
-    /// Gera `max_new_tokens` tokens com suporte a cancelamento instantâneo e parada antecipada (`on_token -> bool`).
-    pub fn generate_controlled<F>(
+    /// Gera `max_new_tokens` tokens com suporte a progresso atômico de prefill, cancelamento instantâneo e parada antecipada (`on_token -> bool`).
+    pub fn generate_controlled_with_progress<F>(
         &self,
         prompt_ids: &[u32],
         max_new_tokens: usize,
@@ -1226,6 +1271,7 @@ impl Qwen3WmapModel {
         draft_k: usize,
         sampling: &SamplingParams,
         cancel: Option<&AtomicBool>,
+        prefill_progress: Option<&PrefillProgress>,
         mut on_token: F,
     ) -> Result<GenerationResult>
     where
@@ -1252,8 +1298,8 @@ impl Qwen3WmapModel {
                 spec_accepted: 0,
             });
         }
-        if sampling.is_greedy() && cancel.is_none() {
-            // Fast path legado para benchmarks sem cancelamento
+        if sampling.is_greedy() && cancel.is_none() && prefill_progress.is_none() {
+            // Fast path legado para benchmarks sem cancelamento nem progresso
             return self.generate_speculative_greedy(prompt_ids, max_new_tokens, stop_on_eos, draft_k, |tid| {
                 let _ = on_token(tid);
             });
@@ -1261,7 +1307,16 @@ impl Qwen3WmapModel {
 
         let eos = self.cfg.eos_ids();
         let t_pre = Instant::now();
-        let first_greedy = self.prefill(prompt_ids)?;
+        let Some(first_greedy) = self.prefill_cancelable_with_progress(prompt_ids, cancel, prefill_progress)? else {
+            return Ok(GenerationResult {
+                generated_ids: Vec::new(),
+                prefill_seconds: t_pre.elapsed().as_secs_f64(),
+                decode_seconds: 0.0,
+                token_latencies_ms: Vec::new(),
+                spec_proposed: 0,
+                spec_accepted: 0,
+            });
+        };
         let prefill_seconds = t_pre.elapsed().as_secs_f64();
         if is_cancelled() {
             return Ok(GenerationResult {
@@ -1356,6 +1411,32 @@ impl Qwen3WmapModel {
         })
     }
 
+    /// Gera `max_new_tokens` tokens com suporte a cancelamento instantâneo e parada antecipada (`on_token -> bool`).
+    pub fn generate_controlled<F>(
+        &self,
+        prompt_ids: &[u32],
+        max_new_tokens: usize,
+        stop_on_eos: bool,
+        draft_k: usize,
+        sampling: &SamplingParams,
+        cancel: Option<&AtomicBool>,
+        on_token: F,
+    ) -> Result<GenerationResult>
+    where
+        F: FnMut(u32) -> bool,
+    {
+        self.generate_controlled_with_progress(
+            prompt_ids,
+            max_new_tokens,
+            stop_on_eos,
+            draft_k,
+            sampling,
+            cancel,
+            None,
+            on_token,
+        )
+    }
+
     /// Gera `max_new_tokens` tokens com amostragem completa (temperature, top_p, top_k, min_p, penalties).
     /// Quando `sampling.is_greedy()`, usa o caminho CUDA Graph + n-gram especulativo com zero overhead!
     pub fn generate_with_sampling<F>(
@@ -1375,6 +1456,13 @@ impl Qwen3WmapModel {
             true
         })
     }
+}
+
+#[derive(Debug, Default)]
+pub struct PrefillProgress {
+    pub done: std::sync::atomic::AtomicUsize,
+    pub total: std::sync::atomic::AtomicUsize,
+    pub cached: std::sync::atomic::AtomicUsize,
 }
 
 pub struct GenerationResult {
@@ -1523,6 +1611,48 @@ impl AnyWmapModel {
         }
     }
 
+    pub fn generate_controlled_with_progress<F>(
+        &self,
+        prompt_ids: &[u32],
+        visual_embeds: Option<&[Vec<u16>]>,
+        image_grids: &[(usize, usize)],
+        max_new_tokens: usize,
+        stop_on_eos: bool,
+        draft_k: usize,
+        sampling: &SamplingParams,
+        cancel: Option<&AtomicBool>,
+        prefill_progress: Option<&PrefillProgress>,
+        on_token: F,
+    ) -> Result<GenerationResult>
+    where
+        F: FnMut(u32) -> bool,
+    {
+        match self {
+            Self::Qwen3(m) => m.generate_controlled_with_progress(
+                prompt_ids,
+                max_new_tokens,
+                stop_on_eos,
+                draft_k,
+                sampling,
+                cancel,
+                prefill_progress,
+                on_token,
+            ),
+            Self::Qwen4(m) => m.generate_mtp_controlled_with_progress(
+                prompt_ids,
+                visual_embeds,
+                image_grids,
+                max_new_tokens,
+                stop_on_eos,
+                draft_k,
+                sampling,
+                cancel,
+                prefill_progress,
+                on_token,
+            ),
+        }
+    }
+
     pub fn generate_controlled<F>(
         &self,
         prompt_ids: &[u32],
@@ -1538,28 +1668,18 @@ impl AnyWmapModel {
     where
         F: FnMut(u32) -> bool,
     {
-        match self {
-            Self::Qwen3(m) => m.generate_controlled(
-                prompt_ids,
-                max_new_tokens,
-                stop_on_eos,
-                draft_k,
-                sampling,
-                cancel,
-                on_token,
-            ),
-            Self::Qwen4(m) => m.generate_mtp_controlled(
-                prompt_ids,
-                visual_embeds,
-                image_grids,
-                max_new_tokens,
-                stop_on_eos,
-                draft_k,
-                sampling,
-                cancel,
-                on_token,
-            ),
-        }
+        self.generate_controlled_with_progress(
+            prompt_ids,
+            visual_embeds,
+            image_grids,
+            max_new_tokens,
+            stop_on_eos,
+            draft_k,
+            sampling,
+            cancel,
+            None,
+            on_token,
+        )
     }
 
     pub fn generate_speculative_greedy<F>(

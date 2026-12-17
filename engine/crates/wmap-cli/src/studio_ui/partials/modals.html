@@ -1,0 +1,595 @@
+  <!-- Subtle Toast Notification -->
+  <div id="studio-toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-surface-container-high/95 border border-secondary/40 text-[12.5px] text-on-surface shadow-xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
+    <span class="material-symbols-outlined text-[16px] text-secondary">auto_awesome</span>
+    <span id="studio-toast-text"></span>
+  </div>
+
+  <!-- Controle Remoto pelo Celular Modal (QR Code + LAN/Tailscale/Tunnel) -->
+  <div id="remote-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-tertiary/15 border border-tertiary/35 flex items-center justify-center text-tertiary">
+            <span class="material-symbols-outlined text-[20px]">smartphone</span>
+          </div>
+          <div>
+            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight">Controle Remoto Mobile</h2>
+            <p class="text-[11.5px] text-outline mt-0.5">Acesse o WMap Studio, aprove o agente e veja o navegador pelo celular</p>
+          </div>
+        </div>
+        <button type="button" id="close-remote-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto flex flex-col gap-4">
+        <div class="flex items-center justify-between p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/60">
+          <div>
+            <div class="text-[13px] font-semibold text-on-surface">Servidor Remoto Protegido</div>
+            <div id="remote-status-desc" class="text-[11.5px] text-on-surface-variant">Desativado (apenas 127.0.0.1)</div>
+          </div>
+          <button type="button" id="remote-toggle-btn" class="px-4 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/45 text-tertiary font-semibold text-[12.5px] transition-colors">Ativar Remoto</button>
+        </div>
+
+        <div id="remote-active-body" class="hidden flex flex-col gap-3">
+          <div class="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-surface-container-lowest border border-outline-variant/60">
+            <div id="remote-qr-box" class="w-44 h-44 rounded-xl bg-white p-2 shrink-0 flex items-center justify-center shadow-lg"></div>
+            <div class="flex-1 min-w-0 flex flex-col gap-2 w-full">
+              <span class="text-[12px] font-semibold text-tertiary">Escaneie com a câmera do celular</span>
+              <p class="text-[11.5px] text-on-surface-variant leading-relaxed">O link já autentica automaticamente com cookie seguro <code>HttpOnly</code> — sem precisar digitar senha.</p>
+              <div class="flex items-center gap-1.5">
+                <input id="remote-pair-url" type="text" readonly class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/60 font-mono text-[11px] text-on-surface" />
+                <button type="button" id="remote-copy-url-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-primary/20 text-primary text-[11.5px] font-medium shrink-0">Copiar</button>
+              </div>
+              <div id="remote-extra-links" class="text-[11px] text-outline font-mono flex flex-col gap-0.5"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60">
+            <div class="flex flex-col">
+              <span class="text-[12px] font-semibold text-on-surface">Acesso fora de casa (HTTPS Público)</span>
+              <span id="remote-tunnel-desc" class="text-[11px] text-outline">Usa túnel rápido Cloudflare (ou Tailscale se instalado)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="remote-fixed-badge" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-tertiary/15 border border-tertiary/40 text-tertiary text-[11.5px] font-semibold"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>Domínio Fixo Ativo</span>
+              <button type="button" id="remote-tunnel-btn" class="px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Iniciar Túnel HTTPS</button>
+              <button type="button" id="remote-regen-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px]" title="Revogar sessões antigas e gerar novo QR Code">Novo Token</button>
+            </div>
+          </div>
+        </div>
+        <div id="remote-error-box" class="hidden p-3 rounded-xl bg-error/10 border border-error/40 text-error text-[12px]"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Central de Inteligência Modal (Cache FTS5 · Regras/Skills · Checkpoints · Automações · Workspaces) -->
+  <div id="hub-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[88vh] rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-outline-variant/60 bg-surface-container-low/90 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-tertiary/15 border border-tertiary/35 flex items-center justify-center text-tertiary">
+            <span class="material-symbols-outlined text-[19px]">auto_awesome_mosaic</span>
+          </div>
+          <div>
+            <h2 class="text-[15px] font-semibold text-on-surface leading-tight">Central Inteligente WMap Studio</h2>
+            <p class="text-[11px] text-outline">Cache Semântico FTS5 · Regras/Skills · Checkpoints 1-Clique · Automações · Workspaces</p>
+          </div>
+        </div>
+        <button type="button" id="close-hub-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"><span class="material-symbols-outlined text-[20px]">close</span></button>
+      </div>
+
+      <div class="flex items-center gap-1.5 px-5 py-2.5 border-b border-outline-variant/50 bg-surface-container-lowest/60 overflow-x-auto no-scrollbar max-w-full shrink-0">
+        <button type="button" data-hubtab="cache" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-semibold bg-tertiary/15 border border-tertiary/40 text-tertiary shrink-0">Cache FTS5</button>
+        <button type="button" data-hubtab="rules" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Regras &amp; Skills</button>
+        <button type="button" data-hubtab="checkpoints" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Checkpoints (Desfazer)</button>
+        <button type="button" data-hubtab="schedules" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Automações (/schedule)</button>
+        <button type="button" data-hubtab="workspaces" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Workspaces</button>
+        <button type="button" data-hubtab="hooks" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Hooks</button>
+        <button type="button" data-hubtab="bundles" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Bundles &amp; Projeto</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4">
+        <!-- Tab: Cache Inteligente SQLite FTS5 -->
+        <div id="hub-view-cache" class="flex flex-col gap-3">
+          <div id="cache-stats-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+          <form id="cache-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Fixar fato permanente na memória inteligente</div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="cache-new-title" type="text" placeholder="Título curto (ex: Stack do projeto)" class="sm:w-52 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="cache-new-content" type="text" placeholder="Informação que o modelo deve sempre lembrar..." class="flex-1 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/40 text-tertiary text-[12px] font-semibold shrink-0">Fixar</button>
+            </div>
+          </form>
+          <div class="flex items-center justify-between gap-2">
+            <input id="cache-search-input" type="text" placeholder="Buscar no índice FTS5 BM25..." class="flex-1 px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+            <button type="button" id="cache-clear-unpinned-btn" class="px-3 py-1.5 rounded-lg bg-surface-container-low hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px] shrink-0">Limpar não fixadas</button>
+          </div>
+          <div id="cache-memories-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Regras & Skills (/learn) -->
+        <div id="hub-view-rules" class="hidden flex flex-col gap-3">
+          <form id="rule-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Adicionar Regra Persistente ou Skill (/trigger)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="rule-name" type="text" placeholder="Nome (ex: Padrão TypeScript)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <select id="rule-kind" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface">
+                <option value="rule">Regra (sempre ativa no prompt)</option>
+                <option value="skill">Skill (ativada por comando /)</option>
+              </select>
+              <input id="rule-trigger" type="text" placeholder="Trigger opcional (ex: /padrao)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+            </div>
+            <textarea id="rule-content" rows="2" placeholder="Instruções detalhadas que o modelo deve seguir..." class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface"></textarea>
+            <div class="flex justify-end"><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar Regra / Skill</button></div>
+          </form>
+          <div id="rules-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Checkpoints (Desfazer 1-clique) -->
+        <div id="hub-view-checkpoints" class="hidden flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[12px] text-on-surface-variant">Snapshots salvos automaticamente antes de cada <code>write_file</code> / <code>edit_file</code> do agente.</span>
+            <button type="button" id="checkpoints-refresh-btn" class="px-2.5 py-1 rounded-lg bg-surface-container-low border border-outline-variant/60 text-[11.5px] text-on-surface-variant hover:text-on-surface">Atualizar</button>
+          </div>
+          <div id="checkpoints-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Automações Agendadas (/schedule) -->
+        <div id="hub-view-schedules" class="hidden flex flex-col gap-3">
+          <form id="sched-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Nova Automação Recorrente Local</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="sched-name" type="text" placeholder="Nome (ex: Checar site diário)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="sched-interval" type="number" min="1" value="60" placeholder="Intervalo (minutos)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <select id="sched-mode" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface">
+                <option value="workspace">Modo Projeto (workspace)</option>
+                <option value="full">Modo Autônomo (full)</option>
+              </select>
+            </div>
+            <textarea id="sched-prompt" rows="2" placeholder="Prompt da tarefa que o agente executará automaticamente..." class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface"></textarea>
+            <div class="flex items-center justify-between">
+              <label class="inline-flex items-center gap-1.5 text-[11.5px] text-on-surface-variant cursor-pointer"><input id="sched-browser" type="checkbox" class="rounded text-secondary" /><span>Permitir Chrome CDP</span></label>
+              <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/40 text-secondary text-[12px] font-semibold">Criar Automação</button>
+            </div>
+          </form>
+          <div id="schedules-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Perfis de Workspace -->
+        <div id="hub-view-workspaces" class="hidden flex flex-col gap-3">
+          <form id="ws-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Salvar Perfil de Projeto (Workspace)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="ws-name" type="text" placeholder="Nome do projeto (ex: WMap Engine)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="ws-cwd" type="text" placeholder="Caminho da pasta (ex: /home/...)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+            </div>
+            <div class="flex justify-end"><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar Workspace</button></div>
+          </form>
+          <div id="workspaces-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Hooks de Ciclo de Vida do Agente -->
+        <div id="hub-panel-hooks" data-hub-panel="hooks" class="hidden flex flex-col gap-3">
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2.5">
+            <div class="text-[12px] font-semibold text-on-surface">Novo Hook de Ciclo de Vida</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="hook-name" type="text" placeholder="Nome (ex: Rustfmt pós-edição)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <select id="hook-event" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface">
+                <option value="pre_tool">pre_tool (antes da ferramenta)</option>
+                <option value="post_tool">post_tool (após a ferramenta)</option>
+                <option value="pre_commit">pre_commit (antes do commit)</option>
+                <option value="on_stop">on_stop (ao finalizar agente)</option>
+              </select>
+              <input id="hook-pattern" type="text" placeholder="Padrão (ex: write_file|edit_file ou *)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="hook-command" type="text" placeholder="Comando shell (ex: cargo fmt --check)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+              <button type="button" id="btn-add-hook" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold shrink-0">Adicionar Hook</button>
+            </div>
+          </div>
+          <div id="hub-hooks-list" class="flex flex-col gap-2">
+            <div class="py-6 text-center text-[12px] text-outline">Nenhum hook configurado ainda.</div>
+          </div>
+        </div>
+
+        <!-- Tab: Bundles & Regras do Projeto -->
+        <div id="hub-panel-bundles" data-hub-panel="bundles" class="hidden flex flex-col gap-3">
+          <!-- Detected Project Rules Card -->
+          <div class="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-[12.5px] font-semibold text-on-surface">Regras Detectadas no Projeto</div>
+                <div class="text-[11px] text-outline font-mono truncate">AGENTS.md · CLAUDE.md · .cursorrules · .wmap/rules.md</div>
+              </div>
+              <button type="button" id="btn-refresh-project-rules" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-[11.5px] text-on-surface-variant hover:text-primary transition-colors shrink-0">
+                <span class="material-symbols-outlined text-[14px]">refresh</span>
+                <span>Reescanear</span>
+              </button>
+            </div>
+            <div id="hub-project-rules-list" class="flex flex-col gap-1.5 text-[12px]">
+              <div class="py-3 text-center text-outline">Clique em Reescanear para detectar arquivos de regras no workspace atual.</div>
+            </div>
+          </div>
+
+          <!-- Export / Import Bundle Controls -->
+          <div class="p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-3">
+            <div>
+              <div class="text-[12.5px] font-semibold text-on-surface">Exportar / Importar Bundle de Configuração</div>
+              <p class="text-[11.5px] text-on-surface-variant mt-0.5">Compartilhe ou faça backup das suas Regras, Skills, Hooks, MCPs e Workflows em um único arquivo JSON.</p>
+            </div>
+            <input id="bundle-import-file" type="file" accept=".json" class="hidden" />
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" id="btn-export-bundle" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold transition-colors">
+                  <span class="material-symbols-outlined text-[16px]">download</span>
+                  <span>Exportar Bundle JSON</span>
+                </button>
+                <button type="button" id="btn-import-bundle" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/40 text-tertiary text-[12px] font-semibold transition-colors">
+                  <span class="material-symbols-outlined text-[16px]">upload_file</span>
+                  <span>Importar Bundle JSON</span>
+                </button>
+              </div>
+              <label class="inline-flex items-center gap-1.5 text-[11.5px] text-on-surface-variant cursor-pointer select-none">
+                <input id="bundle-import-merge" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-tertiary focus:ring-0" />
+                <span>Mesclar com atuais</span>
+              </label>
+            </div>
+            <div id="bundle-status-msg" class="hidden px-3 py-2 rounded-lg bg-surface-container-lowest border border-outline-variant/60 font-mono text-[11.5px] text-on-surface-variant"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Update WMap Studio Modal -->
+  <div id="update-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary">
+            <span class="material-symbols-outlined text-[20px]">system_update_alt</span>
+          </div>
+          <div>
+            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight">Atualizações do WMap Studio</h2>
+            <p class="font-mono text-[11px] text-outline mt-0.5">GitHub Releases · build-source/wmap</p>
+          </div>
+        </div>
+        <button type="button" id="close-update-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-4">
+        <div class="grid grid-cols-2 gap-3">
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/55">
+            <span class="text-[11px] text-outline uppercase tracking-wider">Instalada</span>
+            <div id="upd-cur-ver" class="font-mono text-[16px] font-semibold text-on-surface mt-0.5">v--</div>
+          </div>
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/55">
+            <span class="text-[11px] text-outline uppercase tracking-wider">Última Release</span>
+            <div id="upd-latest-ver" class="font-mono text-[16px] font-semibold text-secondary mt-0.5">Verificando...</div>
+          </div>
+        </div>
+
+        <div id="upd-status-banner" class="p-3 rounded-xl bg-surface-container-lowest/90 border border-outline-variant/55 text-[13px] text-on-surface-variant leading-relaxed">
+          Consultando GitHub Releases...
+        </div>
+
+        <!-- Progress area (shown during self-update) -->
+        <div id="upd-progress-wrap" class="hidden flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-low border border-secondary/35">
+          <div class="flex items-center justify-between text-[12px] font-mono">
+            <span id="upd-progress-msg" class="text-secondary truncate">Preparando...</span>
+            <span id="upd-progress-pct" class="text-on-surface-variant shrink-0">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-surface-container-lowest overflow-hidden">
+            <div id="upd-progress-bar" class="h-full bg-gradient-to-r from-primary to-secondary transition-all duration-300" style="width:5%"></div>
+          </div>
+        </div>
+
+        <!-- Root .deb manual command box (shown only when binary is root-owned /usr/bin/wmap) -->
+        <div id="upd-deb-box" class="hidden flex flex-col gap-2 p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/65">
+          <span class="text-[12px] text-on-surface-variant">Instalação de sistema via <span class="font-mono">.deb</span> detectada (<span id="upd-exe-path" class="font-mono text-outline"></span>). Execute no terminal:</span>
+          <div class="flex items-start gap-2">
+            <pre id="upd-deb-cmd" class="flex-1 text-[11.5px] font-mono text-tertiary bg-black/30 p-2.5 rounded-lg overflow-x-auto whitespace-pre-wrap"></pre>
+            <button type="button" id="copy-deb-cmd" class="px-2.5 py-2 rounded-lg bg-surface-container-high hover:bg-primary/20 border border-outline-variant/60 text-[11.5px] text-on-surface shrink-0">Copiar</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-2">
+            <button type="button" id="recheck-update-btn" class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[12.5px] font-medium text-on-surface transition-colors flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">refresh</span>
+              Verificar agora
+            </button>
+            <a id="upd-release-link" href="https://github.com/build-source/wmap/releases" target="_blank" rel="noopener" class="px-3 py-2 rounded-xl text-[12.5px] text-secondary hover:underline flex items-center gap-1">
+              Ver Release
+              <span class="material-symbols-outlined text-[14px]">open_in_new</span>
+            </a>
+          </div>
+          <button type="button" id="apply-update-btn" class="hidden px-4 py-2 rounded-xl bg-secondary hover:bg-secondary/90 text-surface-container-lowest text-[13px] font-semibold transition-colors items-center gap-1.5">
+            <span class="material-symbols-outlined text-[17px]">download</span>
+            <span>Instalar atualização</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Models Manager Modal (Hugging Face Download + Local Delete) -->
+  <div id="models-modal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">deployed_code</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[16px] font-semibold text-on-surface leading-tight">Gerenciador de Modelos WMap</h2>
+            <p id="models-dir-label" class="font-mono text-[11px] text-outline truncate mt-0.5">Carregando pasta local...</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="refresh-models-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Atualizar catálogo do Hugging Face">
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+          </button>
+          <button type="button" id="close-models-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Tabs -->
+      <div class="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-outline-variant/40 bg-surface-container-lowest/60">
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-mfilter="all" class="mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/15 border border-primary/40 text-primary">Todos</button>
+          <button type="button" data-mfilter="installed" class="mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">Instalados</button>
+          <button type="button" data-mfilter="available" class="mfilter-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">Disponíveis p/ Baixar</button>
+        </div>
+        <span id="models-count-label" class="font-mono text-[11.5px] text-on-surface-variant"></span>
+      </div>
+
+      <!-- Models List -->
+      <div id="models-modal-list" class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <div class="py-12 text-center text-on-surface-variant text-[13px]">Carregando catálogo do Hugging Face...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Model Confirmation Modal -->
+  <div id="delete-model-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-surface-container border border-error/40 shadow-2xl p-5 flex flex-col gap-4" onclick="event.stopPropagation()">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-error/15 border border-error/35 flex items-center justify-center text-error shrink-0">
+          <span class="material-symbols-outlined text-[22px]">delete_forever</span>
+        </div>
+        <div class="min-w-0">
+          <h3 class="text-[15.5px] font-semibold text-on-surface">Excluir modelo local?</h3>
+          <p id="delete-model-summary" class="text-[13px] text-on-surface-variant mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+
+      <div id="delete-model-active-warn" class="hidden px-3 py-2 rounded-xl bg-error/10 border border-error/30 text-[12px] text-error flex items-center gap-2">
+        <span class="material-symbols-outlined text-[16px] shrink-0">warning</span>
+        <span>Este modelo está ativo na GPU e será descarregado da VRAM automaticamente.</span>
+      </div>
+
+      <p class="text-[12px] text-outline leading-relaxed">
+        Os arquivos locais <span class="font-mono">.wmap</span> serão removidos permanentemente do disco. Você poderá baixá-lo novamente do Hugging Face quando quiser.
+      </p>
+
+      <div id="delete-model-error" class="hidden px-3 py-2 rounded-xl bg-error/15 border border-error/40 text-[12px] text-error"></div>
+
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button type="button" id="cancel-delete-model" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[13px] font-medium text-on-surface transition-colors">
+          Cancelar
+        </button>
+        <button type="button" id="confirm-delete-model" class="px-4 py-2 rounded-xl bg-error hover:bg-error/90 text-surface-container-lowest text-[13px] font-semibold transition-colors flex items-center gap-1.5">
+          <span class="material-symbols-outlined text-[16px]">delete</span>
+          <span>Sim, excluir modelo</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gerenciador Visual de MCPs Modal -->
+  <div id="mcps-modal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <!-- Modal Header -->
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90 gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/35 flex items-center justify-center text-primary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">hub</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[16px] font-semibold text-on-surface leading-tight">Gerenciador Visual de MCPs</h2>
+            <p id="mcp-config-path" class="font-mono text-[11px] text-outline truncate mt-0.5">~/.config/wmap/mcp.json</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="optimize-mcps-btn" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[11.5px] font-semibold transition-colors" title="Pré-instala pacotes npx localmente (~80ms), compacta schemas e aquece o pool MCP">
+            <span class="material-symbols-outlined text-[15px]">bolt</span>
+            <span class="hidden sm:inline">Otimizar MCPs</span>
+          </button>
+          <button type="button" id="refresh-mcps-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Recarregar servidores MCP">
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+          </button>
+          <button type="button" id="close-mcps-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="flex items-center justify-between gap-2 px-5 py-2.5 border-b border-outline-variant/40 bg-surface-container-lowest/60 flex-wrap">
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-mcptab="installed" class="mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/15 border border-primary/40 text-primary flex items-center gap-1.5">
+            <span>Meus MCPs</span>
+            <span id="mcp-tab-count" class="px-1.5 py-0.2 rounded-full bg-primary/20 font-mono text-[10.5px]">0</span>
+          </button>
+          <button type="button" data-mcptab="add" class="mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">
+            Adicionar / Editar
+          </button>
+          <button type="button" data-mcptab="import" class="mcptab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface">
+            Importar JSON
+          </button>
+        </div>
+        <span id="mcp-active-summary" class="font-mono text-[11px] text-on-surface-variant"></span>
+      </div>
+
+      <!-- Tab 1: Meus MCPs -->
+      <div id="mcp-tab-installed" class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <!-- Built-in Native Tools Banner -->
+        <div class="p-3.5 rounded-xl bg-secondary/10 border border-secondary/30 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-secondary">verified</span>
+              <span class="text-[12.5px] font-semibold text-on-surface">Nativos em Binário Rust + Auto-Otimização MCP</span>
+            </div>
+            <span id="mcp-pool-badge" class="px-2 py-0.5 rounded-full bg-primary/15 border border-primary/35 text-primary font-mono text-[10.5px]">Auto-otimizado · Pool Quente</span>
+          </div>
+          <p class="text-[11.5px] text-on-surface-variant leading-relaxed">Arquivos, shell, Chrome CDP, <span class="font-mono text-on-surface">memory_save/search</span> (SQLite FTS5) e <span class="font-mono text-on-surface">web_fetch</span> rodam direto no binário Rust. Todo MCP instalado é pré-otimizado automaticamente (binário local sem npx, schemas compactos e pool quente).</p>
+            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10.5px] font-medium">Zero configuração</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/50 text-on-surface-variant"><span class="material-symbols-outlined text-[13px] text-secondary">folder_open</span>Arquivos do PC (ler, criar, editar, buscar)</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/50 text-on-surface-variant"><span class="material-symbols-outlined text-[13px] text-secondary">terminal</span>Comandos no Terminal (shell)</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/50 text-on-surface-variant"><span class="material-symbols-outlined text-[13px] text-secondary">language</span>Navegador Chrome (CDP + Visão)</span>
+          </div>
+          <p class="text-[11px] text-on-surface-variant/85">Adicione servidores MCP abaixo para expandir ainda mais o agente (memória persistente, GitHub, documentação, bancos de dados, Playwright, etc.).</p>
+        </div>
+
+        <div id="mcp-servers-list" class="flex flex-col gap-2.5">
+          <div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando servidores MCP...</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Adicionar / Editar MCP -->
+      <div id="mcp-tab-add" class="hidden flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+        <!-- Quick Templates -->
+        <div class="flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11.5px] font-semibold uppercase tracking-wider text-outline">Templates Rápidos (1 clique)</span>
+            <span class="text-[11px] text-outline">Clique para preencher o formulário abaixo</span>
+          </div>
+          <div id="mcp-templates-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2"></div>
+        </div>
+
+        <!-- Form -->
+        <form id="mcp-form" class="p-4 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-3">
+          <div class="flex items-center justify-between">
+            <h3 id="mcp-form-title" class="text-[13.5px] font-semibold text-on-surface">Configurar Servidor MCP</h3>
+            <button type="button" id="mcp-form-reset-btn" class="text-[11.5px] text-on-surface-variant hover:text-primary transition-colors">Limpar campos</button>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-name" class="text-[11.5px] font-medium text-on-surface-variant">Nome do servidor</label>
+              <input id="mcp-form-name" type="text" required placeholder="ex: filesystem, github, postgres" class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-1.5 font-mono text-[12.5px] text-on-surface placeholder:text-outline" />
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-cmd" class="text-[11.5px] font-medium text-on-surface-variant">Comando executável</label>
+              <input id="mcp-form-cmd" type="text" required placeholder="ex: npx, uvx, node, python3" class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-1.5 font-mono text-[12.5px] text-on-surface placeholder:text-outline" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-args" class="text-[11.5px] font-medium text-on-surface-variant">Argumentos <span class="text-outline font-normal">(um por linha)</span></label>
+              <textarea id="mcp-form-args" rows="4" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;." class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-2 font-mono text-[12px] text-on-surface placeholder:text-outline leading-relaxed"></textarea>
+            </div>
+            <div class="flex flex-col gap-1">
+              <label for="mcp-form-env" class="text-[11.5px] font-medium text-on-surface-variant">Variáveis de ambiente <span class="text-outline font-normal">(CHAVE=VALOR, uma por linha)</span></label>
+              <textarea id="mcp-form-env" rows="4" placeholder="GITHUB_PERSONAL_ACCESS_TOKEN=ghp_..." class="rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 px-3 py-2 font-mono text-[12px] text-on-surface placeholder:text-outline leading-relaxed"></textarea>
+            </div>
+          </div>
+
+          <div id="mcp-form-feedback" class="hidden rounded-xl p-3 text-[12px]"></div>
+
+          <div class="flex items-center justify-end gap-2 pt-1 flex-wrap">
+            <button type="button" id="mcp-form-test-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/65 text-[12.5px] font-medium text-secondary transition-colors flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">science</span>
+              <span>Testar antes de salvar</span>
+            </button>
+            <button type="submit" id="mcp-form-save-btn" class="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-[12.5px] font-semibold transition-colors flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">save</span>
+              <span>Salvar MCP</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Tab 3: Importar JSON -->
+      <div id="mcp-tab-import" class="hidden flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <p class="text-[12.5px] text-on-surface-variant leading-relaxed">
+          Cole abaixo qualquer bloco <span class="font-mono text-secondary">mcp.json</span> compatível com Claude Desktop, Cursor ou Antigravity (<span class="font-mono text-on-surface">{"mcpServers": { ... }}</span>). Os servidores serão mesclados à configuração local.
+        </p>
+        <textarea id="mcp-import-json" rows="10" placeholder='{&#10;  "mcpServers": {&#10;    "filesystem": {&#10;      "command": "npx",&#10;      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]&#10;    }&#10;  }&#10;}' class="w-full rounded-xl bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 p-3 font-mono text-[12px] text-on-surface placeholder:text-outline leading-relaxed"></textarea>
+        <div id="mcp-import-feedback" class="hidden rounded-xl p-3 text-[12px]"></div>
+        <div class="flex items-center justify-end">
+          <button type="button" id="mcp-import-btn" class="px-4 py-2 rounded-xl bg-primary-container hover:bg-primary text-on-primary-container text-[12.5px] font-semibold transition-colors flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[16px]">upload_file</span>
+            <span>Importar servidores</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent Audit Log Modal -->
+  <div id="agent-audit-modal" class="hidden fixed inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-4xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90 gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">history</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[16px] font-semibold text-on-surface leading-tight">Auditoria do Agente Local</h2>
+            <p class="font-mono text-[11px] text-outline truncate mt-0.5">Histórico SQLite das últimas 50 execuções de ferramentas</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" id="refresh-audit-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Atualizar auditoria">
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+          </button>
+          <button type="button" id="close-audit-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar (Esc)">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+      <div id="agent-audit-body" class="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
+        <div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando registros de auditoria...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal (Ctrl+K / Cmd+K) -->
+  <div id="cmd-palette-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-start justify-center pt-[8vh] sm:pt-[14vh] px-3 sm:px-4">
+    <div class="w-full max-w-xl max-h-[76vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/85 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center gap-2.5 px-3.5 py-3 border-b border-outline-variant/60 bg-surface-container-low/95 shrink-0">
+        <span class="material-symbols-outlined text-[20px] text-primary shrink-0">search</span>
+        <input id="cmd-palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="Comandos (/compact, /agent...), conversas ou arquivos..." class="flex-1 min-w-0 bg-transparent border-0 focus:ring-0 p-0 text-[13.5px] text-on-surface placeholder:text-outline" />
+        <kbd class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-surface-container-lowest border border-outline-variant/70 font-mono text-[10px] text-outline shrink-0">Esc</kbd>
+        <button type="button" id="close-cmd-palette-btn" class="sm:hidden p-1 rounded-lg text-on-surface-variant hover:text-on-surface" title="Fechar">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div id="cmd-palette-results" class="flex-1 overflow-y-auto p-2 flex flex-col gap-0.5 min-h-0"></div>
+      <div class="flex items-center justify-between gap-2 px-3.5 py-2 border-t border-outline-variant/50 bg-surface-container-low/80 text-[10.5px] font-mono text-outline shrink-0">
+        <span class="truncate">↑↓ navegar · ↵ executar · Esc fechar</span>
+        <span id="cmd-palette-hint" class="hidden sm:inline shrink-0">Digite ≥ 2 letras para buscar arquivos</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Resolution Image Lightbox Modal -->
+  <div id="img-lightbox" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-6 cursor-zoom-out">
+    <button type="button" id="lightbox-close" class="absolute top-4 right-4 p-2 rounded-full bg-surface-container-high/90 border border-outline-variant text-on-surface hover:text-primary transition-colors" title="Fechar (Esc)">
+      <span class="material-symbols-outlined text-[22px]">close</span>
+    </button>
+    <div class="flex flex-col items-center gap-2.5 max-w-[92vw] max-h-[92vh]" onclick="event.stopPropagation()">
+      <img id="lightbox-img" src="" alt="Visualização da imagem" class="max-w-[90vw] max-h-[82vh] rounded-2xl border border-outline-variant/70 shadow-2xl object-contain bg-surface-container-lowest" />
+      <span id="lightbox-caption" class="font-mono text-[12px] text-on-surface-variant"></span>
+    </div>
+  </div>
+

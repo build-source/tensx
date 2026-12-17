@@ -488,6 +488,10 @@ impl McpRegistry {
         self.servers.keys().cloned().collect()
     }
 
+    pub fn tools_count(&self) -> usize {
+        self.tools.len()
+    }
+
     pub fn shutdown(&mut self) {
         let servers = std::mem::take(&mut self.servers);
         for (_, conn) in servers {
@@ -501,6 +505,78 @@ impl McpRegistry {
 impl Drop for McpRegistry {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Pool persistente quente de servidores MCP em Rust.
+/// Mantém subprocessos stdio conectados entre turnos do Agente (0 ms de startup quando `mcp.json` não mudou)
+/// e recarrega automaticamente se a configuração mudar ou for invalidada.
+pub struct McpPool {
+    registry: McpRegistry,
+    config_sig: Option<String>,
+    warm_hits: u64,
+    reloads: u64,
+}
+
+impl Default for McpPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl McpPool {
+    pub fn new() -> Self {
+        Self {
+            registry: McpRegistry::empty(),
+            config_sig: None,
+            warm_hits: 0,
+            reloads: 0,
+        }
+    }
+
+    fn compute_config_sig(path: &Path) -> String {
+        match std::fs::read_to_string(path) {
+            Ok(raw) => format!("{}:{}", raw.len(), crate::context_cache::hash_text(&raw)),
+            Err(_) => "missing".to_string(),
+        }
+    }
+
+    /// Garante que o pool esteja carregado e alinhado com `path`.
+    /// Retorna `(was_warm_hit, &mut McpRegistry)`.
+    pub fn ensure_loaded(&mut self, path: &Path) -> (bool, &mut McpRegistry) {
+        let sig = Self::compute_config_sig(path);
+        if self.config_sig.as_deref() == Some(sig.as_str()) {
+            self.warm_hits += 1;
+            return (true, &mut self.registry);
+        }
+        self.registry.shutdown();
+        self.registry = McpRegistry::load_from_path(path);
+        self.config_sig = Some(sig);
+        self.reloads += 1;
+        (false, &mut self.registry)
+    }
+
+    pub fn registry_mut(&mut self) -> &mut McpRegistry {
+        &mut self.registry
+    }
+
+    pub fn invalidate(&mut self) {
+        self.registry.shutdown();
+        self.config_sig = None;
+    }
+
+    pub fn shutdown(&mut self) {
+        self.invalidate();
+    }
+
+    pub fn status_json(&self) -> Value {
+        json!({
+            "warm": self.config_sig.is_some(),
+            "active_servers": self.registry.server_names(),
+            "tools_count": self.registry.tools_count(),
+            "warm_hits": self.warm_hits,
+            "reloads": self.reloads,
+        })
     }
 }
 

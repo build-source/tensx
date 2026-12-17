@@ -3,14 +3,17 @@
 //! de sistema de arquivos, shell com timeout, controle de navegador CDP e MCP.
 
 use anyhow::{anyhow, bail, Context, Result};
+use ignore::{WalkBuilder, WalkState};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,12 +21,13 @@ use crate::browser_ctrl::{browser_tool_schemas, BrowserController};
 use crate::mcp_client::McpRegistry;
 
 const MAX_READ_CHARS: usize = 16_000;
+const MAX_UPLOAD_EXTRACT_CHARS: usize = 80_000;
 const MAX_CMD_OUTPUT_CHARS: usize = 12_000;
 const MAX_TOOL_TEXT_CHARS: usize = 16_000;
 const MAX_DIFF_PREVIEW_CHARS: usize = 4_000;
 const MAX_DIFF_PREVIEW_LINES: usize = 60;
 const MAX_LIST_ENTRIES: usize = 500;
-const MAX_SEARCH_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CMD_STREAM_BYTES: usize = 2 * 1024 * 1024;
 const DEFAULT_LIST_DEPTH: usize = 2;
 const MAX_LIST_DEPTH: usize = 4;
@@ -31,6 +35,21 @@ const DEFAULT_SEARCH_RESULTS: usize = 40;
 const MAX_SEARCH_RESULTS: usize = 200;
 const DEFAULT_CMD_TIMEOUT_SECS: u64 = 60;
 const MAX_CMD_TIMEOUT_SECS: u64 = 300;
+const MAX_THINKING_HISTORY: usize = 500;
+
+/// Contexto mutável de sessão para ferramentas nativas stateful (ex.: `sequential_thinking`).
+#[derive(Debug, Default)]
+pub struct AgentToolContext {
+    pub thinking_steps: Mutex<Vec<Value>>,
+}
+
+impl AgentToolContext {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+static FALLBACK_TOOL_CTX: OnceLock<AgentToolContext> = OnceLock::new();
 
 /// Política de aprovação para execução de ferramentas pelo agente.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +99,26 @@ pub enum ToolRisk {
     ReadOnly,
     WorkspaceWrite,
     ExternalOrDangerous,
+}
+
+/// Resultado estruturado da extração de texto de um arquivo enviado pelo usuário.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtractedDocument {
+    pub filename: String,
+    pub kind: String,
+    pub chars: usize,
+    pub pages: Option<usize>,
+    pub text: String,
+    pub truncated: bool,
+}
+
+/// Resultado individual da busca web nativa (`search_web`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSearchResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
 }
 
 /// Resultado estruturado da execução de uma ferramenta do agente.
@@ -137,6 +176,18 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, workspace_root: &Path) 
                 ToolRisk::ExternalOrDangerous
             }
         }
+        "memory_search"
+        | "sequential_thinking"
+        | "mcp_discover"
+        | "update_steps"
+        | "update_focus"
+        | "ask_question"
+        | "create_artifact"
+        | "search_web"
+        | "send_message"
+        | "list_subagents" => ToolRisk::ReadOnly,
+        "memory_save" | "invoke_subagent" => ToolRisk::WorkspaceWrite,
+        "web_fetch" | "mcp_call" => ToolRisk::ExternalOrDangerous,
         "write_file" | "edit_file" => {
             let Some(raw) = args.get("path").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
                 return ToolRisk::ExternalOrDangerous;
@@ -313,7 +364,7 @@ pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "run_command",
-                "description": "Executa um comando no shell local (bash no Unix, PowerShell no Windows) com captura de stdout, stderr, código de saída e timeout.",
+                "description": "Executa comando no shell local (bash/PowerShell) com stdout, stderr, exit_code e timeout.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -323,14 +374,237 @@ pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
                         },
                         "cwd": {
                             "type": "string",
-                            "description": "Diretório de trabalho (padrão: raiz do workspace)."
+                            "description": "Diretório de trabalho (padrão: raiz)."
                         },
                         "timeout_secs": {
                             "type": "integer",
-                            "description": "Tempo limite em segundos (padrão: 60, máximo: 300)."
+                            "description": "Timeout em segundos (padrão: 60)."
                         }
                     },
                     "required": ["command"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "memory_search",
+                "description": "Busca fatos e memórias salvas no SQLite FTS5 local (instantâneo em Rust).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Termos de busca." },
+                        "limit": { "type": "integer", "description": "Máx. itens (padrão: 6)." }
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "memory_save",
+                "description": "Salva fato, decisão ou preferência permanente no SQLite FTS5 local.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "Título curto da memória." },
+                        "content": { "type": "string", "description": "Conteúdo detalhado a lembrar." },
+                        "pinned": { "type": "boolean", "description": "Fixar memória permanentemente." }
+                    },
+                    "required": ["title", "content"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "web_fetch",
+                "description": "Baixa texto limpo de uma URL HTTP/HTTPS diretamente em Rust (sem navegador).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "URL HTTP/HTTPS a consultar." },
+                        "max_chars": { "type": "integer", "description": "Limite de caracteres (padrão: 8000)." }
+                    },
+                    "required": ["url"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "sequential_thinking",
+                "description": "Registra passos estruturados de raciocínio, revisões e ramificações em memória (0ms em Rust).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "thought": { "type": "string", "description": "Passo atual de raciocínio." },
+                        "thought_number": { "type": "integer", "description": "Número do passo atual (>= 1)." },
+                        "total_thoughts": { "type": "integer", "description": "Total estimado de passos." },
+                        "next_thought_needed": { "type": "boolean", "description": "Se outro passo ainda é necessário." },
+                        "is_revision": { "type": "boolean", "description": "Indica revisão de passo anterior." },
+                        "revises_thought": { "type": "integer", "description": "Número do passo revisado." },
+                        "branch_id": { "type": "string", "description": "Identificador opcional da ramificação." }
+                    },
+                    "required": ["thought", "thought_number", "total_thoughts", "next_thought_needed"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "update_steps",
+                "description": "Atualiza o checklist vivo de etapas da tarefa exibido ao usuário.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "steps": {
+                            "type": "array",
+                            "description": "Lista ordenada completa de passos com título e status.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "title": { "type": "string", "description": "Título curto e imperativo do passo." },
+                                    "status": {
+                                        "type": "string",
+                                        "enum": ["pending", "in_progress", "done", "skipped", "failed"],
+                                        "description": "Estado atual do passo."
+                                    }
+                                },
+                                "required": ["title", "status"]
+                            }
+                        }
+                    },
+                    "required": ["steps"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "update_focus",
+                "description": "Atualiza o resumo curto de status/foco exibido em tempo real ao usuário.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "focus": { "type": "string", "description": "Frase curta descrevendo a atividade atual." }
+                    },
+                    "required": ["focus"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "ask_question",
+                "description": "Faz perguntas interativas de múltipla escolha ao usuário e aguarda a seleção antes de prosseguir.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "questions": {
+                            "type": "array",
+                            "description": "Lista de perguntas (1 a 4) com opções selecionáveis.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "question": { "type": "string", "description": "Texto claro da pergunta." },
+                                    "options": {
+                                        "type": "array",
+                                        "items": { "type": "string" },
+                                        "description": "Opções de resposta (coloque a recomendada primeiro)."
+                                    },
+                                    "is_multi_select": { "type": "boolean", "description": "Permite selecionar múltiplas opções." }
+                                },
+                                "required": ["question", "options"]
+                            }
+                        }
+                    },
+                    "required": ["questions"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "create_artifact",
+                "description": "Cria ou atualiza um artefato Markdown versionado (plan, walkthrough, report, code) e opcionalmente aguarda aprovação do usuário.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": { "type": "string", "description": "Título do artefato." },
+                        "kind": {
+                            "type": "string",
+                            "enum": ["plan", "walkthrough", "report", "code"],
+                            "description": "Tipo do artefato."
+                        },
+                        "content": { "type": "string", "description": "Conteúdo Markdown completo do artefato." },
+                        "request_feedback": { "type": "boolean", "description": "Se true, pausa aguardando aprovação ou comentários do usuário." },
+                        "artifact_id": { "type": "string", "description": "ID existente opcional para criar nova versão do mesmo artefato." }
+                    },
+                    "required": ["title", "kind", "content"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "search_web",
+                "description": "Pesquisa na web em Rust puro (SearXNG se WMAP_SEARCH_URL estiver definido, ou DuckDuckGo HTML sem chave de API).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Termos de pesquisa na web." },
+                        "limit": { "type": "integer", "description": "Máx. resultados (padrão: 6, máx.: 15)." }
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "invoke_subagent",
+                "description": "Inicia um subagente assíncrono especializado para executar uma subtarefa em paralelo (no workspace atual ou em git worktree isolado).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "role": { "type": "string", "description": "Papel curto do subagente (ex.: 'Code Reviewer', 'Test Runner')." },
+                        "prompt": { "type": "string", "description": "Instrução completa e critério de conclusão para o subagente." },
+                        "workspace_mode": {
+                            "type": "string",
+                            "enum": ["inherit", "worktree"],
+                            "description": "Modo de workspace ('inherit' compartilha cwd; 'worktree' cria git worktree isolado)."
+                        }
+                    },
+                    "required": ["role", "prompt"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "send_message",
+                "description": "Envia uma mensagem ou instrução adicional para um subagente já criado.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "subagent_id": { "type": "string", "description": "ID retornado por invoke_subagent." },
+                        "message": { "type": "string", "description": "Conteúdo da mensagem para o subagente." }
+                    },
+                    "required": ["subagent_id", "message"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "list_subagents",
+                "description": "Lista todos os subagentes criados nesta execução com status, workspace e resumo mais recente.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {},
+                    "required": []
                 }
             }
         }),
@@ -341,6 +615,43 @@ pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
     }
 
     schemas
+}
+
+/// Retorna as 2 meta-ferramentas super compactas de Lazy MCP Discovery (`mcp_discover` e `mcp_call`).
+/// Só devem ser injetadas no prompt quando houver servidores MCP ativos no `McpPool`.
+pub fn mcp_lazy_tool_schemas() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "mcp_discover",
+                "description": "Busca ferramentas nos servidores MCP conectados por palavras-chave e retorna nomes e parâmetros.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": { "type": "string", "description": "Palavras-chave (servidor, ação ou tema)." },
+                        "limit": { "type": "integer", "description": "Máx. resultados (padrão: 6)." }
+                    },
+                    "required": ["query"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "mcp_call",
+                "description": "Executa uma ferramenta MCP descoberta via `mcp_discover`.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "tool": { "type": "string", "description": "Nome da tool (`mcp__srv__tool`, `srv__tool` ou curto)." },
+                        "arguments": { "type": "object", "description": "Objeto JSON de argumentos." }
+                    },
+                    "required": ["tool"]
+                }
+            }
+        }),
+    ]
 }
 
 /// Gera uma prévia legível da ação antes da execução (exibida ao usuário para aprovação).
@@ -453,6 +764,129 @@ pub fn preview_action(tool_name: &str, args: &Value, workspace_root: &Path) -> S
             }
             msg
         }
+        "memory_search" => {
+            let q = args.get("query").and_then(Value::as_str).unwrap_or("");
+            format!("Buscar memória local SQLite FTS5: `{}`", q)
+        }
+        "memory_save" => {
+            let title = args.get("title").and_then(Value::as_str).unwrap_or("memória");
+            format!("Salvar memória permanente no SQLite local: `{}`", title)
+        }
+        "web_fetch" => {
+            let url = args.get("url").and_then(Value::as_str).unwrap_or("<url>");
+            format!("Consultar URL HTTP em Rust: {}", url)
+        }
+        "search_web" => {
+            let q = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let limit = parse_bounded_usize(args.get("limit"), 6, 1, 15);
+            format!("Pesquisar na web: `{}` (máx. {} resultados)", q, limit)
+        }
+        "update_steps" => {
+            let count = args
+                .get("steps")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0);
+            format!("Atualizar checklist ({} passo(s))", count)
+        }
+        "update_focus" => {
+            let focus = args.get("focus").and_then(Value::as_str).unwrap_or("");
+            let (short, trunc) = truncate_chars(focus, 120);
+            format!("Atualizar foco: {}{}", short, if trunc { "..." } else { "" })
+        }
+        "ask_question" => {
+            let count = args
+                .get("questions")
+                .and_then(Value::as_array)
+                .map(|a| a.len())
+                .unwrap_or(0);
+            format!("Fazer {} pergunta(s) interativa(s) ao usuário", count)
+        }
+        "create_artifact" => {
+            let title = args.get("title").and_then(Value::as_str).unwrap_or("Artefato");
+            let kind = args.get("kind").and_then(Value::as_str).unwrap_or("report");
+            let fb = args
+                .get("request_feedback")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if fb {
+                format!("Criar artefato [{}] \"{}\" (aguardando aprovação)", kind, title)
+            } else {
+                format!("Criar artefato [{}] \"{}\"", kind, title)
+            }
+        }
+        "invoke_subagent" => {
+            let role = args.get("role").and_then(Value::as_str).unwrap_or("Subagente");
+            let mode = args
+                .get("workspace_mode")
+                .and_then(Value::as_str)
+                .unwrap_or("inherit");
+            let prompt = args.get("prompt").and_then(Value::as_str).unwrap_or("");
+            let (short, trunc) = truncate_chars(prompt, 120);
+            format!(
+                "Invocar subagente [{}] (workspace: {}): {}{}",
+                role,
+                mode,
+                short,
+                if trunc { "..." } else { "" }
+            )
+        }
+        "send_message" => {
+            let id = args.get("subagent_id").and_then(Value::as_str).unwrap_or("<id>");
+            let msg = args.get("message").and_then(Value::as_str).unwrap_or("");
+            let (short, trunc) = truncate_chars(msg, 100);
+            format!(
+                "Enviar mensagem ao subagente `{}`: {}{}",
+                id,
+                short,
+                if trunc { "..." } else { "" }
+            )
+        }
+        "list_subagents" => "Listar subagentes ativos e concluídos".to_string(),
+        "sequential_thinking" => {
+            let n = args
+                .get("thought_number")
+                .or_else(|| args.get("thoughtNumber"))
+                .and_then(Value::as_u64)
+                .unwrap_or(1);
+            let total = args
+                .get("total_thoughts")
+                .or_else(|| args.get("totalThoughts"))
+                .and_then(Value::as_u64)
+                .unwrap_or(n);
+            let rev = args
+                .get("revises_thought")
+                .or_else(|| args.get("revisesThought"))
+                .and_then(Value::as_u64);
+            let branch = args
+                .get("branch_id")
+                .or_else(|| args.get("branchId"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty());
+            let mut msg = format!("Raciocínio sequencial (passo {}/{})", n, total.max(n));
+            if let Some(r) = rev {
+                msg.push_str(&format!(" [revisando #{}]", r));
+            }
+            if let Some(b) = branch {
+                msg.push_str(&format!(" [branch: {}]", b));
+            }
+            msg
+        }
+        "mcp_discover" => {
+            let q = args.get("query").and_then(Value::as_str).unwrap_or("");
+            format!("Descobrir ferramentas MCP para: `{}`", q)
+        }
+        "mcp_call" => {
+            let target = args.get("tool").and_then(Value::as_str).unwrap_or("<tool>");
+            let inner = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let raw = serde_json::to_string(&inner).unwrap_or_else(|_| "{}".to_string());
+            let (short, truncated) = truncate_chars(&raw, 360);
+            if truncated {
+                format!("MCP `{}` com argumentos: {}...", target, short)
+            } else {
+                format!("MCP `{}` com argumentos: {}", target, short)
+            }
+        }
         name if name.starts_with("browser_") => preview_browser_action(name, args),
         other => {
             let raw = serde_json::to_string(args).unwrap_or_else(|_| "{}".to_string());
@@ -466,7 +900,7 @@ pub fn preview_action(tool_name: &str, args: &Value, workspace_root: &Path) -> S
     }
 }
 
-/// Executa uma ferramenta nativa, de navegador CDP ou de servidor MCP.
+/// Executa uma ferramenta nativa, de navegador CDP ou de servidor MCP (usando contexto padrão).
 pub fn execute_tool(
     tool_name: &str,
     args: &Value,
@@ -474,8 +908,36 @@ pub fn execute_tool(
     browser: &mut BrowserController,
     mcp: &mut McpRegistry,
 ) -> ToolExecResult {
-    if let Some(result) = execute_builtin_tool(tool_name, args, workspace_root) {
+    let ctx = FALLBACK_TOOL_CTX.get_or_init(AgentToolContext::new);
+    execute_tool_with_context(tool_name, args, workspace_root, browser, mcp, ctx)
+}
+
+/// Executa uma ferramenta nativa, meta-tool Lazy MCP (`mcp_discover`/`mcp_call`),
+/// de navegador CDP ou de servidor MCP usando o `AgentToolContext` da sessão.
+pub fn execute_tool_with_context(
+    tool_name: &str,
+    args: &Value,
+    workspace_root: &Path,
+    browser: &mut BrowserController,
+    mcp: &mut McpRegistry,
+    ctx: &AgentToolContext,
+) -> ToolExecResult {
+    if let Some(result) = execute_builtin_tool_with_context(tool_name, args, workspace_root, ctx) {
         return result;
+    }
+
+    if tool_name == "mcp_discover" {
+        return match tool_mcp_discover(args, mcp) {
+            Ok(res) => res,
+            Err(err) => ToolExecResult::error(format!("{:#}", err)),
+        };
+    }
+
+    if tool_name == "mcp_call" {
+        return match tool_mcp_call(args, mcp) {
+            Ok(res) => res,
+            Err(err) => ToolExecResult::error(format!("{:#}", err)),
+        };
     }
 
     if tool_name.starts_with("browser_") {
@@ -483,27 +945,45 @@ pub fn execute_tool(
     }
 
     if mcp.is_mcp_tool(tool_name) {
-        return match mcp.call_tool(tool_name, args.clone()) {
-            Ok(text) => {
-                let (capped, truncated) = truncate_chars(&text, MAX_TOOL_TEXT_CHARS);
-                let out = if truncated {
-                    format!("{}\n... [saída MCP truncada em {} caracteres]", capped, MAX_TOOL_TEXT_CHARS)
-                } else {
-                    capped
-                };
-                ToolExecResult::success(out)
-            }
-            Err(err) => ToolExecResult::error(format!("Erro MCP ({}): {}", tool_name, err)),
-        };
+        return call_mcp_tool_bounded(mcp, tool_name, args.clone());
     }
 
     ToolExecResult::error(format!("Ferramenta desconhecida: '{}'", tool_name))
 }
 
+fn call_mcp_tool_bounded(mcp: &mut McpRegistry, qualified_name: &str, args: Value) -> ToolExecResult {
+    match mcp.call_tool(qualified_name, args) {
+        Ok(text) => {
+            let (capped, truncated) = truncate_chars(&text, MAX_TOOL_TEXT_CHARS);
+            let out = if truncated {
+                format!(
+                    "{}\n... [saída MCP truncada em {} caracteres]",
+                    capped, MAX_TOOL_TEXT_CHARS
+                )
+            } else {
+                capped
+            };
+            ToolExecResult::success(out)
+        }
+        Err(err) => ToolExecResult::error(format!("Erro MCP ({}): {}", qualified_name, err)),
+    }
+}
+
+#[cfg(test)]
 fn execute_builtin_tool(
     tool_name: &str,
     args: &Value,
     workspace_root: &Path,
+) -> Option<ToolExecResult> {
+    let ctx = FALLBACK_TOOL_CTX.get_or_init(AgentToolContext::new);
+    execute_builtin_tool_with_context(tool_name, args, workspace_root, ctx)
+}
+
+fn execute_builtin_tool_with_context(
+    tool_name: &str,
+    args: &Value,
+    workspace_root: &Path,
+    ctx: &AgentToolContext,
 ) -> Option<ToolExecResult> {
     let result = match tool_name {
         "read_file" => tool_read_file(args, workspace_root),
@@ -512,6 +992,26 @@ fn execute_builtin_tool(
         "list_dir" => tool_list_dir(args, workspace_root),
         "search_code" => tool_search_code(args, workspace_root),
         "run_command" => tool_run_command(args, workspace_root),
+        "memory_search" => tool_memory_search(args, workspace_root),
+        "memory_save" => tool_memory_save(args, workspace_root),
+        "web_fetch" => tool_web_fetch(args),
+        "search_web" => tool_search_web(args),
+        "sequential_thinking" => tool_sequential_thinking(args, ctx),
+        "update_steps" => Ok(ToolExecResult::success(
+            json!({ "ok": true, "updated": "steps" }).to_string(),
+        )),
+        "update_focus" => Ok(ToolExecResult::success(
+            json!({ "ok": true, "updated": "focus" }).to_string(),
+        )),
+        "ask_question" => Ok(ToolExecResult::error(
+            "A ferramenta `ask_question` requer o runtime interativo do WMap Studio.",
+        )),
+        "create_artifact" => Ok(ToolExecResult::error(
+            "A ferramenta `create_artifact` requer o runtime do WMap Studio.",
+        )),
+        "invoke_subagent" | "send_message" | "list_subagents" => Ok(ToolExecResult::error(
+            format!("A ferramenta `{}` requer o runtime assíncrono do WMap Studio.", tool_name),
+        )),
         _ => return None,
     };
 
@@ -519,6 +1019,1200 @@ fn execute_builtin_tool(
         Ok(res) => res,
         Err(err) => ToolExecResult::error(format!("{:#}", err)),
     })
+}
+
+fn tool_sequential_thinking(args: &Value, ctx: &AgentToolContext) -> Result<ToolExecResult> {
+    let thought = required_str(args, "thought")?;
+    let thought_number = args
+        .get("thought_number")
+        .or_else(|| args.get("thoughtNumber"))
+        .and_then(Value::as_u64)
+        .filter(|&n| n >= 1)
+        .ok_or_else(|| {
+            anyhow!("Parâmetro obrigatório 'thought_number' (integer >= 1) ausente ou inválido.")
+        })?;
+    let raw_total = args
+        .get("total_thoughts")
+        .or_else(|| args.get("totalThoughts"))
+        .and_then(Value::as_u64)
+        .filter(|&n| n >= 1)
+        .ok_or_else(|| {
+            anyhow!("Parâmetro obrigatório 'total_thoughts' (integer >= 1) ausente ou inválido.")
+        })?;
+    let total_thoughts = raw_total.max(thought_number);
+    let next_thought_needed = args
+        .get("next_thought_needed")
+        .or_else(|| args.get("nextThoughtNeeded"))
+        .and_then(Value::as_bool)
+        .ok_or_else(|| {
+            anyhow!("Parâmetro obrigatório 'next_thought_needed' (boolean) ausente ou inválido.")
+        })?;
+    let is_revision = args
+        .get("is_revision")
+        .or_else(|| args.get("isRevision"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let revises_thought = args
+        .get("revises_thought")
+        .or_else(|| args.get("revisesThought"))
+        .and_then(Value::as_u64);
+    let branch_id = args
+        .get("branch_id")
+        .or_else(|| args.get("branchId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let mut entry = json!({
+        "thought": thought,
+        "thought_number": thought_number,
+        "total_thoughts": total_thoughts,
+        "next_thought_needed": next_thought_needed,
+    });
+    if is_revision {
+        entry["is_revision"] = Value::Bool(true);
+    }
+    if let Some(rev) = revises_thought {
+        entry["revises_thought"] = json!(rev);
+    }
+    if let Some(ref b) = branch_id {
+        entry["branch_id"] = Value::String(b.clone());
+    }
+
+    let (history_length, branches) = {
+        let mut steps = ctx.thinking_steps.lock().unwrap_or_else(|e| e.into_inner());
+        if steps.len() >= MAX_THINKING_HISTORY {
+            let drain_n = steps.len() - (MAX_THINKING_HISTORY - 1);
+            steps.drain(0..drain_n);
+        }
+        steps.push(entry);
+
+        let mut branches = Vec::new();
+        for st in steps.iter() {
+            if let Some(b) = st.get("branch_id").and_then(Value::as_str) {
+                if !b.is_empty() && !branches.iter().any(|existing: &String| existing == b) {
+                    branches.push(b.to_string());
+                }
+            }
+        }
+        (steps.len(), branches)
+    };
+
+    let resp = json!({
+        "thought_number": thought_number,
+        "total_thoughts": total_thoughts,
+        "next_thought_needed": next_thought_needed,
+        "history_length": history_length,
+        "branches": branches,
+    });
+    Ok(ToolExecResult::success(resp.to_string()))
+}
+
+/// Normaliza texto para busca rápida sem acentos e em minúsculas (pt-BR / ASCII).
+pub(crate) fn normalize_search_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let mapped = match ch {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' | 'Á' | 'À' | 'Â' | 'Ã' | 'Ä' | 'Å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' | 'Ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' | 'Í' | 'Ì' | 'Î' | 'Ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' | 'Ó' | 'Ò' | 'Ô' | 'Õ' | 'Ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' | 'Ú' | 'Ù' | 'Û' | 'Ü' => 'u',
+            'ç' | 'Ç' => 'c',
+            'ñ' | 'Ñ' => 'n',
+            'ý' | 'ÿ' | 'Ý' => 'y',
+            other => other.to_ascii_lowercase(),
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+pub(crate) fn split_mcp_qualified_name(qualified: &str) -> (&str, &str) {
+    if let Some(rest) = qualified.strip_prefix("mcp__") {
+        if let Some((srv, tool)) = rest.split_once("__") {
+            return (srv, tool);
+        }
+    }
+    ("", qualified)
+}
+
+fn compact_discover_params(node: &Value, depth: usize) -> Value {
+    let Some(obj) = node.as_object() else {
+        return node.clone();
+    };
+    let mut out = Map::new();
+    if let Some(t) = obj.get("type") {
+        out.insert("type".to_string(), t.clone());
+    }
+    if let Some(en) = obj.get("enum") {
+        out.insert("enum".to_string(), en.clone());
+    }
+    if depth > 0 {
+        if let Some(desc) = obj.get("description").and_then(Value::as_str) {
+            let clean = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+            let (short, trunc) = truncate_chars(&clean, 64);
+            if !short.is_empty() {
+                out.insert(
+                    "description".to_string(),
+                    Value::String(if trunc { format!("{}…", short) } else { short }),
+                );
+            }
+        }
+    }
+    if let Some(props) = obj.get("properties").and_then(Value::as_object) {
+        let mut pmap = Map::new();
+        for (k, v) in props {
+            pmap.insert(k.clone(), compact_discover_params(v, depth + 1));
+        }
+        out.insert("properties".to_string(), Value::Object(pmap));
+    }
+    if let Some(req) = obj.get("required").and_then(Value::as_array) {
+        if !req.is_empty() {
+            out.insert("required".to_string(), Value::Array(req.clone()));
+        }
+    }
+    if let Some(items) = obj.get("items") {
+        out.insert("items".to_string(), compact_discover_params(items, depth + 1));
+    }
+    Value::Object(out)
+}
+
+/// Busca ferramentas MCP por relevância (keywords + nome do servidor + descrição, sem acentos)
+/// e retorna JSON enxuto pronto para o modelo chamar via `mcp_call`.
+pub(crate) fn discover_mcp_tools(all_mcp_schemas: &[Value], query: &str, limit: usize) -> Value {
+    let cap = limit.clamp(1, 20);
+    let query_norm = normalize_search_text(query.trim());
+    let list_all = query_norm.is_empty()
+        || matches!(query_norm.as_str(), "*" | "all" | "todos" | "todas" | "list");
+    let tokens: Vec<String> = query_norm
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() >= 2)
+        .map(ToString::to_string)
+        .collect();
+
+    let mut servers_seen: Vec<String> = Vec::new();
+    let mut scored: Vec<(usize, String, Value)> = Vec::new();
+
+    for schema in all_mcp_schemas {
+        let func = schema.get("function").unwrap_or(schema);
+        let Some(qualified) = func.get("name").and_then(Value::as_str).filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let (server, short_name) = split_mcp_qualified_name(qualified);
+        if !server.is_empty() && !servers_seen.iter().any(|s| s == server) {
+            servers_seen.push(server.to_string());
+        }
+        let raw_desc = func.get("description").and_then(Value::as_str).unwrap_or("");
+        let clean_desc = raw_desc.split_whitespace().collect::<Vec<_>>().join(" ");
+        let (short_desc, desc_trunc) = truncate_chars(&clean_desc, 140);
+        let desc_final = if desc_trunc {
+            format!("{}…", short_desc)
+        } else {
+            short_desc
+        };
+
+        let params_raw = func
+            .get("parameters")
+            .cloned()
+            .unwrap_or_else(|| json!({"type": "object", "properties": {}}));
+        let params_compact = compact_discover_params(&params_raw, 0);
+
+        let mut score = 0usize;
+        if list_all {
+            score = 1;
+        } else {
+            let server_norm = normalize_search_text(server);
+            let short_norm = normalize_search_text(short_name);
+            let qual_norm = normalize_search_text(qualified);
+            let desc_norm = normalize_search_text(&clean_desc);
+            let params_keys_norm = params_raw
+                .get("properties")
+                .and_then(Value::as_object)
+                .map(|m| {
+                    m.keys()
+                        .map(|k| normalize_search_text(k))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+
+            if !query_norm.is_empty() {
+                if qual_norm == query_norm || short_norm == query_norm {
+                    score += 30;
+                } else if qual_norm.contains(&query_norm) || short_norm.contains(&query_norm) {
+                    score += 18;
+                }
+                if !server_norm.is_empty() && server_norm.contains(&query_norm) {
+                    score += 16;
+                }
+                if desc_norm.contains(&query_norm) {
+                    score += 8;
+                }
+            }
+
+            for tok in &tokens {
+                if !server_norm.is_empty() {
+                    if server_norm == *tok {
+                        score += 14;
+                    } else if server_norm.contains(tok.as_str()) {
+                        score += 8;
+                    }
+                }
+                if short_norm == *tok {
+                    score += 14;
+                } else if short_norm.contains(tok.as_str()) {
+                    score += 9;
+                }
+                if desc_norm.contains(tok.as_str()) {
+                    score += 4;
+                }
+                if params_keys_norm.contains(tok.as_str()) {
+                    score += 2;
+                }
+            }
+        }
+
+        if score > 0 {
+            let item = json!({
+                "tool": qualified,
+                "server": server,
+                "description": desc_final,
+                "parameters": params_compact,
+            });
+            scored.push((score, qualified.to_string(), item));
+        }
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let total_matched = scored.len();
+    let matches: Vec<Value> = scored.into_iter().take(cap).map(|(_, _, v)| v).collect();
+
+    json!({
+        "query": query,
+        "total_catalog": all_mcp_schemas.len(),
+        "total_matched": total_matched,
+        "servers": servers_seen,
+        "matches": matches,
+    })
+}
+
+/// Resolve um nome de tool MCP informado pelo modelo (`mcp__srv__tool`, `srv__tool` ou nome curto único).
+pub(crate) fn resolve_mcp_tool_name(all_mcp_schemas: &[Value], requested: &str) -> Result<String> {
+    let trimmed = requested.trim();
+    if trimmed.is_empty() {
+        bail!("Parâmetro obrigatório 'tool' não pode ser vazio.");
+    }
+
+    let names: Vec<&str> = all_mcp_schemas
+        .iter()
+        .filter_map(|s| s.get("function").unwrap_or(s).get("name").and_then(Value::as_str))
+        .collect();
+
+    if names.is_empty() {
+        bail!("Nenhuma ferramenta MCP ativa no pool atual.");
+    }
+
+    // 1. Nome qualificado exato (`mcp__server__tool`)
+    if let Some(&exact) = names.iter().find(|&&n| n == trimmed) {
+        return Ok(exact.to_string());
+    }
+    let req_lower = trimmed.to_ascii_lowercase();
+    if let Some(&ci) = names.iter().find(|&&n| n.to_ascii_lowercase() == req_lower) {
+        return Ok(ci.to_string());
+    }
+
+    // 2. Formato `server__tool` (sem prefixo `mcp__`)
+    let with_prefix = format!("mcp__{}", trimmed);
+    if let Some(&exact) = names.iter().find(|&&n| n == with_prefix) {
+        return Ok(exact.to_string());
+    }
+    let with_prefix_lower = with_prefix.to_ascii_lowercase();
+    if let Some(&ci) = names
+        .iter()
+        .find(|&&n| n.to_ascii_lowercase() == with_prefix_lower)
+    {
+        return Ok(ci.to_string());
+    }
+
+    // 3. Nome curto único da tool (parte após `mcp__<server>__`)
+    let short_matches: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|&n| {
+            let (_, short) = split_mcp_qualified_name(n);
+            short.eq_ignore_ascii_case(trimmed)
+        })
+        .collect();
+
+    match short_matches.len() {
+        1 => Ok(short_matches[0].to_string()),
+        n if n > 1 => bail!(
+            "Ferramenta MCP '{}' é ambígua ({} correspondências). Especifique o nome completo: {}",
+            trimmed,
+            n,
+            short_matches.join(", ")
+        ),
+        _ => bail!(
+            "Ferramenta MCP '{}' não encontrada. Use `mcp_discover` para consultar as ferramentas disponíveis.",
+            trimmed
+        ),
+    }
+}
+
+fn tool_mcp_discover(args: &Value, mcp: &McpRegistry) -> Result<ToolExecResult> {
+    let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+    let limit = parse_bounded_usize(args.get("limit"), 6, 1, 20);
+    let schemas = mcp.tool_schemas();
+    let result = discover_mcp_tools(&schemas, query, limit);
+    let raw = result.to_string();
+    let (capped, truncated) = truncate_chars(&raw, MAX_TOOL_TEXT_CHARS);
+    let out = if truncated {
+        format!(
+            "{}\n... [catálogo MCP truncado em {} caracteres]",
+            capped, MAX_TOOL_TEXT_CHARS
+        )
+    } else {
+        capped
+    };
+    Ok(ToolExecResult::success(out))
+}
+
+fn tool_mcp_call(args: &Value, mcp: &mut McpRegistry) -> Result<ToolExecResult> {
+    let requested = required_str(args, "tool")?;
+    let schemas = mcp.tool_schemas();
+    let qualified = resolve_mcp_tool_name(&schemas, requested)?;
+    let inner_args = args
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    Ok(call_mcp_tool_bounded(mcp, &qualified, inner_args))
+}
+
+fn tool_memory_search(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
+    let query = required_str(args, "query")?;
+    let limit = parse_bounded_usize(args.get("limit"), 6, 1, 20);
+    let cache = crate::context_cache::ContextCacheDb::open(
+        &crate::context_cache::default_context_cache_path(),
+    )?;
+    let scope = workspace_root.display().to_string();
+    let hits = cache.recall(query, Some(&scope), limit, 1200)?;
+    if hits.is_empty() {
+        return Ok(ToolExecResult::success(format!(
+            "Nenhuma memória encontrada para '{}'.",
+            query
+        )));
+    }
+    let mut out = format!("Memórias encontradas ({}):\n", hits.len());
+    for h in hits {
+        out.push_str(&format!(
+            "- [{}] {}: {}\n",
+            h.kind, h.title, h.content
+        ));
+    }
+    Ok(ToolExecResult::success(out))
+}
+
+fn tool_memory_save(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
+    let title = required_str(args, "title")?;
+    let content = required_str(args, "content")?;
+    let pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+    let kind = args.get("kind").and_then(Value::as_str).unwrap_or("fact");
+    let cache = crate::context_cache::ContextCacheDb::open(
+        &crate::context_cache::default_context_cache_path(),
+    )?;
+    let scope = workspace_root.display().to_string();
+    let chunk = cache.store_memory(&scope, kind, title, content, pinned)?;
+    Ok(ToolExecResult::success(format!(
+        "Memória #{} salva no SQLite FTS5 local (pinned={}): {}",
+        chunk.id, chunk.pinned, chunk.title
+    )))
+}
+
+fn strip_html_to_text(html: &str) -> String {
+    let mut cleaned = String::with_capacity(html.len().min(64_000));
+    let mut in_tag = false;
+    let mut skip_tag: Option<&str> = None;
+    let bytes = html.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            in_tag = true;
+            let rest = &html[i..].to_ascii_lowercase();
+            if skip_tag.is_none() {
+                if rest.starts_with("<script") {
+                    skip_tag = Some("</script>");
+                } else if rest.starts_with("<style") {
+                    skip_tag = Some("</style>");
+                }
+            } else if let Some(end_tag) = skip_tag {
+                if rest.starts_with(end_tag) {
+                    skip_tag = None;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'>' {
+            in_tag = false;
+            cleaned.push(' ');
+            i += 1;
+            continue;
+        }
+        if !in_tag && skip_tag.is_none() {
+            if let Some(ch) = html[i..].chars().next() {
+                cleaned.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+        }
+        i += 1;
+    }
+    cleaned
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn tool_web_fetch(args: &Value) -> Result<ToolExecResult> {
+    let url = required_str(args, "url")?;
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        bail!("URL inválida '{}': use http:// ou https://", url);
+    }
+    let max_chars = parse_bounded_usize(args.get("max_chars"), 8_000, 500, MAX_TOOL_TEXT_CHARS);
+    let url_owned = url.to_string();
+    let fetch_fut = async move {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent("WMapStudio/2.2")
+            .build()?;
+        let resp = client.get(&url_owned).send().await?;
+        let status = resp.status();
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let body = resp.text().await?;
+        Ok::<(u16, String, String), anyhow::Error>((status.as_u16(), ctype, body))
+    };
+
+    let (status, ctype, raw_body) = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(fetch_fut)?,
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(fetch_fut)?,
+    };
+
+    let text = if ctype.contains("html") || raw_body.trim_start().starts_with('<') {
+        strip_html_to_text(&raw_body)
+    } else {
+        raw_body
+    };
+    let (capped, truncated) = truncate_chars(&text, max_chars);
+    let mut out = format!("HTTP {} · {}\n\n{}", status, url, capped);
+    if truncated {
+        out.push_str(&format!("\n... [truncado em {} caracteres]", max_chars));
+    }
+    Ok(ToolExecResult::success(out))
+}
+
+fn percent_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            other => {
+                out.push_str(&format!("%{:02X}", other));
+            }
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn decode_html_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after_amp = &rest[amp + 1..];
+        if let Some(semi) = after_amp.find(';') {
+            if semi > 0 && semi <= 10 {
+                let ent = &after_amp[..semi];
+                let decoded: Option<char> = match ent {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "nbsp" => Some(' '),
+                    _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                        u32::from_str_radix(&ent[2..], 16).ok().and_then(char::from_u32)
+                    }
+                    _ if ent.starts_with('#') => {
+                        ent[1..].parse::<u32>().ok().and_then(char::from_u32)
+                    }
+                    _ => None,
+                };
+                if let Some(ch) = decoded {
+                    out.push(ch);
+                    rest = &after_amp[semi + 1..];
+                    continue;
+                }
+            }
+        }
+        out.push('&');
+        rest = after_amp;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn extract_attr_value(tag_html: &str, attr_name: &str) -> Option<String> {
+    let lower = tag_html.to_ascii_lowercase();
+    let needle = format!("{}=", attr_name.to_ascii_lowercase());
+    let mut offset = 0usize;
+    while let Some(pos) = lower[offset..].find(&needle) {
+        let abs = offset + pos;
+        let boundary_ok = abs == 0
+            || lower.as_bytes()[abs - 1].is_ascii_whitespace()
+            || lower.as_bytes()[abs - 1] == b'<';
+        if !boundary_ok {
+            offset = abs + needle.len();
+            continue;
+        }
+        let val_start = abs + needle.len();
+        let rest = tag_html[val_start..].trim_start();
+        if let Some(quoted) = rest.strip_prefix('"') {
+            let end = quoted.find('"')?;
+            return Some(quoted[..end].to_string());
+        } else if let Some(quoted) = rest.strip_prefix('\'') {
+            let end = quoted.find('\'')?;
+            return Some(quoted[..end].to_string());
+        } else {
+            let end = rest
+                .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                .unwrap_or(rest.len());
+            return Some(rest[..end].to_string());
+        }
+    }
+    None
+}
+
+fn unwrap_ddg_url(raw_href: &str) -> String {
+    let decoded_entities = decode_html_entities(raw_href.trim());
+    if let Some(idx) = decoded_entities.find("uddg=") {
+        let after = &decoded_entities[idx + "uddg=".len()..];
+        let param = after.split('&').next().unwrap_or(after);
+        let unwrapped = percent_decode(param);
+        if !unwrapped.trim().is_empty() {
+            return unwrapped;
+        }
+    }
+    if decoded_entities.starts_with("//") {
+        format!("https:{}", decoded_entities)
+    } else {
+        decoded_entities
+    }
+}
+
+fn clean_inline_html(fragment: &str) -> String {
+    let stripped = strip_html_to_text(fragment);
+    decode_html_entities(&stripped)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn floor_char_boundary(s: &str, max_byte: usize) -> usize {
+    let mut idx = max_byte.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+/// Faz parsing em Rust puro dos resultados HTML do DuckDuckGo (`/html/` ou Lite),
+/// desempacotando redirecionamentos `uddg=` e decodificando entidades HTML.
+pub(crate) fn parse_duckduckgo_html_results(html: &str, limit: usize) -> Vec<WebSearchResult> {
+    let cap = limit.clamp(1, 30);
+    let mut results = Vec::new();
+    let mut seen_urls = HashSet::new();
+
+    // Detecta marcadores de link de resultado do DDG HTML (`result__a`) ou Lite (`result-link`).
+    let marker = if html.contains("result__a") {
+        "result__a"
+    } else if html.contains("result-link") {
+        "result-link"
+    } else {
+        return results;
+    };
+
+    let snippet_markers = ["result__snippet", "result-snippet"];
+    let mut search_from = 0usize;
+
+    while results.len() < cap {
+        let Some(rel_pos) = html[search_from..].find(marker) else {
+            break;
+        };
+        let marker_pos = search_from + rel_pos;
+        search_from = marker_pos + marker.len();
+
+        let Some(a_start) = html[..marker_pos].rfind("<a") else {
+            continue;
+        };
+        if html[a_start..marker_pos].contains('>') {
+            continue;
+        }
+        let Some(open_end_rel) = html[marker_pos..].find('>') else {
+            continue;
+        };
+        let open_end = marker_pos + open_end_rel;
+        let open_tag = &html[a_start..=open_end];
+
+        let Some(close_a_rel) = html[open_end + 1..].find("</a>") else {
+            continue;
+        };
+        let close_a_start = open_end + 1 + close_a_rel;
+        let close_a_end = close_a_start + "</a>".len();
+        search_from = close_a_end;
+
+        let Some(raw_href) = extract_attr_value(open_tag, "href") else {
+            continue;
+        };
+        let url = unwrap_ddg_url(&raw_href);
+        if url.is_empty() || (!url.starts_with("http://") && !url.starts_with("https://")) {
+            continue;
+        }
+        let title = clean_inline_html(&html[open_end + 1..close_a_start]);
+        if title.is_empty() {
+            continue;
+        }
+        if !seen_urls.insert(url.clone()) {
+            continue;
+        }
+
+        // Busca o snippet correspondente antes do próximo resultado.
+        let next_marker_pos = html[close_a_end..]
+            .find(marker)
+            .map(|off| close_a_end + off)
+            .unwrap_or(html.len());
+        let window_end = floor_char_boundary(html, next_marker_pos.min(close_a_end.saturating_add(4096)));
+        let window = &html[close_a_end..window_end];
+
+        let mut snippet = String::new();
+        for sm in snippet_markers {
+            if let Some(sp) = window.find(sm) {
+                if let Some(gt_rel) = window[sp..].find('>') {
+                    let body_start = sp + gt_rel + 1;
+                    let tail = &window[body_start..];
+                    let end_rel = ["</a>", "</div>", "</td>", "</p>", "</span>"]
+                        .iter()
+                        .filter_map(|tag| tail.find(tag))
+                        .min()
+                        .unwrap_or_else(|| floor_char_boundary(tail, 600));
+                    snippet = clean_inline_html(&tail[..end_rel]);
+                    if !snippet.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+
+        results.push(WebSearchResult {
+            title,
+            url,
+            snippet,
+        });
+    }
+
+    results
+}
+
+fn tool_search_web(args: &Value) -> Result<ToolExecResult> {
+    let query = required_str(args, "query")?;
+    let limit = parse_bounded_usize(args.get("limit"), 6, 1, 15);
+    let encoded_q = percent_encode_query(query.trim());
+    let searx_base = std::env::var("WMAP_SEARCH_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty());
+
+    let query_owned = query.trim().to_string();
+    let fetch_fut = async move {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(20))
+            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+            .build()?;
+
+        if let Some(base) = searx_base {
+            let url = format!("{}/search?q={}&format=json", base, encoded_q);
+            let resp = client.get(&url).send().await?;
+            let status = resp.status();
+            if !status.is_success() {
+                bail!("SearXNG retornou HTTP {} para {}", status.as_u16(), url);
+            }
+            let payload: Value = resp.json().await?;
+            let mut results = Vec::new();
+            if let Some(arr) = payload.get("results").and_then(Value::as_array) {
+                for item in arr.iter().take(limit) {
+                    let title = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let link = item
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let snippet = item
+                        .get("content")
+                        .or_else(|| item.get("snippet"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if !title.is_empty() && !link.is_empty() {
+                        results.push(WebSearchResult {
+                            title,
+                            url: link,
+                            snippet,
+                        });
+                    }
+                }
+            }
+            return Ok::<(&'static str, Vec<WebSearchResult>), anyhow::Error>(("searxng", results));
+        }
+
+        let ddg_url = format!("https://html.duckduckgo.com/html/?q={}", encoded_q);
+        let resp = client.get(&ddg_url).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            bail!("DuckDuckGo retornou HTTP {} para '{}'", status.as_u16(), query_owned);
+        }
+        let html = resp.text().await?;
+        let results = parse_duckduckgo_html_results(&html, limit);
+        Ok(("duckduckgo", results))
+    };
+
+    let (provider, results) = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(fetch_fut)?,
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(fetch_fut)?,
+    };
+
+    let out = json!({
+        "query": query.trim(),
+        "provider": provider,
+        "results": results,
+    });
+    let raw = serde_json::to_string_pretty(&out).unwrap_or_else(|_| out.to_string());
+    let (capped, truncated) = truncate_chars(&raw, MAX_TOOL_TEXT_CHARS);
+    let final_out = if truncated {
+        format!("{}\n... [resultados truncados em {} caracteres]", capped, MAX_TOOL_TEXT_CHARS)
+    } else {
+        capped
+    };
+    Ok(ToolExecResult::success(final_out))
+}
+
+fn extract_pdf_text_from_doc(doc: &lopdf::Document) -> (String, usize) {
+    let pages = doc.get_pages();
+    let page_count = pages.len();
+    let mut sections = Vec::new();
+    for &page_num in pages.keys() {
+        if let Ok(page_text) = doc.extract_text(&[page_num]) {
+            let trimmed = page_text.trim();
+            if !trimmed.is_empty() {
+                if page_count > 1 {
+                    sections.push(format!("--- Página {} ---\n{}", page_num, trimmed));
+                } else {
+                    sections.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    (sections.join("\n\n"), page_count)
+}
+
+fn extract_pdf_text_via_pdftotext(path: &Path) -> Option<String> {
+    let out = Command::new("pdftotext")
+        .arg(path)
+        .arg("-")
+        .env("PATH", crate::mcp_client::enriched_path_env())
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn extract_pdf_text_from_path(path: &Path) -> Result<(String, Option<usize>)> {
+    let mut pages_opt = None;
+    let mut load_err: Option<String> = None;
+
+    match lopdf::Document::load(path) {
+        Ok(doc) => {
+            let (text, pages) = extract_pdf_text_from_doc(&doc);
+            pages_opt = Some(pages);
+            if !text.trim().is_empty() {
+                return Ok((text, pages_opt));
+            }
+        }
+        Err(err) => {
+            load_err = Some(err.to_string());
+        }
+    }
+
+    if let Some(cli_text) = extract_pdf_text_via_pdftotext(path) {
+        return Ok((cli_text, pages_opt));
+    }
+
+    if let Some(err) = load_err {
+        bail!("Falha ao extrair texto do PDF '{}': {}", path.display(), err);
+    }
+    Ok((String::new(), pages_opt))
+}
+
+#[allow(dead_code)]
+fn find_binary_in_path(name: &str) -> Option<PathBuf> {
+    let path_env = crate::mcp_client::enriched_path_env();
+    for dir in std::env::split_paths(&path_env) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        #[cfg(windows)]
+        {
+            let exe = dir.join(format!("{}.exe", name));
+            if exe.is_file() {
+                return Some(exe);
+            }
+        }
+    }
+    None
+}
+
+#[allow(dead_code)]
+fn try_transcribe_audio_offline(filename: &str, bytes: &[u8]) -> Option<String> {
+    let ext = Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("wav")
+        .to_ascii_lowercase();
+    let whisper_cli = find_binary_in_path("whisper-cli");
+    let whisper_py = if whisper_cli.is_none() {
+        find_binary_in_path("whisper")
+    } else {
+        None
+    };
+    if whisper_cli.is_none() && whisper_py.is_none() {
+        return None;
+    }
+
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = std::env::temp_dir().join(format!("wmap-audio-{}-{}", std::process::id(), ts));
+    if fs::create_dir_all(&tmp_dir).is_err() {
+        return None;
+    }
+    let tmp_audio = tmp_dir.join(format!("input.{}", ext));
+    if fs::write(&tmp_audio, bytes).is_err() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return None;
+    }
+
+    let transcript = if let Some(bin) = whisper_cli {
+        let mut cmd = Command::new(bin);
+        cmd.arg("-f").arg(&tmp_audio).arg("--no-timestamps");
+        if let Ok(model_path) = std::env::var("WMAP_WHISPER_MODEL") {
+            if !model_path.trim().is_empty() {
+                cmd.arg("-m").arg(model_path.trim());
+            }
+        }
+        cmd.env("PATH", crate::mcp_client::enriched_path_env())
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else if let Some(bin) = whisper_py {
+        let ok = Command::new(bin)
+            .arg(&tmp_audio)
+            .args(["--output_format", "txt", "--output_dir"])
+            .arg(&tmp_dir)
+            .env("PATH", crate::mcp_client::enriched_path_env())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()
+            .is_some_and(|s| s.success());
+        if ok {
+            fs::read_to_string(tmp_dir.join("input.txt"))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    transcript
+}
+
+/// Extrai texto limpo de documentos enviados pelo usuário (PDF via `lopdf` + fallback `pdftotext`,
+/// arquivos de texto/código/dados UTF-8, ou áudio com transcrição local opcional via Whisper).
+#[allow(dead_code)]
+pub fn extract_uploaded_document_text(
+    filename: &str,
+    bytes: &[u8],
+) -> std::result::Result<ExtractedDocument, String> {
+    let clean_name = filename.trim();
+    if clean_name.is_empty() {
+        return Err("Nome de arquivo vazio.".to_string());
+    }
+    let ext = Path::new(clean_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    match ext.as_str() {
+        "pdf" => {
+            let mut pages_opt: Option<usize> = None;
+            let mut load_err: Option<String> = None;
+            let mut extracted = String::new();
+
+            match lopdf::Document::load_mem(bytes) {
+                Ok(doc) => {
+                    let (txt, pages) = extract_pdf_text_from_doc(&doc);
+                    pages_opt = Some(pages);
+                    extracted = txt;
+                }
+                Err(err) => {
+                    load_err = Some(err.to_string());
+                }
+            }
+
+            if extracted.trim().is_empty() {
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                let tmp_pdf = std::env::temp_dir()
+                    .join(format!("wmap-upload-{}-{}.pdf", std::process::id(), ts));
+                if fs::write(&tmp_pdf, bytes).is_ok() {
+                    if let Some(cli_text) = extract_pdf_text_via_pdftotext(&tmp_pdf) {
+                        extracted = cli_text;
+                    }
+                    let _ = fs::remove_file(&tmp_pdf);
+                }
+            }
+
+            if extracted.trim().is_empty() {
+                if let Some(err) = load_err {
+                    return Err(format!(
+                        "Falha ao ler PDF '{}': {} (e `pdftotext` não retornou texto).",
+                        clean_name, err
+                    ));
+                }
+            }
+
+            let (capped, truncated) = truncate_chars(&extracted, MAX_UPLOAD_EXTRACT_CHARS);
+            let chars = capped.chars().count();
+            Ok(ExtractedDocument {
+                filename: clean_name.to_string(),
+                kind: "pdf".to_string(),
+                chars,
+                pages: pages_opt,
+                text: capped,
+                truncated,
+            })
+        }
+        "mp3" | "wav" | "ogg" | "m4a" | "flac" | "webm" => {
+            let raw_text = if let Some(transcript) = try_transcribe_audio_offline(clean_name, bytes) {
+                transcript
+            } else {
+                format!(
+                    "[Áudio anexado: {} · formato: .{} · tamanho: {}]\n\
+                     Transcrição automática offline não disponível porque `whisper-cli` (whisper.cpp) ou `whisper` (openai-whisper) não foi encontrado no PATH.\n\
+                     Para habilitar transcrição 100% local, instale `whisper-cli` (opcionalmente definindo `WMAP_WHISPER_MODEL=/caminho/modelo.bin`) ou `pip install openai-whisper`.",
+                    clean_name,
+                    ext,
+                    format_bytes(bytes.len() as u64)
+                )
+            };
+            let (capped, truncated) = truncate_chars(&raw_text, MAX_UPLOAD_EXTRACT_CHARS);
+            let chars = capped.chars().count();
+            Ok(ExtractedDocument {
+                filename: clean_name.to_string(),
+                kind: "audio".to_string(),
+                chars,
+                pages: None,
+                text: capped,
+                truncated,
+            })
+        }
+        "txt" | "md" | "markdown" | "csv" | "tsv" | "json" | "jsonl" | "rs" | "py" | "js"
+        | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "html" | "htm" | "css" | "scss" | "toml"
+        | "yaml" | "yml" | "xml" | "sql" | "sh" | "bash" | "zsh" | "log" | "ini" | "cfg"
+        | "conf" | "c" | "h" | "cpp" | "hpp" | "go" | "java" | "kt" | "swift" | "rb" | "php"
+        | "vue" | "svelte" => {
+            let decoded = String::from_utf8_lossy(bytes);
+            let cleaned = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
+            let (capped, truncated) = truncate_chars(cleaned, MAX_UPLOAD_EXTRACT_CHARS);
+            let chars = capped.chars().count();
+            Ok(ExtractedDocument {
+                filename: clean_name.to_string(),
+                kind: "text".to_string(),
+                chars,
+                pages: None,
+                text: capped,
+                truncated,
+            })
+        }
+        _ => {
+            let probe = bytes.len().min(4096);
+            if bytes[..probe].contains(&0) {
+                return Err(format!(
+                    "Arquivo binário não suportado para extração de texto: '{}'.",
+                    clean_name
+                ));
+            }
+            let decoded = String::from_utf8_lossy(bytes);
+            let cleaned = decoded.strip_prefix('\u{feff}').unwrap_or(&decoded);
+            let (capped, truncated) = truncate_chars(cleaned, MAX_UPLOAD_EXTRACT_CHARS);
+            let chars = capped.chars().count();
+            Ok(ExtractedDocument {
+                filename: clean_name.to_string(),
+                kind: "text".to_string(),
+                chars,
+                pages: None,
+                text: capped,
+                truncated,
+            })
+        }
+    }
+}
+
+fn format_numbered_text_window(
+    disp: &str,
+    content: &str,
+    start_line: usize,
+    end_line: Option<usize>,
+    header_suffix: &str,
+) -> String {
+    let mut body = String::new();
+    let mut char_count = 0usize;
+    let mut line_no = 0usize;
+    let mut first_emitted: Option<usize> = None;
+    let mut last_emitted: usize = 0;
+    let mut truncated = false;
+
+    for raw_line in content.lines() {
+        line_no += 1;
+        if line_no < start_line {
+            continue;
+        }
+        if let Some(end) = end_line {
+            if line_no > end {
+                break;
+            }
+        }
+        let clean = raw_line.trim_end_matches('\r');
+        let formatted = format!("{:>4} | {}\n", line_no, clean);
+        let formatted_chars = formatted.chars().count();
+
+        if char_count + formatted_chars > MAX_READ_CHARS {
+            let remaining = MAX_READ_CHARS.saturating_sub(char_count);
+            if remaining > 0 && body.is_empty() {
+                let (partial, _) = truncate_chars(&formatted, remaining);
+                body.push_str(&partial);
+                first_emitted.get_or_insert(line_no);
+                last_emitted = line_no;
+            }
+            truncated = true;
+            break;
+        }
+
+        body.push_str(&formatted);
+        char_count += formatted_chars;
+        first_emitted.get_or_insert(line_no);
+        last_emitted = line_no;
+    }
+
+    let mut output = if let Some(first) = first_emitted {
+        format!(
+            "[{}]{} linhas {}-{}\n{}",
+            disp, header_suffix, first, last_emitted, body
+        )
+    } else if line_no == 0 {
+        format!("[{}]{} (sem texto extraível)", disp, header_suffix)
+    } else {
+        format!(
+            "[{}]{} nenhuma linha no intervalo solicitado (possui {} linhas).",
+            disp, header_suffix, line_no
+        )
+    };
+
+    if truncated {
+        output.push_str(&format!(
+            "\n... [truncado em {} caracteres; use start_line/end_line para continuar lendo]",
+            MAX_READ_CHARS
+        ));
+    }
+    output
 }
 
 fn tool_read_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
@@ -552,6 +2246,21 @@ fn tool_read_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult>
                 end
             );
         }
+    }
+
+    let is_pdf = resolved
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    if is_pdf {
+        let (pdf_text, pages) = extract_pdf_text_from_path(&resolved)?;
+        let disp = display_rel_or_abs(&resolved, workspace_root);
+        let suffix = match pages {
+            Some(p) => format!(" (PDF, {} página(s))", p),
+            None => " (PDF)".to_string(),
+        };
+        let out = format_numbered_text_window(&disp, &pdf_text, start_line, end_line, &suffix);
+        return Ok(ToolExecResult::success(out));
     }
 
     if is_likely_binary_file(&resolved)? {
@@ -760,6 +2469,46 @@ fn tool_edit_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult>
     })
 }
 
+fn make_walk_builder(root: &Path, max_depth: Option<usize>, skip_symlinks: bool) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(root);
+    builder
+        .hidden(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .git_global(false)
+        .ignore(true)
+        .parents(true)
+        .require_git(false)
+        .follow_links(false)
+        .max_depth(max_depth)
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if let Some(ft) = entry.file_type() {
+                if skip_symlinks && ft.is_symlink() {
+                    return false;
+                }
+                if ft.is_dir() {
+                    let name = entry.file_name().to_string_lossy();
+                    if should_skip_dir_name(&name) {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+    builder
+}
+
+struct ListDirNode {
+    name_lower: String,
+    name: String,
+    is_dir: bool,
+    path: PathBuf,
+    size: u64,
+}
+
 fn tool_list_dir(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
     let raw_path = args.get("path").and_then(Value::as_str).unwrap_or(".");
     let max_depth = parse_bounded_usize(
@@ -776,13 +2525,74 @@ fn tool_list_dir(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> 
     if !resolved.is_dir() {
         bail!("'{}' não é um diretório.", resolved.display());
     }
+    // Valida permissão de leitura na raiz logo de início.
+    fs::read_dir(&resolved)
+        .with_context(|| format!("Falha ao ler diretório '{}'", resolved.display()))?;
+
+    let root_key: PathBuf = resolved.components().collect();
+    let walker = make_walk_builder(&root_key, Some(max_depth), false).build();
+
+    let mut children_map: HashMap<PathBuf, Vec<ListDirNode>> = HashMap::new();
+    let max_walk_nodes = MAX_LIST_ENTRIES * 20;
+    let mut walked = 0usize;
+    let mut truncated = false;
+
+    for entry_res in walker {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        if walked >= max_walk_nodes {
+            truncated = true;
+            break;
+        }
+        walked += 1;
+
+        let path = entry.path().to_path_buf();
+        let Some(parent) = path.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir());
+        let name = entry.file_name().to_string_lossy().to_string();
+        let size = if is_dir {
+            0
+        } else {
+            entry.metadata().map(|m| m.len()).unwrap_or(0)
+        };
+
+        children_map.entry(parent).or_default().push(ListDirNode {
+            name_lower: name.to_ascii_lowercase(),
+            name,
+            is_dir,
+            path,
+            size,
+        });
+    }
+
+    for list in children_map.values_mut() {
+        list.sort_by(|a, b| {
+            (!a.is_dir)
+                .cmp(&(!b.is_dir))
+                .then_with(|| a.name_lower.cmp(&b.name_lower))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+    }
 
     let disp = display_rel_or_abs(&resolved, workspace_root);
     let mut lines = vec![format!("{}/", disp.trim_end_matches('/'))];
     let mut count = 0usize;
-    let mut truncated = false;
 
-    walk_list_dir(&resolved, 0, max_depth, &mut lines, &mut count, &mut truncated)?;
+    render_list_tree(
+        &root_key,
+        0,
+        max_depth,
+        &children_map,
+        &mut lines,
+        &mut count,
+        &mut truncated,
+    );
 
     if count == 0 {
         lines.push("  (vazio)".to_string());
@@ -808,66 +2618,178 @@ fn tool_list_dir(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> 
     Ok(ToolExecResult::success(output))
 }
 
-fn walk_list_dir(
+fn render_list_tree(
     dir: &Path,
     depth: usize,
     max_depth: usize,
+    children_map: &HashMap<PathBuf, Vec<ListDirNode>>,
     lines: &mut Vec<String>,
     count: &mut usize,
     truncated: &mut bool,
-) -> Result<()> {
+) {
     if depth >= max_depth || *truncated {
-        return Ok(());
+        return;
     }
-
-    let mut entries = Vec::new();
-    let rd = match fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(err) => {
-            if depth == 0 {
-                return Err(err)
-                    .with_context(|| format!("Falha ao ler diretório '{}'", dir.display()));
-            }
-            return Ok(());
-        }
+    let Some(entries) = children_map.get(dir) else {
+        return;
     };
 
-    for entry in rd.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(_) => continue,
-        };
-        let is_dir = file_type.is_dir();
-        if is_dir && should_skip_dir_name(&name) {
-            continue;
-        }
-        let size = if is_dir {
-            0
-        } else {
-            entry.metadata().map(|m| m.len()).unwrap_or(0)
-        };
-        entries.push((!is_dir, name.to_ascii_lowercase(), name, is_dir, entry.path(), size));
-    }
-
-    entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-
     let indent = "  ".repeat(depth + 1);
-    for (_, _, name, is_dir, path, size) in entries {
+    for node in entries {
         if *count >= MAX_LIST_ENTRIES {
             *truncated = true;
-            return Ok(());
+            return;
         }
         *count += 1;
-        if is_dir {
-            lines.push(format!("{}{}/", indent, name));
-            walk_list_dir(&path, depth + 1, max_depth, lines, count, truncated)?;
+        if node.is_dir {
+            lines.push(format!("{}{}/", indent, node.name));
+            render_list_tree(
+                &node.path,
+                depth + 1,
+                max_depth,
+                children_map,
+                lines,
+                count,
+                truncated,
+            );
         } else {
-            lines.push(format!("{}{} ({})", indent, name, format_bytes(size)));
+            lines.push(format!("{}{} ({})", indent, node.name, format_bytes(node.size)));
+        }
+    }
+}
+
+struct SearchHit {
+    rel_path: String,
+    line_no: usize,
+    formatted: String,
+}
+
+struct LocalFileCollector {
+    shared: Arc<Mutex<Vec<PathBuf>>>,
+    local: Vec<PathBuf>,
+}
+
+impl Drop for LocalFileCollector {
+    fn drop(&mut self) {
+        if !self.local.is_empty() {
+            let mut guard = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            guard.append(&mut self.local);
+        }
+    }
+}
+
+fn collect_searchable_files_parallel(root: &Path) -> Vec<PathBuf> {
+    let builder = make_walk_builder(root, None, true);
+    let shared = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+
+    builder.build_parallel().run(|| {
+        let mut collector = LocalFileCollector {
+            shared: Arc::clone(&shared),
+            local: Vec::new(),
+        };
+        Box::new(move |entry_res| {
+            if let Ok(entry) = entry_res {
+                if entry.depth() > 0 {
+                    let is_file = entry
+                        .file_type()
+                        .is_some_and(|ft| ft.is_file() && !ft.is_symlink());
+                    if is_file && !has_binary_extension(entry.path()) {
+                        collector.local.push(entry.into_path());
+                    }
+                }
+            }
+            WalkState::Continue
+        })
+    });
+
+    let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *guard)
+}
+
+fn contains_ignore_case(haystack: &str, needle_lower: &str, needle_is_ascii: bool) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_is_ascii {
+        let hb = haystack.as_bytes();
+        let nb = needle_lower.as_bytes();
+        if nb.len() > hb.len() {
+            return false;
+        }
+        let first = nb[0];
+        let end = hb.len() - nb.len();
+        for i in 0..=end {
+            if hb[i].to_ascii_lowercase() == first
+                && hb[i + 1..i + nb.len()]
+                    .iter()
+                    .zip(&nb[1..])
+                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
+            {
+                return true;
+            }
+        }
+        false
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
+}
+
+fn search_file_hits(
+    path: &Path,
+    workspace_root: &Path,
+    needle_lower: &str,
+    needle_is_ascii: bool,
+    max_results: usize,
+) -> (Vec<SearchHit>, bool) {
+    if has_binary_extension(path) {
+        return (Vec::new(), false);
+    }
+    let Ok(meta) = fs::metadata(path) else {
+        return (Vec::new(), false);
+    };
+    if !meta.is_file() || meta.len() > MAX_SEARCH_FILE_BYTES {
+        return (Vec::new(), false);
+    }
+    let Ok(bytes) = fs::read(path) else {
+        return (Vec::new(), false);
+    };
+    if bytes.is_empty() || bytes.len() as u64 > MAX_SEARCH_FILE_BYTES {
+        return (Vec::new(), false);
+    }
+    let probe_len = bytes.len().min(4096);
+    if bytes[..probe_len].contains(&0) {
+        return (Vec::new(), false);
+    }
+
+    let disp = display_rel_or_abs(path, workspace_root);
+    let content_bytes = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+    let mut hits = Vec::new();
+    let mut overflow = false;
+
+    for (idx, raw_line) in content_bytes.split(|&b| b == b'\n').enumerate() {
+        let line_no = idx + 1;
+        let line = String::from_utf8_lossy(raw_line);
+        if contains_ignore_case(&line, needle_lower, needle_is_ascii) {
+            if hits.len() >= max_results {
+                overflow = true;
+                break;
+            }
+            let clean = line.trim_end_matches('\r').trim();
+            let (snippet, trunc) = truncate_chars(clean, 240);
+            let formatted = if trunc {
+                format!("{}:{}: {}...", disp, line_no, snippet)
+            } else {
+                format!("{}:{}: {}", disp, line_no, snippet)
+            };
+            hits.push(SearchHit {
+                rel_path: disp.clone(),
+                line_no,
+                formatted,
+            });
         }
     }
 
-    Ok(())
+    (hits, overflow)
 }
 
 fn tool_search_code(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
@@ -886,14 +2808,45 @@ fn tool_search_code(args: &Value, workspace_root: &Path) -> Result<ToolExecResul
     }
 
     let needle = pattern.to_lowercase();
-    let mut hits = Vec::new();
-    let mut hit_limit = false;
+    let needle_is_ascii = needle.is_ascii();
 
-    if resolved.is_file() {
-        search_in_file(&resolved, workspace_root, &needle, max_results, &mut hits, &mut hit_limit);
+    let (mut all_hits, any_overflow) = if resolved.is_file() {
+        search_file_hits(&resolved, workspace_root, &needle, needle_is_ascii, max_results)
     } else {
-        walk_search_dir(&resolved, workspace_root, &needle, max_results, &mut hits, &mut hit_limit);
-    }
+        let files = collect_searchable_files_parallel(&resolved);
+        let per_file: Vec<(Vec<SearchHit>, bool)> = files
+            .par_iter()
+            .filter_map(|path| {
+                let (h, ov) = search_file_hits(
+                    path,
+                    workspace_root,
+                    &needle,
+                    needle_is_ascii,
+                    max_results,
+                );
+                if h.is_empty() && !ov {
+                    None
+                } else {
+                    Some((h, ov))
+                }
+            })
+            .collect();
+
+        let mut merged = Vec::new();
+        let mut overflow = false;
+        for (mut h, ov) in per_file {
+            if ov {
+                overflow = true;
+            }
+            merged.append(&mut h);
+        }
+        (merged, overflow)
+    };
+
+    all_hits.sort_by(|a, b| a.rel_path.cmp(&b.rel_path).then_with(|| a.line_no.cmp(&b.line_no)));
+    let hit_limit = any_overflow || all_hits.len() > max_results;
+    all_hits.truncate(max_results);
+    let hits: Vec<String> = all_hits.into_iter().map(|h| h.formatted).collect();
 
     let disp = display_rel_or_abs(&resolved, workspace_root);
     if hits.is_empty() {
@@ -927,110 +2880,6 @@ fn tool_search_code(args: &Value, workspace_root: &Path) -> Result<ToolExecResul
     Ok(ToolExecResult::success(final_out))
 }
 
-fn walk_search_dir(
-    dir: &Path,
-    workspace_root: &Path,
-    needle_lower: &str,
-    max_results: usize,
-    hits: &mut Vec<String>,
-    hit_limit: &mut bool,
-) {
-    if *hit_limit {
-        return;
-    }
-
-    let Ok(rd) = fs::read_dir(dir) else {
-        return;
-    };
-
-    let mut children = Vec::new();
-    for entry in rd.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let Ok(ft) = entry.file_type() else {
-            continue;
-        };
-        if ft.is_symlink() {
-            continue;
-        }
-        let is_dir = ft.is_dir();
-        if is_dir && should_skip_dir_name(&name) {
-            continue;
-        }
-        children.push((is_dir, name.to_ascii_lowercase(), entry.path()));
-    }
-
-    children.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-
-    for (is_dir, _, path) in children {
-        if *hit_limit {
-            return;
-        }
-        if is_dir {
-            walk_search_dir(&path, workspace_root, needle_lower, max_results, hits, hit_limit);
-        } else {
-            search_in_file(&path, workspace_root, needle_lower, max_results, hits, hit_limit);
-        }
-    }
-}
-
-fn search_in_file(
-    path: &Path,
-    workspace_root: &Path,
-    needle_lower: &str,
-    max_results: usize,
-    hits: &mut Vec<String>,
-    hit_limit: &mut bool,
-) {
-    if *hit_limit || has_binary_extension(path) {
-        return;
-    }
-    let Ok(meta) = fs::metadata(path) else {
-        return;
-    };
-    if !meta.is_file() || meta.len() > MAX_SEARCH_FILE_BYTES {
-        return;
-    }
-    let Ok(is_bin) = is_likely_binary_file(path) else {
-        return;
-    };
-    if is_bin {
-        return;
-    }
-
-    let Ok(file) = File::open(path) else {
-        return;
-    };
-    let mut reader = BufReader::new(file);
-    let mut buf = Vec::new();
-    let mut line_no = 0usize;
-    let disp = display_rel_or_abs(path, workspace_root);
-
-    loop {
-        buf.clear();
-        let Ok(n) = reader.read_until(b'\n', &mut buf) else {
-            break;
-        };
-        if n == 0 {
-            break;
-        }
-        line_no += 1;
-        let line = String::from_utf8_lossy(&buf);
-        if line.to_lowercase().contains(needle_lower) {
-            if hits.len() >= max_results {
-                *hit_limit = true;
-                return;
-            }
-            let clean = line.trim_end_matches(&['\r', '\n'][..]).trim();
-            let (snippet, trunc) = truncate_chars(clean, 240);
-            if trunc {
-                hits.push(format!("{}:{}: {}...", disp, line_no, snippet));
-            } else {
-                hits.push(format!("{}:{}: {}", disp, line_no, snippet));
-            }
-        }
-    }
-}
-
 fn tool_run_command(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
     let command_str = required_str(args, "command")?;
     let timeout_secs = parse_bounded_u64(
@@ -1044,6 +2893,14 @@ fn tool_run_command(args: &Value, workspace_root: &Path) -> Result<ToolExecResul
         Some(raw) => resolve_path(workspace_root, raw),
         None => workspace_root.to_path_buf(),
     };
+    run_shell_command_raw(command_str, &cwd, timeout_secs)
+}
+
+pub(crate) fn run_shell_command_raw(
+    command_str: &str,
+    cwd: &Path,
+    timeout_secs: u64,
+) -> Result<ToolExecResult> {
     if !cwd.exists() || !cwd.is_dir() {
         bail!("Diretório de trabalho inválido ou inexistente: {}", cwd.display());
     }
@@ -2451,12 +4308,404 @@ mod tests {
         );
         assert!(!shot_res.output.contains("iVBORw0KGgo"));
 
-        // 8. Schemas nativos e com browser
+        // 8. Schemas nativos e com browser (10 anteriores + 8 novos Antigravity-parity = 18)
         let base_schemas = builtin_tool_schemas(false);
-        assert_eq!(base_schemas.len(), 6);
+        assert_eq!(base_schemas.len(), 18);
         let full_schemas = builtin_tool_schemas(true);
-        assert!(full_schemas.len() > 6);
+        assert!(full_schemas.len() > 18);
+
+        // 9. Limpeza HTML para web_fetch nativo em Rust
+        let clean_html = strip_html_to_text("<html><head><style>body{color:red}</style></head><body><h1>WMap</h1><script>alert(1)</script><p>Rápido &amp; nativo</p></body></html>");
+        assert!(clean_html.contains("WMap"));
+        assert!(clean_html.contains("Rápido & nativo"));
+        assert!(!clean_html.contains("alert(1)"));
+        assert!(!clean_html.contains("color:red"));
 
         let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn test_sequential_thinking_steps_revisions_and_branches() {
+        let ws = make_temp_workspace("seq-think");
+        let ctx = AgentToolContext::new();
+
+        assert_eq!(
+            classify_tool_risk("sequential_thinking", &json!({}), &ws),
+            ToolRisk::ReadOnly
+        );
+
+        let r1 = execute_builtin_tool_with_context(
+            "sequential_thinking",
+            &json!({
+                "thought": "Mapear gargalos do prefill e I/O",
+                "thought_number": 1,
+                "total_thoughts": 3,
+                "next_thought_needed": true
+            }),
+            &ws,
+            &ctx,
+        )
+        .unwrap();
+        assert!(r1.ok, "passo 1 falhou: {}", r1.output);
+        let v1: Value = serde_json::from_str(&r1.output).expect("JSON válido");
+        assert_eq!(v1["thought_number"], 1);
+        assert_eq!(v1["total_thoughts"], 3);
+        assert_eq!(v1["next_thought_needed"], true);
+        assert_eq!(v1["history_length"], 1);
+        assert_eq!(v1["branches"], json!([]));
+
+        let r2 = execute_builtin_tool_with_context(
+            "sequential_thinking",
+            &json!({
+                "thought": "Revisar estratégia usando WalkBuilder + rayon",
+                "thought_number": 2,
+                "total_thoughts": 3,
+                "next_thought_needed": true,
+                "is_revision": true,
+                "revises_thought": 1,
+                "branch_id": "perf-parallel"
+            }),
+            &ws,
+            &ctx,
+        )
+        .unwrap();
+        assert!(r2.ok, "passo 2 falhou: {}", r2.output);
+        let v2: Value = serde_json::from_str(&r2.output).expect("JSON válido");
+        assert_eq!(v2["thought_number"], 2);
+        assert_eq!(v2["history_length"], 2);
+        assert_eq!(v2["branches"], json!(["perf-parallel"]));
+
+        let r3 = execute_builtin_tool_with_context(
+            "sequential_thinking",
+            &json!({
+                "thought": "Concluir plano com lazy MCP discovery",
+                "thought_number": 4,
+                "total_thoughts": 3,
+                "next_thought_needed": false,
+                "branch_id": "lazy-mcp"
+            }),
+            &ws,
+            &ctx,
+        )
+        .unwrap();
+        assert!(r3.ok);
+        let v3: Value = serde_json::from_str(&r3.output).expect("JSON válido");
+        // total_thoughts ajusta automaticamente para >= thought_number
+        assert_eq!(v3["total_thoughts"], 4);
+        assert_eq!(v3["next_thought_needed"], false);
+        assert_eq!(v3["history_length"], 3);
+        assert_eq!(v3["branches"], json!(["perf-parallel", "lazy-mcp"]));
+
+        let steps = ctx.thinking_steps.lock().unwrap();
+        assert_eq!(steps.len(), 3);
+        assert_eq!(steps[1]["is_revision"], true);
+        assert_eq!(steps[1]["revises_thought"], 1);
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn test_parallel_search_code_and_list_dir_respect_gitignore_and_order() {
+        let ws = make_temp_workspace("rg-parallel");
+
+        // Pasta SEM .git: `.gitignore` deve ser respeitado graças a `.require_git(false)`!
+        fs::write(ws.join(".gitignore"), "*.log\nignored_dir/\n").unwrap();
+
+        fs::create_dir_all(ws.join("ignored_dir")).unwrap();
+        fs::write(ws.join("ignored_dir/secret.txt"), "TARGET_TOKEN in ignored_dir\n").unwrap();
+        fs::write(ws.join("debug.log"), "TARGET_TOKEN in log\n").unwrap();
+
+        fs::create_dir_all(ws.join("node_modules/pkg")).unwrap();
+        fs::write(ws.join("node_modules/pkg/a.js"), "TARGET_TOKEN in nm\n").unwrap();
+        fs::create_dir_all(ws.join("target/debug")).unwrap();
+        fs::write(ws.join("target/debug/out.txt"), "TARGET_TOKEN in target\n").unwrap();
+
+        // Arquivos válidos em subdiretórios (ordem determinística esperada: a/first.rs antes de z/last.rs)
+        fs::create_dir_all(ws.join("z")).unwrap();
+        fs::write(ws.join("z/last.rs"), "line1\nlet x = \"target_token\";\n").unwrap();
+        fs::create_dir_all(ws.join("a")).unwrap();
+        fs::write(ws.join("a/first.rs"), "const A: &str = \"TARGET_TOKEN\";\nline2\nconst B: &str = \"target_token\";\n").unwrap();
+
+        // Arquivo binário com byte NUL deve ser ignorado
+        fs::write(ws.join("a/blob.dat"), b"TARGET_TOKEN\0binary_payload").unwrap();
+
+        let search_res = execute_builtin_tool(
+            "search_code",
+            &json!({"pattern": "target_token"}),
+            &ws,
+        )
+        .unwrap();
+        assert!(search_res.ok, "search_code falhou: {}", search_res.output);
+        assert!(search_res.output.contains("a/first.rs:1:"));
+        assert!(search_res.output.contains("a/first.rs:3:"));
+        assert!(search_res.output.contains("z/last.rs:2:"));
+        assert!(!search_res.output.contains("ignored_dir"));
+        assert!(!search_res.output.contains("debug.log"));
+        assert!(!search_res.output.contains("node_modules"));
+        assert!(!search_res.output.contains("target/"));
+        assert!(!search_res.output.contains("blob.dat"));
+
+        // Verifica ordenação determinística (caminho + linha)
+        let pos_a1 = search_res.output.find("a/first.rs:1:").unwrap();
+        let pos_a3 = search_res.output.find("a/first.rs:3:").unwrap();
+        let pos_z2 = search_res.output.find("z/last.rs:2:").unwrap();
+        assert!(pos_a1 < pos_a3 && pos_a3 < pos_z2);
+
+        // Verifica truncamento determinístico ao aplicar max_results=2
+        let capped = execute_builtin_tool(
+            "search_code",
+            &json!({"pattern": "target_token", "max_results": 2}),
+            &ws,
+        )
+        .unwrap();
+        assert!(capped.ok);
+        assert!(capped.output.contains("a/first.rs:1:"));
+        assert!(capped.output.contains("a/first.rs:3:"));
+        assert!(!capped.output.contains("z/last.rs:2:"));
+        assert!(capped.output.contains("limite de 2 resultados"));
+
+        // list_dir também respeita .gitignore e filtros padrão com ordenação estável
+        let list_res = execute_builtin_tool(
+            "list_dir",
+            &json!({"path": ".", "max_depth": 3}),
+            &ws,
+        )
+        .unwrap();
+        assert!(list_res.ok, "list_dir falhou: {}", list_res.output);
+        assert!(list_res.output.contains("a/"));
+        assert!(list_res.output.contains("first.rs"));
+        assert!(list_res.output.contains("z/"));
+        assert!(!list_res.output.contains("ignored_dir"));
+        assert!(!list_res.output.contains("debug.log"));
+        assert!(!list_res.output.contains("node_modules"));
+        assert!(!list_res.output.contains("target/"));
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn test_mcp_discover_and_resolve_tool_name() {
+        let ws = make_temp_workspace("mcp-discover");
+        assert_eq!(
+            classify_tool_risk("mcp_discover", &json!({"query": "docs"}), &ws),
+            ToolRisk::ReadOnly
+        );
+        assert_eq!(
+            classify_tool_risk("mcp_call", &json!({"tool": "context7__query-docs"}), &ws),
+            ToolRisk::ExternalOrDangerous
+        );
+
+        let catalog = vec![
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "mcp__context7__query-docs",
+                    "description": "[MCP:context7] Busca documentação atualizada de bibliotecas e frameworks",
+                    "parameters": {
+                        "$schema": "http://json-schema.org/draft-07/schema#",
+                        "type": "object",
+                        "properties": {
+                            "query": { "type": "string", "description": "Pergunta técnica" }
+                        },
+                        "required": ["query"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "mcp__github__list_issues",
+                    "description": "[MCP:github] Lista issues abertas em um repositório GitHub",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "repo": { "type": "string" }
+                        },
+                        "required": ["repo"]
+                    }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "mcp__sqlite__query",
+                    "description": "[MCP:sqlite] Executa consulta SQL no banco local",
+                    "parameters": { "type": "object", "properties": { "sql": { "type": "string" } } }
+                }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "mcp__postgres__query",
+                    "description": "[MCP:postgres] Executa consulta SQL no PostgreSQL",
+                    "parameters": { "type": "object", "properties": { "sql": { "type": "string" } } }
+                }
+            }),
+        ];
+
+        // Busca com acentuação normalizada ("documentacao" encontra "documentação")
+        let disc = discover_mcp_tools(&catalog, "documentacao bibliotecas", 3);
+        let matches = disc["matches"].as_array().unwrap();
+        assert!(!matches.is_empty());
+        assert_eq!(matches[0]["tool"], "mcp__context7__query-docs");
+        assert!(matches[0]["parameters"].get("$schema").is_none());
+
+        // Resolução de nomes: completo, server__tool, curto único e ambíguo
+        assert_eq!(
+            resolve_mcp_tool_name(&catalog, "mcp__github__list_issues").unwrap(),
+            "mcp__github__list_issues"
+        );
+        assert_eq!(
+            resolve_mcp_tool_name(&catalog, "github__list_issues").unwrap(),
+            "mcp__github__list_issues"
+        );
+        assert_eq!(
+            resolve_mcp_tool_name(&catalog, "list_issues").unwrap(),
+            "mcp__github__list_issues"
+        );
+        assert!(resolve_mcp_tool_name(&catalog, "query").is_err()); // ambíguo entre sqlite e postgres
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    fn build_minimal_valid_pdf_bytes(text: &str) -> Vec<u8> {
+        use lopdf::content::{Content, Operation};
+        use lopdf::{dictionary, Document, Object, Stream};
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let resources_id = doc.add_object(dictionary! {
+            "Font" => dictionary! {
+                "F1" => font_id,
+            },
+        });
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![72.into(), 720.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+        let content_id = doc.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        });
+        let pages = dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![page_id.into()],
+            "Count" => 1,
+        };
+        doc.objects.insert(pages_id, Object::Dictionary(pages));
+        let catalog_id = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog_id);
+        let mut buf = Vec::new();
+        doc.save_to(&mut buf).expect("serializar PDF mínimo válido");
+        buf
+    }
+
+    #[test]
+    fn test_extract_uploaded_document_text_plain_pdf_and_read_file_pdf() {
+        // 1. Texto / código UTF-8 com BOM
+        let txt = extract_uploaded_document_text(
+            "notes.md",
+            "\u{feff}# Plano\nLinha 2 com Rust".as_bytes(),
+        )
+        .expect("extrair markdown");
+        assert_eq!(txt.kind, "text");
+        assert_eq!(txt.pages, None);
+        assert!(!txt.truncated);
+        assert!(txt.text.starts_with("# Plano"));
+        assert_eq!(txt.chars, txt.text.chars().count());
+
+        // 2. Truncamento acima de MAX_UPLOAD_EXTRACT_CHARS
+        let big = "a".repeat(MAX_UPLOAD_EXTRACT_CHARS + 50);
+        let big_doc = extract_uploaded_document_text("big.log", big.as_bytes()).expect("big.log");
+        assert!(big_doc.truncated);
+        assert_eq!(big_doc.chars, MAX_UPLOAD_EXTRACT_CHARS);
+
+        // 3. PDF mínimo válido via lopdf
+        let pdf_bytes = build_minimal_valid_pdf_bytes("Hello WMap PDF Parity");
+        let pdf_doc =
+            extract_uploaded_document_text("spec.pdf", &pdf_bytes).expect("extrair PDF");
+        assert_eq!(pdf_doc.kind, "pdf");
+        assert_eq!(pdf_doc.pages, Some(1));
+        assert!(
+            pdf_doc.text.contains("Hello WMap PDF Parity"),
+            "texto extraído inesperado: {}",
+            pdf_doc.text
+        );
+
+        // 4. `read_file` também extrai PDFs diretamente
+        let ws = make_temp_workspace("pdf-read");
+        fs::write(ws.join("doc.pdf"), &pdf_bytes).unwrap();
+        let read_res = execute_builtin_tool("read_file", &json!({"path": "doc.pdf"}), &ws).unwrap();
+        assert!(read_res.ok, "read_file PDF falhou: {}", read_res.output);
+        assert!(read_res.output.contains("Hello WMap PDF Parity"));
+        assert!(read_res.output.contains("PDF"));
+
+        // 5. Áudio retorna documento estruturado (transcrição ou nota de setup Whisper)
+        let audio = extract_uploaded_document_text("clip.wav", b"RIFF0000WAVE").expect("audio");
+        assert_eq!(audio.kind, "audio");
+        assert!(!audio.text.is_empty());
+
+        let _ = fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn test_parse_duckduckgo_html_results_unwraps_uddg_and_entities() {
+        let sample_html = r###"
+        <html><body>
+          <div class="result">
+            <h2 class="result__title">
+              <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Frust-lang.org%2Flearn&amp;rut=abc123">
+                Learn <b>Rust</b> &amp; Cargo
+              </a>
+            </h2>
+            <a class="result__snippet" href="#">Fast &amp; safe systems language &#39;Rust&#39;.</a>
+          </div>
+          <div class="result">
+            <h2 class="result__title">
+              <a class="result__a" href="https://docs.rs/lopdf/latest/lopdf/">
+                lopdf &quot;0.34&quot; docs
+              </a>
+            </h2>
+            <div class="result__snippet">PDF manipulation in pure Rust.</div>
+          </div>
+          <div class="result">
+            <h2 class="result__title">
+              <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Frust-lang.org%2Flearn&amp;rut=dup">
+                Duplicate link
+              </a>
+            </h2>
+            <div class="result__snippet">Should be deduplicated.</div>
+          </div>
+        </body></html>
+        "###;
+
+        let parsed = parse_duckduckgo_html_results(sample_html, 5);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].title, "Learn Rust & Cargo");
+        assert_eq!(parsed[0].url, "https://rust-lang.org/learn");
+        assert_eq!(parsed[0].snippet, "Fast & safe systems language 'Rust'.");
+        assert_eq!(parsed[1].title, "lopdf \"0.34\" docs");
+        assert_eq!(parsed[1].url, "https://docs.rs/lopdf/latest/lopdf/");
+        assert_eq!(parsed[1].snippet, "PDF manipulation in pure Rust.");
+
+        let limited = parse_duckduckgo_html_results(sample_html, 1);
+        assert_eq!(limited.len(), 1);
     }
 }

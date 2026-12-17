@@ -329,8 +329,10 @@ impl Qwen4NGramTable {
 
 const EXPERT_SLOT_STRIDE: usize = 4_700_000; // 4,48 MiB contíguos por especialista (gate_up + down WXE1)
 const MAX_PINNED_RAM_EXPERTS: usize = 11_000; // Pina 100% dos 10.496 especialistas (~44,5 GiB nos 125 GiB de RAM!)
-pub(crate) const MAX_BATCH: usize = 16;       // Prefill acelerado em lotes de até 16 tokens!
+pub(crate) const MAX_BATCH: usize = 64;       // Prefill acelerado em lotes de até 64 tokens!
 pub(crate) const MAX_DECODE_BATCH: usize = 4; // Verificação MTP (1 confirmado + até 3 rascunhos)
+pub(crate) const MAX_DMA_STAGING_SLOTS: usize = 32; // Anel fixo enxuto de PinnedBufs para fallback pageable
+pub(crate) const PREFILL_BYPASS_SLOTS: usize = 16;  // Janela circular dedicada para misses m==1 em prefill grande (anti-thrashing LRU)
 
 #[inline]
 fn align128(x: usize) -> usize {
@@ -431,21 +433,29 @@ impl PackedExpertCpu {
 }
 
 /// Cache LRU verdadeiro em Slab Pool contíguo na VRAM (ZERO cuMemAlloc/cuMemFree em runtime)
-/// + Cache L2 em RAM (125 GiB) + Ring de 8 PinnedBufs para DMA PCIe 4.0 assíncrono!
+/// + Cache L2 em RAM O(1) (125 GiB) + Janela bypass anti-thrashing + Anel fixo de 32 PinnedBufs para DMA PCIe 4.0!
 pub struct ExpertLruCache {
     pub capacity: usize,
+    pub num_experts: usize,
     pub mtp_layer_idx: usize,
     pub mtp_start_slot: usize,
+    pub bypass_start_slot: usize,
+    pub bypass_end_slot: usize,
+    bypass_cursor: usize,
     pub gate_up_idx: Vec<Wxe1FrameIndex>,
     pub down_idx: Vec<Wxe1FrameIndex>,
     pub inter_size: usize,
     pub hidden_size: usize,
     slab: DeviceBuf,
     staging: Vec<PinnedBuf>,
+    staging_ev: Vec<Option<usize>>,
+    staging_cursor: usize,
+    dma_ev_cursor: usize,
     key_to_slot: HashMap<(usize, usize), (usize, Wxe1Offsets, Wxe1Offsets)>,
     slot_key: Vec<Option<(usize, usize)>>,
     slot_last_used: Vec<u64>,
-    ram_cache: HashMap<(usize, usize), PackedExpertCpu>,
+    ram_cache: Vec<Option<PackedExpertCpu>>,
+    ram_cache_count: usize,
     clock: u64,
     pub hits: u64,
     pub misses: u64,
@@ -473,25 +483,43 @@ impl ExpertLruCache {
         }
         // Isola 24 slots exclusivos no final do slab para a camada MTP (evita despejar especialistas quentes do backbone!)
         let mtp_start_slot = if has_mtp && cap >= 256 { cap - 24 } else { 0 };
+        let backbone_end = if mtp_start_slot > 0 { mtp_start_slot } else { cap };
+        // Isola 16 slots circulares no final da faixa backbone (logo antes do MTP) para misses m==1 em prefill grande!
+        let (bypass_start_slot, bypass_end_slot) = if cap >= 256 {
+            (backbone_end - PREFILL_BYPASS_SLOTS, backbone_end)
+        } else {
+            (backbone_end, backbone_end)
+        };
         let slab = eng.alloc(cap * EXPERT_SLOT_STRIDE)?;
-        let mut staging = Vec::with_capacity(cfg.num_experts_per_tok * MAX_BATCH);
-        for _ in 0..(cfg.num_experts_per_tok * MAX_BATCH) {
+        let mut staging = Vec::with_capacity(MAX_DMA_STAGING_SLOTS);
+        for _ in 0..MAX_DMA_STAGING_SLOTS {
             staging.push(eng.alloc_pinned(EXPERT_SLOT_STRIDE)?);
         }
+        let total_ram_slots = gate_up_idx.len() * cfg.num_experts;
+        let mut ram_cache = Vec::with_capacity(total_ram_slots);
+        ram_cache.resize_with(total_ram_slots, || None);
         Ok(Self {
             capacity: cap,
+            num_experts: cfg.num_experts,
             mtp_layer_idx: cfg.num_hidden_layers,
             mtp_start_slot,
+            bypass_start_slot,
+            bypass_end_slot,
+            bypass_cursor: 0,
             gate_up_idx,
             down_idx,
             inter_size: cfg.moe_intermediate_size,
             hidden_size: cfg.hidden_size,
             slab,
             staging,
+            staging_ev: vec![None; MAX_DMA_STAGING_SLOTS],
+            staging_cursor: 0,
+            dma_ev_cursor: 0,
             key_to_slot: HashMap::with_capacity(cap),
             slot_key: vec![None; cap],
             slot_last_used: vec![0; cap],
-            ram_cache: HashMap::with_capacity(10_496),
+            ram_cache,
+            ram_cache_count: 0,
             clock: 0,
             hits: 0,
             misses: 0,
@@ -499,6 +527,20 @@ impl ExpertLruCache {
             cold_extract_ms: 0.0,
             dma_copy_ms: 0.0,
         })
+    }
+
+    #[inline]
+    fn ram_idx(&self, layer: usize, eid: usize) -> usize {
+        layer * self.num_experts + eid
+    }
+
+    #[inline]
+    fn insert_ram_cache(&mut self, layer: usize, eid: usize, p: PackedExpertCpu) {
+        let idx = self.ram_idx(layer, eid);
+        if self.ram_cache[idx].is_none() {
+            self.ram_cache_count += 1;
+        }
+        self.ram_cache[idx] = Some(p);
     }
 
     /// Pré-aquece todos os especialistas MoE (40 camadas + MTP) em paralelo com `rayon` para RAM,
@@ -536,7 +578,7 @@ impl ExpertLruCache {
                         pin_ok = false;
                     }
                 }
-                self.ram_cache.insert((l, eid), p);
+                self.insert_ram_cache(l, eid, p);
                 total_loaded += 1;
             }
             if (l + 1) % 10 == 0 || l + 1 == n_layers {
@@ -560,13 +602,38 @@ impl ExpertLruCache {
 
     #[inline]
     fn slot_range_for_layer(&self, layer: usize) -> (usize, usize) {
-        if self.mtp_start_slot == 0 {
-            (0, self.capacity)
-        } else if layer == self.mtp_layer_idx {
+        if self.mtp_start_slot > 0 && layer == self.mtp_layer_idx {
             (self.mtp_start_slot, self.capacity)
         } else {
-            (0, self.mtp_start_slot)
+            (0, self.bypass_start_slot)
         }
+    }
+
+    #[inline]
+    pub fn bypass_slot_count(&self) -> usize {
+        self.bypass_end_slot - self.bypass_start_slot
+    }
+
+    #[inline]
+    pub fn main_lru_capacity(&self, layer: usize) -> usize {
+        let (lo, hi) = self.slot_range_for_layer(layer);
+        hi - lo
+    }
+
+    pub fn main_lru_available(&self, layer: usize, protected_slots: &[usize]) -> usize {
+        let (lo, hi) = self.slot_range_for_layer(layer);
+        let protected_in_range = protected_slots.iter().filter(|&&s| s >= lo && s < hi).count();
+        (hi - lo).saturating_sub(protected_in_range)
+    }
+
+    pub fn bypass_available(&self, protected_slots: &[usize]) -> usize {
+        let lo = self.bypass_start_slot;
+        let hi = self.bypass_end_slot;
+        if lo >= hi {
+            return 0;
+        }
+        let protected_in_range = protected_slots.iter().filter(|&&s| s >= lo && s < hi).count();
+        (hi - lo).saturating_sub(protected_in_range)
     }
 
     /// Tenta obter um especialista já residente na VRAM (atualizando o relógio LRU e retornando o slot).
@@ -589,6 +656,8 @@ impl ExpertLruCache {
 
     /// Carrega misses em paralelo usando `dma_stream` dedicado + CUDA Events para sobrepor PCIe 4.0 DMA
     /// com computação dos HITS e dos misses anteriores! Retorna `(gu_view, dn_view, dma_event_idx)`.
+    /// Quando `use_bypass` é true e há janela bypass configurada, usa os `PREFILL_BYPASS_SLOTS` circulares
+    /// sem despejar especialistas quentes da área principal do LRU!
     pub fn load_misses_on_dma(
         &mut self,
         bundle: &WmapBundle,
@@ -596,16 +665,18 @@ impl ExpertLruCache {
         layer: usize,
         miss_experts: &[usize],
         protected_slots: &[usize],
+        use_bypass: bool,
     ) -> Result<Vec<(Wxe1GpuView, Wxe1GpuView, usize)>> {
         if miss_experts.is_empty() {
             return Ok(Vec::new());
         }
-        // 1. Extrai em paralelo com rayon apenas os que não estão no cache L2 em RAM
-        let cold: Vec<usize> = miss_experts
-            .iter()
-            .copied()
-            .filter(|&e| !self.ram_cache.contains_key(&(layer, e)))
-            .collect();
+        // 1. Extrai em paralelo com rayon apenas os que não estão no cache L2 em RAM (lookup O(1))
+        let mut cold: Vec<usize> = Vec::new();
+        for &e in miss_experts {
+            if self.ram_cache[self.ram_idx(layer, e)].is_none() {
+                cold.push(e);
+            }
+        }
         if !cold.is_empty() {
             let tc = Instant::now();
             let gu_idx = &self.gate_up_idx[layer];
@@ -623,73 +694,117 @@ impl ExpertLruCache {
                 })
                 .collect::<Result<Vec<_>>>()?;
             for (eid, mut p) in packed_list {
-                if self.ram_cache.len() < MAX_PINNED_RAM_EXPERTS {
+                if self.ram_cache_count < MAX_PINNED_RAM_EXPERTS {
                     let _ = p.promote_to_pinned(eng);
                 }
-                self.ram_cache.insert((layer, eid), p);
+                self.insert_ram_cache(layer, eid, p);
             }
             self.cold_extract_ms += tc.elapsed().as_secs_f64() * 1000.0;
         }
 
-        // 2. Como `eng.sync()` acabou de rodar para baixar `top_indices`, todas as leituras de camadas
-        //    anteriores no slab já terminaram — `dma_stream` pode iniciar imediatamente sem barreira extra!
+        // 2. Enfileira DMA no `dma_stream` dedicado (respeitando `protected_slots`, `batch_chosen` e ring `staging`)
         let (slot_lo, slot_hi) = self.slot_range_for_layer(layer);
+        let bypass_len = self.bypass_end_slot - self.bypass_start_slot;
+        let do_bypass = use_bypass && bypass_len > 0 && layer != self.mtp_layer_idx;
         let td = Instant::now();
         let mut views = Vec::with_capacity(miss_experts.len());
         let mut batch_chosen: Vec<usize> = Vec::with_capacity(miss_experts.len());
-        for (mi, &eid) in miss_experts.iter().enumerate() {
+        for &eid in miss_experts {
             let key = (layer, eid);
-            if !cold.contains(&eid) {
+            if cold.is_empty() || !cold.contains(&eid) {
                 self.ram_hits += 1;
             }
             self.misses += 1;
 
-            // Encontra primeiro slot livre ou o slot LRU na partição da camada (nunca despejando hits nem misses deste lote!)
-            let mut chosen = slot_lo;
-            let mut best_ts = u64::MAX;
-            for s in slot_lo..slot_hi {
-                if protected_slots.contains(&s) || batch_chosen.contains(&s) {
-                    continue;
+            let chosen = if do_bypass {
+                let mut found = None;
+                for _ in 0..bypass_len {
+                    let s = self.bypass_start_slot + (self.bypass_cursor % bypass_len);
+                    self.bypass_cursor = self.bypass_cursor.wrapping_add(1);
+                    if !protected_slots.contains(&s) && !batch_chosen.contains(&s) {
+                        found = Some(s);
+                        break;
+                    }
                 }
-                if self.slot_key[s].is_none() {
-                    chosen = s;
-                    break;
+                if let Some(s) = found {
+                    s
+                } else {
+                    // Fallback defensivo caso todos os slots bypass estejam protegidos
+                    let mut c = slot_lo;
+                    let mut best_ts = u64::MAX;
+                    for s in slot_lo..slot_hi {
+                        if protected_slots.contains(&s) || batch_chosen.contains(&s) {
+                            continue;
+                        }
+                        if self.slot_key[s].is_none() {
+                            c = s;
+                            break;
+                        }
+                        if self.slot_last_used[s] < best_ts {
+                            best_ts = self.slot_last_used[s];
+                            c = s;
+                        }
+                    }
+                    c
                 }
-                if self.slot_last_used[s] < best_ts {
-                    best_ts = self.slot_last_used[s];
-                    chosen = s;
+            } else {
+                // Encontra primeiro slot livre ou o slot LRU na partição principal (nunca despejando hits nem misses deste lote!)
+                let mut c = slot_lo;
+                let mut best_ts = u64::MAX;
+                for s in slot_lo..slot_hi {
+                    if protected_slots.contains(&s) || batch_chosen.contains(&s) {
+                        continue;
+                    }
+                    if self.slot_key[s].is_none() {
+                        c = s;
+                        break;
+                    }
+                    if self.slot_last_used[s] < best_ts {
+                        best_ts = self.slot_last_used[s];
+                        c = s;
+                    }
                 }
-            }
+                c
+            };
             batch_chosen.push(chosen);
             if let Some(old_k) = self.slot_key[chosen] {
                 self.key_to_slot.remove(&old_k);
             }
 
-            let packed = self.ram_cache.get(&key).unwrap();
-            let gu_off = packed.gu;
-            let dn_off = packed.dn;
+            let ev_idx = self.dma_ev_cursor;
+            self.dma_ev_cursor = (self.dma_ev_cursor + 1) % 256;
+
             let dst = self.slot_ptr(chosen);
-            match &packed.blob {
-                ExpertRamBlob::Pinned { buf, len } => {
-                    eng.copy_htod_on_dma(dst, buf.ptr, *len, mi)?;
-                }
-                ExpertRamBlob::Pageable(vec) => {
-                    let len = vec.len();
-                    if mi >= self.staging.len() {
-                        eng.sync()?;
+            let ridx = self.ram_idx(layer, eid);
+            let (gu_off, dn_off) = {
+                let packed = self.ram_cache[ridx].as_ref().unwrap();
+                let gu_off = packed.gu;
+                let dn_off = packed.dn;
+                match &packed.blob {
+                    ExpertRamBlob::Pinned { buf, len } => {
+                        eng.copy_htod_on_dma(dst, buf.ptr, *len, ev_idx)?;
                     }
-                    let stg_idx = mi % self.staging.len();
-                    let stage = &mut self.staging[stg_idx];
-                    stage.as_mut_slice()[..len].copy_from_slice(vec);
-                    eng.copy_htod_on_dma(dst, stage.ptr, len, mi)?;
+                    ExpertRamBlob::Pageable(vec) => {
+                        let len = vec.len();
+                        let stg_idx = self.staging_cursor % self.staging.len();
+                        self.staging_cursor = self.staging_cursor.wrapping_add(1);
+                        if let Some(prev_ev) = self.staging_ev[stg_idx] {
+                            eng.wait_dma_event_host(prev_ev)?;
+                        }
+                        let stage = &mut self.staging[stg_idx];
+                        stage.as_mut_slice()[..len].copy_from_slice(vec);
+                        eng.copy_htod_on_dma(dst, stage.ptr, len, ev_idx)?;
+                        self.staging_ev[stg_idx] = Some(ev_idx);
+                    }
                 }
-            }
+                (gu_off, dn_off)
+            };
 
             self.clock += 1;
             self.slot_key[chosen] = Some(key);
             self.slot_last_used[chosen] = self.clock;
             self.key_to_slot.insert(key, (chosen, gu_off, dn_off));
-            views.push((gu_off.to_view(dst), dn_off.to_view(dst), mi));
+            views.push((gu_off.to_view(dst), dn_off.to_view(dst), ev_idx));
         }
         self.dma_copy_ms += td.elapsed().as_secs_f64() * 1000.0;
         Ok(views)
@@ -707,12 +822,13 @@ impl ExpertLruCache {
         if miss_experts.is_empty() {
             return Ok(Vec::new());
         }
-        // 1. Extrai em paralelo com rayon apenas os que não estão no cache L2 em RAM
-        let cold: Vec<usize> = miss_experts
-            .iter()
-            .copied()
-            .filter(|&e| !self.ram_cache.contains_key(&(layer, e)))
-            .collect();
+        // 1. Extrai em paralelo com rayon apenas os que não estão no cache L2 em RAM (lookup O(1))
+        let mut cold: Vec<usize> = Vec::new();
+        for &e in miss_experts {
+            if self.ram_cache[self.ram_idx(layer, e)].is_none() {
+                cold.push(e);
+            }
+        }
         if !cold.is_empty() {
             let tc = Instant::now();
             let gu_idx = &self.gate_up_idx[layer];
@@ -730,28 +846,29 @@ impl ExpertLruCache {
                 })
                 .collect::<Result<Vec<_>>>()?;
             for (eid, mut p) in packed_list {
-                if self.ram_cache.len() < MAX_PINNED_RAM_EXPERTS {
+                if self.ram_cache_count < MAX_PINNED_RAM_EXPERTS {
                     let _ = p.promote_to_pinned(eng);
                 }
-                self.ram_cache.insert((layer, eid), p);
+                self.insert_ram_cache(layer, eid, p);
             }
             self.cold_extract_ms += tc.elapsed().as_secs_f64() * 1000.0;
         }
 
         // 2. Sobe cada miss via PinnedBuf + 1 único cuMemcpyHtoDAsync para o slot LRU despejado
+        let (slot_lo, slot_hi) = self.slot_range_for_layer(layer);
         let td = Instant::now();
         let mut views = Vec::with_capacity(miss_experts.len());
         for (mi, &eid) in miss_experts.iter().enumerate() {
             let key = (layer, eid);
-            if !cold.contains(&eid) {
+            if cold.is_empty() || !cold.contains(&eid) {
                 self.ram_hits += 1;
             }
             self.misses += 1;
 
             // Encontra primeiro slot livre ou o slot com menor `slot_last_used` (verdadeiro LRU)
-            let mut chosen = 0usize;
+            let mut chosen = slot_lo;
             let mut best_ts = u64::MAX;
-            for s in 0..self.capacity {
+            for s in slot_lo..slot_hi {
                 if self.slot_key[s].is_none() {
                     chosen = s;
                     break;
@@ -765,23 +882,30 @@ impl ExpertLruCache {
                 self.key_to_slot.remove(&old_k);
             }
 
-            let packed = self.ram_cache.get(&key).unwrap();
-            let gu_off = packed.gu;
-            let dn_off = packed.dn;
             let dst = self.slot_ptr(chosen);
-            match &packed.blob {
-                ExpertRamBlob::Pinned { buf, len } => {
-                    // ZERO-COPY DMA direto da RAM page-locked para a VRAM (sem memcpy CPU!)
-                    eng.copy_htod_async(dst, buf.ptr, *len)?;
+            let ridx = self.ram_idx(layer, eid);
+            let (gu_off, dn_off) = {
+                let packed = self.ram_cache[ridx].as_ref().unwrap();
+                let gu_off = packed.gu;
+                let dn_off = packed.dn;
+                match &packed.blob {
+                    ExpertRamBlob::Pinned { buf, len } => {
+                        // ZERO-COPY DMA direto da RAM page-locked para a VRAM (sem memcpy CPU!)
+                        eng.copy_htod_async(dst, buf.ptr, *len)?;
+                    }
+                    ExpertRamBlob::Pageable(vec) => {
+                        let len = vec.len();
+                        if mi >= self.staging.len() {
+                            eng.sync()?;
+                        }
+                        let stg_idx = mi % self.staging.len();
+                        let stage = &mut self.staging[stg_idx];
+                        stage.as_mut_slice()[..len].copy_from_slice(vec);
+                        eng.copy_htod_async(dst, stage.ptr, len)?;
+                    }
                 }
-                ExpertRamBlob::Pageable(vec) => {
-                    let len = vec.len();
-                    let stg_idx = mi % self.staging.len();
-                    let stage = &mut self.staging[stg_idx];
-                    stage.as_mut_slice()[..len].copy_from_slice(vec);
-                    eng.copy_htod_async(dst, stage.ptr, len)?;
-                }
-            }
+                (gu_off, dn_off)
+            };
 
             self.clock += 1;
             self.slot_key[chosen] = Some(key);
@@ -975,6 +1099,7 @@ pub struct Qwen4WmapModel {
     pub(crate) lm_head: Qwen4Linear,
     pub(crate) mtp: Option<crate::qwen4_mtp::MtpDraftHead>,
     pub(crate) experts: Mutex<ExpertLruCache>,
+    pub(crate) moe_ws: Mutex<crate::qwen4_mtp::MoeBatchWorkspace>,
     pub(crate) state: Mutex<Qwen4RuntimeState>,
     pub(crate) snaps: Mutex<Option<Vec<crate::qwen4_mtp::StateSnapshot>>>,
     pub(crate) prefix_cache: Mutex<Option<crate::qwen4_mtp::PrefixCacheState>>,
@@ -1206,6 +1331,7 @@ impl Qwen4WmapModel {
         };
 
         let experts = ExpertLruCache::new(&bundle, &eng, &cfg, expert_cache_slots)?;
+        let moe_ws = crate::qwen4_mtp::MoeBatchWorkspace::new(&eng, &cfg)?;
         let eos_id = cfg.primary_eos() as u64;
         let state = Qwen4RuntimeState {
             conv_states,
@@ -1230,6 +1356,7 @@ impl Qwen4WmapModel {
             lm_head,
             mtp,
             experts: Mutex::new(experts),
+            moe_ws: Mutex::new(moe_ws),
             state: Mutex::new(state),
             snaps: Mutex::new(None),
             prefix_cache: Mutex::new(None),

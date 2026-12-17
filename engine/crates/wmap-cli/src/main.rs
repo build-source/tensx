@@ -1,5 +1,8 @@
 //! Binário único WMap em Rust + CUDA (`inspect`, `run`, `bench`, `serve`).
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod agent_cli;
 mod agent_runtime;
 mod agent_tools;
@@ -11,6 +14,7 @@ mod remote_access;
 mod server;
 mod storage;
 mod studio_features;
+mod studio_ui;
 mod updater;
 mod workspace_ops;
 

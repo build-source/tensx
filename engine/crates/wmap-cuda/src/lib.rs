@@ -140,6 +140,7 @@ pub struct DriverApi {
     pub cu_event_create: unsafe extern "C" fn(*mut CuEvent, c_uint) -> CuResult,
     pub cu_event_destroy: unsafe extern "C" fn(CuEvent) -> CuResult,
     pub cu_event_record: unsafe extern "C" fn(CuEvent, CuStream) -> CuResult,
+    pub cu_event_synchronize: unsafe extern "C" fn(CuEvent) -> CuResult,
     pub cu_stream_begin_capture: unsafe extern "C" fn(CuStream, c_int) -> CuResult,
     pub cu_stream_end_capture: unsafe extern "C" fn(CuStream, *mut CuGraph) -> CuResult,
     pub cu_graph_instantiate: unsafe extern "C" fn(*mut CuGraphExec, CuGraph, u64) -> CuResult,
@@ -195,6 +196,7 @@ impl DriverApi {
                 cu_event_create: *lib.get(b"cuEventCreate\0")?,
                 cu_event_destroy: *lib.get(b"cuEventDestroy_v2\0")?,
                 cu_event_record: *lib.get(b"cuEventRecord\0")?,
+                cu_event_synchronize: *lib.get(b"cuEventSynchronize\0")?,
                 cu_stream_begin_capture: *lib.get(b"cuStreamBeginCapture_v2\0")?,
                 cu_stream_end_capture: *lib.get(b"cuStreamEndCapture\0")?,
                 cu_graph_instantiate: *lib.get(b"cuGraphInstantiateWithFlags\0")?,
@@ -423,8 +425,8 @@ impl CudaEngine {
 
             let mut ev_comp_done: CuEvent = ptr::null_mut();
             check_cu((api.cu_event_create)(&mut ev_comp_done, 2), "cuEventCreate(comp)")?;
-            let mut ev_dma_slots = Vec::with_capacity(128);
-            for _ in 0..128 {
+            let mut ev_dma_slots = Vec::with_capacity(256);
+            for _ in 0..256 {
                 let mut ev: CuEvent = ptr::null_mut();
                 check_cu((api.cu_event_create)(&mut ev, 2), "cuEventCreate(dma)")?;
                 ev_dma_slots.push(ev);
@@ -662,6 +664,25 @@ impl CudaEngine {
     pub fn compute_wait_dma(&self, slot_ev_idx: usize) -> Result<()> {
         let ev = self.ev_dma_slots[slot_ev_idx % self.ev_dma_slots.len()];
         unsafe { check_cu((self.api.cu_stream_wait_event)(self.stream, ev, 0), "cuStreamWaitEvent(comp)") }
+    }
+
+    /// Aguarda na CPU a conclusão do evento DMA `slot_ev_idx` antes de reutilizar um slot do ring buffer `staging`.
+    pub fn wait_dma_event_host(&self, slot_ev_idx: usize) -> Result<()> {
+        let ev = self.ev_dma_slots[slot_ev_idx % self.ev_dma_slots.len()];
+        unsafe { check_cu((self.api.cu_event_synchronize)(ev), "cuEventSynchronize(dma)") }
+    }
+
+    /// Enfileira cópia DtoH assíncrona no `stream` de compute para memória pinned do host (zero alocação!).
+    pub fn download_dtoh_async(&self, dst: *mut u8, src: CuDevicePtr, bytes: usize) -> Result<()> {
+        if bytes == 0 {
+            return Ok(());
+        }
+        unsafe {
+            check_cu(
+                (self.api.cu_memcpy_dtoh_async)(dst as *mut c_void, src, bytes, self.stream),
+                "cuMemcpyDtoHAsync",
+            )
+        }
     }
 
     pub fn upload_u16_async(&self, dst: &DeviceBuf, data: &[u16]) -> Result<()> {

@@ -676,13 +676,21 @@ impl AgentSession {
         let focus_clean = focus.map(str::trim).filter(|s| !s.is_empty());
         let (chars_before, tokens_before) = estimate_context_stats(&self.messages);
 
-        if let Some(f) = focus_clean {
+        let (effective_focus, is_auto_focus) = match focus_clean {
+            Some(f) => (f.to_string(), false),
+            None => (crate::context_cache::infer_auto_compaction_focus(&self.messages), true),
+        };
+
+        if is_auto_focus {
             println!(
-                "\n{}Compactando contexto (foco: {})...{}",
-                ANSI_CYAN, f, ANSI_RESET
+                "\n{}Compactando contexto (foco automático: {})...{}",
+                ANSI_CYAN, effective_focus, ANSI_RESET
             );
         } else {
-            println!("\n{}Compactando contexto...{}", ANSI_CYAN, ANSI_RESET);
+            println!(
+                "\n{}Compactando contexto (foco: {})...{}",
+                ANSI_CYAN, effective_focus, ANSI_RESET
+            );
         }
 
         let compact_messages = build_compaction_messages(&self.messages, focus_clean);
@@ -1719,16 +1727,19 @@ fn build_compaction_messages(messages: &[Value], focus: Option<&str>) -> Vec<Val
         }
     }
 
-    let focus_section = focus
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|f| {
+    let focus_section = match focus.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(f) => format!(
+            "\nFoco prioritário indicado pelo usuário: {}\nDê atenção especial aos detalhes ligados a esse foco sem omitir o estado essencial da sessão.\n",
+            f
+        ),
+        None => {
+            let auto_focus = crate::context_cache::infer_auto_compaction_focus(messages);
             format!(
-                "\nFoco prioritário indicado pelo usuário: {}\nDê atenção especial aos detalhes ligados a esse foco sem omitir o estado essencial da sessão.\n",
-                f
+                "\nFoco detectado automaticamente a partir do contexto: {}\nPriorize esse foco automaticamente e preserve o estado essencial da sessão.\n",
+                auto_focus
             )
-        })
-        .unwrap_or_default();
+        }
+    };
 
     let transcript = sections.join("\n\n");
     let user_prompt = format!(
