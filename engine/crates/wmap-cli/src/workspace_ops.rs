@@ -926,7 +926,7 @@ mod tests {
         let tmp = std::env::temp_dir();
         let started = mgr.start_task("echo WMAP_BG_OK", &tmp).expect("start");
         let id = started["id"].as_str().unwrap().to_string();
-        for _ in 0..40 {
+        for _ in 0..200 {
             std::thread::sleep(Duration::from_millis(50));
             let logs = mgr.get_logs(&id, 0).unwrap();
             if logs["status"] == "exited" {

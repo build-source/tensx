@@ -1,23 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#14161D"/>
-      <stop offset="100%" stop-color="#070709"/>
+    <linearGradient id="wmapGoldMain" x1="12%" y1="10%" x2="88%" y2="90%">
+      <stop offset="0%" stop-color="#FFE424"/>
+      <stop offset="48%" stop-color="#FEC803"/>
+      <stop offset="100%" stop-color="#F29400"/>
     </linearGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FEC803"/>
-      <stop offset="55%" stop-color="#EBC534"/>
-      <stop offset="100%" stop-color="#D9A708"/>
-    </linearGradient>
+    <radialGradient id="wmapNodeGrad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#FFF275"/>
+      <stop offset="55%" stop-color="#FEC803"/>
+      <stop offset="100%" stop-color="#E68A00"/>
+    </radialGradient>
   </defs>
-  <!-- Obsidian squircle container (BuildDB brand surface) -->
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="#FEC803" stroke-opacity="0.38" stroke-width="2.5"/>
-  <!-- Signature geometric D-arc from BuildDB mark -->
-  <path d="M22 36 H54 C74 36 86 48 86 64 C86 80 74 92 54 92 H22" fill="none" stroke="url(#gold)" stroke-width="11.5" stroke-linecap="butt" stroke-linejoin="round"/>
-  <!-- Signature center horizontal bar -->
-  <rect x="22" y="58.25" width="32" height="11.5" fill="url(#gold)"/>
-  <!-- Signature crisp vertical accent bar on the right -->
-  <rect x="100" y="24" width="5.5" height="80" rx="1.5" fill="url(#gold)"/>
-  <!-- Subtle WMap AI neural spark node on the arc apex -->
-  <circle cx="86" cy="64" r="3.5" fill="#070709"/>
+  <rect x="8" y="8" width="496" height="496" rx="108" fill="#000000"/>
+  <rect x="14" y="14" width="484" height="484" rx="102" fill="none" stroke="#FEC803" stroke-opacity="0.22" stroke-width="6"/>
+  <!-- Outer stylized D/E arc -->
+  <path d="M 70 100 H 264 C 352 100 412 162 412 248 C 412 334 352 396 264 396 H 70 V 322 H 246 C 296 322 330 292 330 248 C 330 204 296 174 246 174 H 70 Z" fill="url(#wmapGoldMain)"/>
+  <!-- Middle rounded bar -->
+  <path d="M 70 212 H 248 C 270 212 286 228 286 248 C 286 268 270 284 248 284 H 70 Z" fill="url(#wmapGoldMain)"/>
+  <!-- Black cutout halo behind diamond network -->
+  <g stroke="#000000" stroke-linecap="round" stroke-linejoin="round" fill="#000000">
+    <path d="M 370 294 L 424 342 L 370 390 L 316 342 Z" stroke-width="26"/>
+    <circle cx="370" cy="294" r="28"/>
+    <circle cx="424" cy="342" r="28"/>
+    <circle cx="370" cy="390" r="28"/>
+    <circle cx="316" cy="342" r="28"/>
+  </g>
+  <!-- 4-node golden diamond network -->
+  <g stroke="url(#wmapGoldMain)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M 370 294 L 424 342 L 370 390 L 316 342 Z"/>
+  </g>
+  <circle cx="370" cy="294" r="20" fill="url(#wmapNodeGrad)"/>
+  <circle cx="424" cy="342" r="20" fill="url(#wmapNodeGrad)"/>
+  <circle cx="370" cy="390" r="20" fill="url(#wmapNodeGrad)"/>
+  <circle cx="316" cy="342" r="20" fill="url(#wmapNodeGrad)"/>
 </svg>

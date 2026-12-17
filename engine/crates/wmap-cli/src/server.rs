@@ -60,7 +60,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-stu
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.1.6';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.1.7';
 const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -1234,31 +1234,31 @@ async fn manifest_json_handler() -> Response {
         "categories": ["developer", "productivity", "utilities"],
         "icons": [
             {
-                "src": "/icon-192.png",
+                "src": "/icon-192.png?v=2.1.7",
                 "sizes": "192x192",
                 "type": "image/png",
                 "purpose": "any"
             },
             {
-                "src": "/icon-192.png",
+                "src": "/icon-192.png?v=2.1.7",
                 "sizes": "192x192",
                 "type": "image/png",
                 "purpose": "maskable"
             },
             {
-                "src": "/icon-512.png",
+                "src": "/icon-512.png?v=2.1.7",
                 "sizes": "512x512",
                 "type": "image/png",
                 "purpose": "any"
             },
             {
-                "src": "/icon-512.png",
+                "src": "/icon-512.png?v=2.1.7",
                 "sizes": "512x512",
                 "type": "image/png",
                 "purpose": "maskable"
             },
             {
-                "src": "/icon.svg",
+                "src": "/icon.svg?v=2.1.7",
                 "sizes": "any",
                 "type": "image/svg+xml",
                 "purpose": "any"

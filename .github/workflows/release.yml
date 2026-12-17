@@ -47,11 +47,15 @@ jobs:
             "${DEB_ROOT}/usr/bin" \
             "${DEB_ROOT}/usr/share/applications" \
             "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps" \
+            "${DEB_ROOT}/usr/share/icons/hicolor/192x192/apps" \
+            "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps" \
             "${DEB_ROOT}/usr/share/doc/wmap"
           install -m 0755 engine/target/release/wmap "${DEB_ROOT}/usr/bin/wmap"
           install -m 0755 packaging/linux/wmap-studio "${DEB_ROOT}/usr/bin/wmap-studio"
           install -m 0644 packaging/linux/wmap-studio.desktop "${DEB_ROOT}/usr/share/applications/wmap-studio.desktop"
           install -m 0644 packaging/linux/wmap-studio.svg "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps/wmap-studio.svg"
+          install -m 0644 packaging/icons/icon-192.png "${DEB_ROOT}/usr/share/icons/hicolor/192x192/apps/wmap-studio.png"
+          install -m 0644 packaging/icons/icon-512.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/wmap-studio.png"
           install -m 0644 docs/GUIA_DE_USO.md "${DEB_ROOT}/usr/share/doc/wmap/GUIA_DE_USO.md"
           install -m 0644 LICENSE "${DEB_ROOT}/usr/share/doc/wmap/copyright"
           INSTALLED_KB=$(du -sk "${DEB_ROOT}/usr" | awk '{print $1}')

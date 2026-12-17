@@ -579,7 +579,7 @@ fn pair_login_page(error_msg: Option<&str>) -> Response<Body> {
 <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070709;color:#F5F5F7;font-family:Inter,system-ui,-apple-system,sans-serif;padding:20px;">
 <form method="GET" action="/pair" style="width:100%;max-width:380px;background:#0F1014;border:1px solid #272A34;border-radius:18px;padding:26px;box-shadow:0 20px 50px rgba(0,0,0,0.65);">
   <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px;">
-    <img src="/icon.svg" alt="WMap Studio" style="width:40px;height:40px;border-radius:10px;display:block;" />
+    <img src="/icon-192.png?v=2.1.7" alt="WMap Studio" style="width:42px;height:42px;border-radius:10px;border:1px solid rgba(254,200,3,0.28);background:#000;display:block;" />
     <div><div style="font-weight:700;font-size:16px;color:#FFFFFF;">WMap Studio Remoto</div><div style="font-size:12px;color:#A1A6B3;">Acesso protegido por pareamento</div></div>
   </div>
   {}
