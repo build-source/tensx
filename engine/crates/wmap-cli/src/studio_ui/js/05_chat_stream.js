@@ -83,7 +83,7 @@
       if (/^(oi|ol[aá]|bom dia|boa tarde|boa noite|tudo bem|obrigad[oa]|valeu|ok|beleza|sim|n[aã]o|thanks|hi|hello)[\s!?.]*$/i.test(lower)) {
         return false;
       }
-      if (lower.length < 75 && /^(oi\s+)?(quero saber\s+)?(que dia|qual (a |é a )?data|que horas|qual o dia|dia de hoje|hora atual)[\s\w,?]*$/i.test(lower)) {
+      if (lower.length < 75 && /^(oi\s+)?(quero saber\s+)?(que dia(\s+[eé])?(\s+(hoje|hj))?|qual(\s+[eé])?(\s+a)?\s+data(\s+de)?(\s+(hoje|hj))?|que horas(\s+(s[aã]o|[eé]|tem))?|qual(\s+[eé])?\s+o\s+dia(\s+de)?(\s+(hoje|hj))?|dia de hoje|hora atual)[\s?!.,]*$/i.test(lower)) {
         return false;
       }
       if (hasLocalAttachments && !/(pesquis|busqu|internet|web|site|google|not[ií]cia|hoje|atual|vers[aã]o|cot[aã]|pre[cç]o)/i.test(lower)) {
@@ -151,11 +151,63 @@
       const curModelObj = availableModels.find(m => m.name === runModel);
       const modelCanSee = supportsVision(curModelObj);
 
-      // Monta payload limpo para /api/chat:
-      // - Regras persistentes (estáticas) vão em messages[0] para preservar 100% do Prefix Cache VRAM/RAM!
-      // - Memórias FTS5 dinâmicas (compactas, até 280 tokens), data/hora local e Web Grounding são anexados
-      //   apenas ao ÚLTIMO turno do usuário, evitando invalidar o Prefix Cache e mantendo TTFT ultrabaixo.
-      const apiMessages = [];
+      let fullThink = '', fullContent = '', firstTokenAt = null;
+      let prefillDone = 0, prefillTotal = 0, prefixCached = 0;
+      let wasAborted = false;
+      let streamRafId = 0;
+      let streamLastMdRenderAt = 0;
+      let streamMdDirty = false;
+      let streamThinkDirty = false;
+      let streamScrollDirty = false;
+      const MD_RENDER_MIN_MS = 40;
+
+      const flushStreamFrame = (force = false) => {
+        if (streamRafId) {
+          cancelAnimationFrame(streamRafId);
+          streamRafId = 0;
+        }
+        const liveUi = getLiveUi();
+        if (!liveUi) {
+          streamMdDirty = false;
+          streamThinkDirty = false;
+          streamScrollDirty = false;
+          return;
+        }
+        const now = performance.now();
+        if (streamThinkDirty) {
+          hidePrefillProgress(liveUi, prefixCached);
+          liveUi.thinkBox.classList.remove('hidden');
+          liveUi.thinkBody.textContent = fullThink;
+          liveUi.thinkLabel.textContent = `Raciocínio · ${((now - t0) / 1000).toFixed(1)}s`;
+          streamThinkDirty = false;
+        }
+        if (streamMdDirty && (force || (now - streamLastMdRenderAt) >= MD_RENDER_MIN_MS)) {
+          hidePrefillProgress(liveUi, prefixCached);
+          liveUi.mdBody.innerHTML = renderMarkdown(fullContent);
+          streamLastMdRenderAt = now;
+          streamMdDirty = false;
+        }
+        if (streamScrollDirty) {
+          chatScroll.scrollTop = chatScroll.scrollHeight;
+          streamScrollDirty = false;
+        }
+        if (!force && streamMdDirty && !streamRafId) {
+          streamRafId = requestAnimationFrame(() => flushStreamFrame(false));
+        }
+      };
+
+      const scheduleStreamFrame = () => {
+        if (!streamRafId) {
+          streamRafId = requestAnimationFrame(() => flushStreamFrame(false));
+        }
+      };
+
+      try {
+        // Monta payload limpo para /api/chat:
+        // - Regras persistentes (estáticas) vão em messages[0] para preservar 100% do Prefix Cache VRAM/RAM!
+        // - Memórias FTS5 dinâmicas (compactas, até 280 tokens), data/hora local e Web Grounding são anexados
+        //   apenas ao ÚLTIMO turno do usuário, evitando invalidar o Prefix Cache e mantendo TTFT ultrabaixo.
+        const apiMessages = [];
       let staticRulesBlock = '';
       let dynamicRecallBlock = '';
       let webContextBlock = '';
@@ -237,7 +289,7 @@
           if (err && err.name === 'AbortError') throw err;
         } finally {
           const afterWebUi = getLiveUi();
-          if (afterWebUi && afterWebUi.mdBody && !fullContent) {
+          if (afterWebUi && afterWebUi.mdBody && !runAbort.signal.aborted && !fullContent) {
             afterWebUi.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na ${escHtml(detectedGpuName)}...</span>`;
           }
         }
@@ -289,58 +341,6 @@
         apiMessages.push(o);
       }
 
-      let fullThink = '', fullContent = '', firstTokenAt = null;
-      let prefillDone = 0, prefillTotal = 0, prefixCached = 0;
-      let wasAborted = false;
-      let streamRafId = 0;
-      let streamLastMdRenderAt = 0;
-      let streamMdDirty = false;
-      let streamThinkDirty = false;
-      let streamScrollDirty = false;
-      const MD_RENDER_MIN_MS = 40;
-
-      const flushStreamFrame = (force = false) => {
-        if (streamRafId) {
-          cancelAnimationFrame(streamRafId);
-          streamRafId = 0;
-        }
-        const liveUi = getLiveUi();
-        if (!liveUi) {
-          streamMdDirty = false;
-          streamThinkDirty = false;
-          streamScrollDirty = false;
-          return;
-        }
-        const now = performance.now();
-        if (streamThinkDirty) {
-          hidePrefillProgress(liveUi, prefixCached);
-          liveUi.thinkBox.classList.remove('hidden');
-          liveUi.thinkBody.textContent = fullThink;
-          liveUi.thinkLabel.textContent = `Raciocínio · ${((now - t0) / 1000).toFixed(1)}s`;
-          streamThinkDirty = false;
-        }
-        if (streamMdDirty && (force || (now - streamLastMdRenderAt) >= MD_RENDER_MIN_MS)) {
-          hidePrefillProgress(liveUi, prefixCached);
-          liveUi.mdBody.innerHTML = renderMarkdown(fullContent);
-          streamLastMdRenderAt = now;
-          streamMdDirty = false;
-        }
-        if (streamScrollDirty) {
-          chatScroll.scrollTop = chatScroll.scrollHeight;
-          streamScrollDirty = false;
-        }
-        if (!force && streamMdDirty && !streamRafId) {
-          streamRafId = requestAnimationFrame(() => flushStreamFrame(false));
-        }
-      };
-
-      const scheduleStreamFrame = () => {
-        if (!streamRafId) {
-          streamRafId = requestAnimationFrame(() => flushStreamFrame(false));
-        }
-      };
-
-      try {
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

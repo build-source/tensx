@@ -1,4 +1,4 @@
-# Guia Completo do WMap Studio (`v2.4.1`)
+# Guia Completo do WMap Studio (`v2.4.2`)
 
 O **WMap** é uma plataforma local e privada de inferência e engenharia assistida por IA composta por três camadas integradas em um **binário único em Rust + CUDA**:
 

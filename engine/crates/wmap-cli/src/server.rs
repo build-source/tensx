@@ -76,7 +76,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-stu
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.4.1';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.4.2';
 const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
