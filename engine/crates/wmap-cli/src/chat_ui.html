@@ -810,6 +810,7 @@
               <span id="remote-tunnel-desc" class="text-[11px] text-outline">Usa túnel rápido Cloudflare (ou Tailscale se instalado)</span>
             </div>
             <div class="flex items-center gap-2">
+              <span id="remote-fixed-badge" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-tertiary/15 border border-tertiary/40 text-tertiary text-[11.5px] font-semibold"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>Domínio Fixo Ativo</span>
               <button type="button" id="remote-tunnel-btn" class="px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Iniciar Túnel HTTPS</button>
               <button type="button" id="remote-regen-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px]" title="Revogar sessões antigas e gerar novo QR Code">Novo Token</button>
             </div>
@@ -4985,6 +4986,7 @@
     const remoteCopyUrlBtn = document.getElementById('remote-copy-url-btn');
     const remoteExtraLinks = document.getElementById('remote-extra-links');
     const remoteTunnelBtn = document.getElementById('remote-tunnel-btn');
+    const remoteFixedBadge = document.getElementById('remote-fixed-badge');
     const remoteTunnelDesc = document.getElementById('remote-tunnel-desc');
     const remoteRegenBtn = document.getElementById('remote-regen-btn');
     const remoteErrorBox = document.getElementById('remote-error-box');
@@ -5002,12 +5004,21 @@
         remoteQrBox.innerHTML = st.qr_svg || '<span class="text-xs text-slate-600">Sem IP LAN</span>';
         remotePairUrl.value = st.active_pair_url || '';
         const extras = [];
+        if (st.public_url) extras.push(`Domínio Fixo: ${st.public_url}`);
+        else if (st.tunnel_url) extras.push(`Túnel HTTPS ativo!`);
         if (st.lan_url) extras.push(`Wi-Fi LAN: ${st.lan_ip}:${st.port}`);
         if (st.tailscale_url) extras.push(`Tailscale: ${st.tailscale_ip}:${st.port}`);
-        if (st.tunnel_url) extras.push(`Túnel HTTPS ativo!`);
         remoteExtraLinks.textContent = extras.join(' · ');
-        remoteTunnelBtn.textContent = st.tunnel_running ? 'Parar Túnel HTTPS' : 'Iniciar Túnel HTTPS';
-        remoteTunnelDesc.textContent = st.cloudflared_available ? 'cloudflared detectado · 1 clique para link HTTPS externo' : 'Instale cloudflared para link público (Wi-Fi/Tailscale já funcionam!)';
+        if (st.public_url) {
+          remoteFixedBadge.classList.remove('hidden');
+          remoteTunnelBtn.classList.add('hidden');
+          remoteTunnelDesc.textContent = `Domínio permanente configurado (${st.public_url}) — já está online pelo túnel Cloudflare fixo.`;
+        } else {
+          remoteFixedBadge.classList.add('hidden');
+          remoteTunnelBtn.classList.remove('hidden');
+          remoteTunnelBtn.textContent = st.tunnel_running ? 'Parar Túnel HTTPS' : 'Iniciar Túnel HTTPS';
+          remoteTunnelDesc.textContent = st.cloudflared_available ? 'cloudflared detectado · 1 clique para link HTTPS externo' : 'Instale cloudflared para link público (Wi-Fi/Tailscale já funcionam!)';
+        }
       }
     }
 

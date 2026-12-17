@@ -72,6 +72,7 @@ pub struct RemoteStatus {
     pub tailscale_url: Option<String>,
     pub tunnel_running: bool,
     pub tunnel_url: Option<String>,
+    pub public_url: Option<String>,
     pub cloudflared_available: bool,
     pub token: String,
     pub qr_svg: Option<String>,
@@ -207,6 +208,20 @@ impl RemoteAccessManager {
             if !inner.enabled {
                 bail!("Ative o Acesso Remoto primeiro antes de iniciar o túnel HTTPS.");
             }
+            if inner
+                .cfg
+                .public_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some()
+            {
+                // Domínio fixo permanente (Named Tunnel) já está configurado;
+                // nunca sobrescrever com Quick Tunnel aleatório *.trycloudflare.com.
+                stop_tunnel_locked(&mut inner);
+                inner.last_error = None;
+                return Ok(build_status(&inner));
+            }
             if inner.tunnel_child.is_some() {
                 return Ok(build_status(&inner));
             }
@@ -276,7 +291,12 @@ impl RemoteAccessManager {
     }
 
     pub fn shutdown(&self) {
-        let _ = self.disable();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = inner.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        stop_tunnel_locked(&mut inner);
+        inner.enabled = false;
     }
 }
 
@@ -319,13 +339,16 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
     let tailscale_url = tailscale_ip
         .as_ref()
         .map(|ip| format!("http://{}:{}/pair?token={}", ip, port, tok));
-    let fixed_public_url = inner
+    let public_url = inner
         .cfg
         .public_url
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|base| format!("{}/pair?token={}", base.trim_end_matches('/'), tok));
+        .map(|base| base.trim_end_matches('/').to_string());
+    let fixed_public_url = public_url
+        .as_deref()
+        .map(|base| format!("{}/pair?token={}", base, tok));
     let tunnel_url = inner
         .tunnel_url
         .as_ref()
@@ -350,6 +373,7 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
         tailscale_url,
         tunnel_running: inner.tunnel_child.is_some(),
         tunnel_url,
+        public_url,
         cloudflared_available: cf_avail,
         token: tok,
         qr_svg,
