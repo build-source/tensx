@@ -697,6 +697,280 @@ async function handleScreenshot(cdp) {
   };
 }
 
+async function handleFrame(cdp, cmd) {
+  await cdp.ensureConnected();
+  const format = cmd.format === 'png' ? 'png' : 'jpeg';
+  const qualityRaw = Number(cmd.quality);
+  const quality =
+    Number.isFinite(qualityRaw) && qualityRaw > 0
+      ? Math.max(10, Math.min(100, Math.round(qualityRaw)))
+      : 72;
+
+  const shotParams = format === 'png' ? { format: 'png' } : { format: 'jpeg', quality };
+  const shot = await cdp.send('Page.captureScreenshot', shotParams, 15000);
+
+  let meta = { url: '', title: '', width: 1280, height: 800 };
+  try {
+    const evaluated = await cdp.evaluate(
+      '(() => ({ url: String(location.href || ""), title: String(document.title || ""), width: Math.round(window.innerWidth || 0), height: Math.round(window.innerHeight || 0) }))()',
+      { awaitPromise: false, timeoutMs: 5000 }
+    );
+    if (evaluated && typeof evaluated === 'object') {
+      meta = {
+        url: typeof evaluated.url === 'string' ? evaluated.url : '',
+        title: typeof evaluated.title === 'string' ? evaluated.title : '',
+        width: Number.isFinite(Number(evaluated.width)) && Number(evaluated.width) > 0 ? Math.round(Number(evaluated.width)) : 1280,
+        height: Number.isFinite(Number(evaluated.height)) && Number(evaluated.height) > 0 ? Math.round(Number(evaluated.height)) : 800,
+      };
+    }
+  } catch {
+    // Keep fallback metadata if page is mid-navigation.
+  }
+
+  return {
+    ok: true,
+    url: meta.url,
+    title: meta.title,
+    width: meta.width,
+    height: meta.height,
+    mime: format === 'png' ? 'image/png' : 'image/jpeg',
+    image_base64: shot?.data ?? '',
+  };
+}
+
+async function handleClickXy(cdp, cmd) {
+  await cdp.ensureConnected();
+  const x = Number(cmd.x);
+  const y = Number(cmd.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error('click_xy requires finite numeric "x" and "y"');
+  }
+  const button =
+    cmd.button === 'right' || cmd.button === 'middle' ? cmd.button : 'left';
+  const rawCount = Number(cmd.click_count ?? cmd.clickCount ?? 1);
+  const clickCount =
+    Number.isInteger(rawCount) && rawCount >= 1 ? Math.min(rawCount, 3) : 1;
+
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, 10000);
+  await cdp.send(
+    'Input.dispatchMouseEvent',
+    {
+      type: 'mousePressed',
+      x,
+      y,
+      button,
+      clickCount,
+    },
+    10000
+  );
+  await cdp.send(
+    'Input.dispatchMouseEvent',
+    {
+      type: 'mouseReleased',
+      x,
+      y,
+      button,
+      clickCount,
+    },
+    10000
+  );
+
+  return { ok: true, x, y };
+}
+
+const KEY_DEFINITIONS = {
+  Enter: { key: 'Enter', code: 'Enter', vk: 13, charText: '\r' },
+  Backspace: { key: 'Backspace', code: 'Backspace', vk: 8 },
+  Tab: { key: 'Tab', code: 'Tab', vk: 9 },
+  Escape: { key: 'Escape', code: 'Escape', vk: 27 },
+  ArrowUp: { key: 'ArrowUp', code: 'ArrowUp', vk: 38 },
+  ArrowDown: { key: 'ArrowDown', code: 'ArrowDown', vk: 40 },
+  ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft', vk: 37 },
+  ArrowRight: { key: 'ArrowRight', code: 'ArrowRight', vk: 39 },
+  Delete: { key: 'Delete', code: 'Delete', vk: 46 },
+  Home: { key: 'Home', code: 'Home', vk: 36 },
+  End: { key: 'End', code: 'End', vk: 35 },
+  PageUp: { key: 'PageUp', code: 'PageUp', vk: 33 },
+  PageDown: { key: 'PageDown', code: 'PageDown', vk: 34 },
+  Space: { key: ' ', code: 'Space', vk: 32, charText: ' ' },
+  ' ': { key: ' ', code: 'Space', vk: 32, charText: ' ' },
+};
+
+async function handleKeyPress(cdp, cmd) {
+  await cdp.ensureConnected();
+  const hasText = typeof cmd.text === 'string' && cmd.text.length > 0;
+  const hasKey = typeof cmd.key === 'string' && cmd.key.length > 0;
+
+  if (!hasText && !hasKey) {
+    throw new Error('key_press requires non-empty "text" or "key"');
+  }
+
+  if (hasText) {
+    await cdp.send('Input.insertText', { text: cmd.text }, 10000);
+  }
+
+  if (hasKey) {
+    const def = KEY_DEFINITIONS[cmd.key];
+    if (def) {
+      await cdp.send(
+        'Input.dispatchKeyEvent',
+        {
+          type: 'rawKeyDown',
+          key: def.key,
+          code: def.code,
+          windowsVirtualKeyCode: def.vk,
+          nativeVirtualKeyCode: def.vk,
+        },
+        10000
+      );
+      if (def.charText) {
+        await cdp.send(
+          'Input.dispatchKeyEvent',
+          {
+            type: 'char',
+            text: def.charText,
+            unmodifiedText: def.charText,
+            key: def.key,
+            code: def.code,
+            windowsVirtualKeyCode: def.vk,
+            nativeVirtualKeyCode: def.vk,
+          },
+          10000
+        );
+      }
+      await cdp.send(
+        'Input.dispatchKeyEvent',
+        {
+          type: 'keyUp',
+          key: def.key,
+          code: def.code,
+          windowsVirtualKeyCode: def.vk,
+          nativeVirtualKeyCode: def.vk,
+        },
+        10000
+      );
+    } else {
+      const key = cmd.key;
+      const isSingleChar = key.length === 1;
+      const vk = isSingleChar ? key.toUpperCase().charCodeAt(0) : 0;
+      await cdp.send(
+        'Input.dispatchKeyEvent',
+        {
+          type: 'rawKeyDown',
+          key,
+          code: key,
+          windowsVirtualKeyCode: vk,
+          nativeVirtualKeyCode: vk,
+        },
+        10000
+      );
+      if (isSingleChar) {
+        await cdp.send(
+          'Input.dispatchKeyEvent',
+          {
+            type: 'char',
+            text: key,
+            unmodifiedText: key,
+            key,
+            code: key,
+            windowsVirtualKeyCode: vk,
+            nativeVirtualKeyCode: vk,
+          },
+          10000
+        );
+      }
+      await cdp.send(
+        'Input.dispatchKeyEvent',
+        {
+          type: 'keyUp',
+          key,
+          code: key,
+          windowsVirtualKeyCode: vk,
+          nativeVirtualKeyCode: vk,
+        },
+        10000
+      );
+    }
+  }
+
+  return { ok: true };
+}
+
+async function handleHistoryNav(cdp, direction) {
+  await cdp.ensureConnected();
+  let navigated = false;
+  try {
+    const history = await cdp.send('Page.getNavigationHistory', {}, 5000);
+    const currentIndex = Number(history?.currentIndex);
+    const entries = Array.isArray(history?.entries) ? history.entries : [];
+    const targetIndex = direction === 'back' ? currentIndex - 1 : currentIndex + 1;
+    if (
+      Number.isInteger(targetIndex) &&
+      targetIndex >= 0 &&
+      targetIndex < entries.length &&
+      entries[targetIndex]?.id !== undefined
+    ) {
+      await cdp.send(
+        'Page.navigateToHistoryEntry',
+        { entryId: entries[targetIndex].id },
+        10000
+      );
+      navigated = true;
+    }
+  } catch {
+    await cdp.evaluate(
+      direction === 'back'
+        ? '(() => { history.back(); return true; })()'
+        : '(() => { history.forward(); return true; })()',
+      { awaitPromise: false, timeoutMs: 5000 }
+    );
+    navigated = true;
+  }
+
+  if (navigated) {
+    await sleep(400);
+  }
+  const meta = await cdp.getPageMeta();
+  return { ok: true, url: meta.url, title: meta.title };
+}
+
+async function handleReload(cdp, cmd) {
+  await cdp.ensureConnected();
+  await cdp.send('Page.reload', { ignoreCache: Boolean(cmd.ignore_cache) }, 15000);
+  await sleep(500);
+  const meta = await cdp.getPageMeta();
+  return { ok: true, url: meta.url, title: meta.title };
+}
+
+async function handleScrollXy(cdp, cmd) {
+  await cdp.ensureConnected();
+  const deltaY = Number.isFinite(Number(cmd.delta_y)) ? Number(cmd.delta_y) : 0;
+  const deltaX = Number.isFinite(Number(cmd.delta_x)) ? Number(cmd.delta_x) : 0;
+  const x = Number.isFinite(Number(cmd.x)) ? Number(cmd.x) : 640;
+  const y = Number.isFinite(Number(cmd.y)) ? Number(cmd.y) : 400;
+
+  try {
+    await cdp.send(
+      'Input.dispatchMouseEvent',
+      {
+        type: 'mouseWheel',
+        x,
+        y,
+        deltaX,
+        deltaY,
+      },
+      10000
+    );
+  } catch {
+    await cdp.evaluate(
+      `(() => { window.scrollBy({ left: ${deltaX}, top: ${deltaY}, behavior: 'auto' }); return true; })()`,
+      { awaitPromise: false, timeoutMs: 5000 }
+    );
+  }
+
+  return { ok: true, x, y, delta_x: deltaX, delta_y: deltaY };
+}
+
 function writeResponse(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
@@ -753,6 +1027,27 @@ async function main() {
           break;
         case 'screenshot':
           result = await handleScreenshot(cdp);
+          break;
+        case 'frame':
+          result = await handleFrame(cdp, cmd);
+          break;
+        case 'click_xy':
+          result = await handleClickXy(cdp, cmd);
+          break;
+        case 'key_press':
+          result = await handleKeyPress(cdp, cmd);
+          break;
+        case 'back':
+          result = await handleHistoryNav(cdp, 'back');
+          break;
+        case 'forward':
+          result = await handleHistoryNav(cdp, 'forward');
+          break;
+        case 'reload':
+          result = await handleReload(cdp, cmd);
+          break;
+        case 'scroll_xy':
+          result = await handleScrollXy(cdp, cmd);
           break;
         case 'ping':
           await cdp.ensureConnected();

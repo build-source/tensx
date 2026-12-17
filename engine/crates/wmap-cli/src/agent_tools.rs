@@ -660,6 +660,7 @@ fn tool_write_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult
         }
     }
 
+    let _ = crate::studio_features::capture_file_checkpoint(&resolved, "write_file");
     fs::write(&resolved, content.as_bytes())
         .with_context(|| format!("Falha ao gravar arquivo '{}'", resolved.display()))?;
 
@@ -741,6 +742,7 @@ fn tool_edit_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult>
     updated.push_str(replacement);
     updated.push_str(&original[match_idx + target.len()..]);
 
+    let _ = crate::studio_features::capture_file_checkpoint(&resolved, "edit_file");
     fs::write(&resolved, updated.as_bytes())
         .with_context(|| format!("Falha ao salvar edição em '{}'", resolved.display()))?;
 
@@ -1061,6 +1063,7 @@ fn tool_run_command(args: &Value, workspace_root: &Path) -> Result<ToolExecResul
     };
 
     cmd.current_dir(&cwd)
+        .env("PATH", crate::mcp_client::enriched_path_env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

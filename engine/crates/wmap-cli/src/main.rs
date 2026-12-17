@@ -4,11 +4,15 @@ mod agent_cli;
 mod agent_runtime;
 mod agent_tools;
 mod browser_ctrl;
+mod context_cache;
 mod hub;
 mod mcp_client;
+mod remote_access;
 mod server;
 mod storage;
+mod studio_features;
 mod updater;
+mod workspace_ops;
 
 use anyhow::{anyhow, Result};
 use clap::{Parser, Subcommand};
@@ -162,6 +166,9 @@ enum Command {
         /// URL do servidor WMap local
         #[arg(long, default_value = "http://127.0.0.1:11434")]
         url: String,
+        /// Chave de API opcional (ou defina WMAP_API_KEY / OPENAI_API_KEY)
+        #[arg(long)]
+        api_key: Option<String>,
         /// Modo de aprovação: ask (mediador), workspace (auto-edita projeto) ou full (autônomo total)
         #[arg(long, default_value = "ask")]
         approval: String,
@@ -660,6 +667,7 @@ async fn main() -> Result<()> {
         Command::Agent {
             model,
             url,
+            api_key,
             approval,
             cwd,
             browser,
@@ -678,6 +686,7 @@ async fn main() -> Result<()> {
             let opts = agent_cli::AgentCliOptions {
                 model,
                 url,
+                api_key,
                 approval: agent_tools::ApprovalMode::from_str_lossy(&approval),
                 cwd: cwd_path,
                 enable_browser: browser,

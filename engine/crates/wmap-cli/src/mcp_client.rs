@@ -504,7 +504,116 @@ impl Drop for McpRegistry {
     }
 }
 
+/// Constrói um `PATH` enriquecido incluindo diretórios comuns de ferramentas de usuário
+/// (`~/.nvm/versions/node/*/bin`, `~/.fnm/...`, `~/.volta/bin`, `~/.asdf/shims`,
+/// `~/.mise/shims`, `~/.bun/bin`, `~/.cargo/bin`, `~/.local/bin`, `/usr/local/bin`),
+/// essencial quando o `wmap serve` roda via `systemd --user` ou atalho desktop sem carregar `~/.bashrc`.
+pub fn enriched_path_env() -> String {
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+
+    let mut push_if_exists = |p: PathBuf| {
+        if p.is_dir() && !dirs.iter().any(|d| d == &p) {
+            dirs.push(p);
+        }
+    };
+
+    #[cfg(not(windows))]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            let h = PathBuf::from(home);
+            // NVM: escolhe a versão instalada mais recente em ordem numérica semver
+            let nvm_dir = h.join(".nvm").join("versions").join("node");
+            if let Ok(entries) = std::fs::read_dir(&nvm_dir) {
+                let mut vers: Vec<(Vec<u64>, PathBuf)> = entries
+                    .filter_map(|e| e.ok())
+                    .filter_map(|e| {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        let bin = e.path().join("bin");
+                        if !bin.is_dir() {
+                            return None;
+                        }
+                        let nums: Vec<u64> = name
+                            .trim_start_matches('v')
+                            .split('.')
+                            .filter_map(|s| s.parse::<u64>().ok())
+                            .collect();
+                        Some((nums, bin))
+                    })
+                    .collect();
+                vers.sort_by(|a, b| b.0.cmp(&a.0));
+                for (_, bin) in vers {
+                    push_if_exists(bin);
+                }
+            }
+            push_if_exists(h.join(".volta").join("bin"));
+            push_if_exists(h.join(".fnm").join("current").join("bin"));
+            push_if_exists(h.join(".asdf").join("shims"));
+            push_if_exists(h.join(".mise").join("shims"));
+            push_if_exists(h.join(".bun").join("bin"));
+            push_if_exists(h.join(".cargo").join("bin"));
+            push_if_exists(h.join(".local").join("bin"));
+        }
+        push_if_exists(PathBuf::from("/usr/local/bin"));
+        push_if_exists(PathBuf::from("/opt/homebrew/bin"));
+    }
+
+    #[cfg(windows)]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let h = PathBuf::from(profile);
+            push_if_exists(h.join(".cargo").join("bin"));
+            push_if_exists(h.join(".local").join("bin"));
+            push_if_exists(h.join(".volta").join("bin"));
+            push_if_exists(h.join(".bun").join("bin"));
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            push_if_exists(PathBuf::from(appdata).join("npm"));
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            push_if_exists(PathBuf::from(pf).join("nodejs"));
+        }
+    }
+
+    dirs.into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(&sep.to_string())
+}
+
+/// Resolve um executável (como `node`, `npx`, `uvx`) consultando o `PATH` enriquecido.
+pub fn resolve_binary_in_enriched_path(bin: &str) -> Option<PathBuf> {
+    let p = Path::new(bin);
+    if p.components().count() > 1 {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    let path_str = enriched_path_env();
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    for dir in path_str.split(sep) {
+        if dir.is_empty() {
+            continue;
+        }
+        let cand = Path::new(dir).join(bin);
+        if cand.is_file() {
+            return Some(cand);
+        }
+        #[cfg(windows)]
+        {
+            for ext in [".exe", ".cmd", ".bat"] {
+                let c2 = Path::new(dir).join(format!("{}{}", bin, ext));
+                if c2.is_file() {
+                    return Some(c2);
+                }
+            }
+        }
+    }
+    None
+}
+
 fn build_command(command: &str, args: &[String]) -> Command {
+    let enriched = enriched_path_env();
     #[cfg(windows)]
     {
         let lower = command.to_ascii_lowercase();
@@ -514,12 +623,15 @@ fn build_command(command: &str, args: &[String]) -> Command {
             || lower.ends_with(".bat");
         if needs_cmd {
             let mut c = Command::new("cmd");
-            c.arg("/C").arg(command).args(args);
+            c.arg("/C").arg(command).args(args).env("PATH", &enriched);
             return c;
         }
     }
-    let mut c = Command::new(command);
-    c.args(args);
+    let resolved = resolve_binary_in_enriched_path(command)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| command.to_string());
+    let mut c = Command::new(resolved);
+    c.args(args).env("PATH", &enriched);
     c
 }
 

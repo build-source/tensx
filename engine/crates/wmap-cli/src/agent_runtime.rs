@@ -170,6 +170,42 @@ pub fn mcp_templates() -> Vec<McpTemplate> {
             args: &["-y", "@modelcontextprotocol/server-sequential-thinking"],
             env_hints: &[],
         },
+        McpTemplate {
+            id: "context7",
+            name: "Context7 Docs",
+            description: "Consulta documentação atualizada e exemplos de código de bibliotecas e frameworks ao vivo.",
+            category: "Documentação",
+            command: "npx",
+            args: &["-y", "@upstash/context7-mcp"],
+            env_hints: &[],
+        },
+        McpTemplate {
+            id: "git",
+            name: "Git",
+            description: "Inspeção de commits, diffs, branches, status e histórico em repositórios Git locais.",
+            category: "Desenvolvimento",
+            command: "uvx",
+            args: &["mcp-server-git", "--repository", "."],
+            env_hints: &[],
+        },
+        McpTemplate {
+            id: "brave-search",
+            name: "Brave Search",
+            description: "Busca na web e pesquisa local em tempo real via API oficial do Brave Search.",
+            category: "Web",
+            command: "npx",
+            args: &["-y", "@modelcontextprotocol/server-brave-search"],
+            env_hints: &["BRAVE_API_KEY"],
+        },
+        McpTemplate {
+            id: "time",
+            name: "Time & Fuso Horário",
+            description: "Hora exata atual e conversão de fusos horários IANA em qualquer lugar do mundo.",
+            category: "Utilitários",
+            command: "uvx",
+            args: &["mcp-server-time"],
+            env_hints: &[],
+        },
     ]
 }
 
@@ -664,6 +700,8 @@ impl AgentRunManager {
     pub fn start_run(
         &self,
         base_url: String,
+        api_key: Option<String>,
+        shared_browser: Option<Arc<Mutex<BrowserController>>>,
         req: StartAgentRunReq,
         db: Option<Arc<StudioDb>>,
     ) -> String {
@@ -679,7 +717,7 @@ impl AgentRunManager {
 
         let task_state = Arc::clone(&state);
         tokio::spawn(async move {
-            run_agent_loop(task_state, base_url, req, db).await;
+            run_agent_loop(task_state, base_url, api_key, shared_browser, req, db).await;
         });
 
         run_id
@@ -1236,10 +1274,13 @@ async fn log_audit_async(
 async fn shutdown_resources(
     browser: Arc<Mutex<BrowserController>>,
     mcp: Arc<Mutex<McpRegistry>>,
+    keep_browser_alive: bool,
 ) {
     let _ = tokio::task::spawn_blocking(move || {
-        if let Ok(mut b) = browser.lock() {
-            b.shutdown();
+        if !keep_browser_alive {
+            if let Ok(mut b) = browser.lock() {
+                b.shutdown();
+            }
         }
         if let Ok(mut m) = mcp.lock() {
             m.shutdown();
@@ -1251,6 +1292,8 @@ async fn shutdown_resources(
 async fn run_agent_loop(
     run: Arc<AgentRunState>,
     base_url: String,
+    api_key: Option<String>,
+    shared_browser: Option<Arc<Mutex<BrowserController>>>,
     req: StartAgentRunReq,
     db: Option<Arc<StudioDb>>,
 ) {
@@ -1283,7 +1326,8 @@ async fn run_agent_loop(
         .unwrap_or(&run.run_id)
         .to_string();
 
-    let browser = Arc::new(Mutex::new(BrowserController::new()));
+    let keep_browser_alive = shared_browser.is_some();
+    let browser = shared_browser.unwrap_or_else(|| Arc::new(Mutex::new(BrowserController::new())));
 
     // Carrega servidores MCP sem bloquear threads do Tokio.
     let mcp_registry = if req.enable_mcp {
@@ -1342,13 +1386,26 @@ async fn run_agent_loop(
         }),
     );
 
-    let system_prompt = build_agent_system_prompt(
+    let mut system_prompt = build_agent_system_prompt(
         &cwd,
         approval_mode,
         req.enable_browser,
         &mcp_servers,
         tools_count,
     );
+    let active_rules = crate::studio_features::build_active_rules_prompt();
+    if !active_rules.is_empty() {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(&active_rules);
+    }
+    if let Ok(cache) = crate::context_cache::ContextCacheDb::open(&crate::context_cache::default_context_cache_path()) {
+        let scope = cwd.display().to_string();
+        let recalled = cache.build_recalled_context_block(&req.prompt, Some(&scope), 1200);
+        if !recalled.is_empty() {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&recalled);
+        }
+    }
 
     let mut messages: Vec<Value> = Vec::with_capacity(req.history.len() + 2);
     messages.push(json!({
@@ -1371,13 +1428,18 @@ async fn run_agent_loop(
         "content": req.prompt,
     }));
 
-    let client = match reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-    {
+    let mut client_builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(15));
+    if let Some(key) = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Ok(val) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", key)) {
+            headers.insert(reqwest::header::AUTHORIZATION, val);
+        }
+        client_builder = client_builder.default_headers(headers);
+    }
+    let client = match client_builder.build() {
         Ok(c) => c,
         Err(err) => {
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
             run.emit(
                 "error",
                 json!({
@@ -1398,7 +1460,7 @@ async fn run_agent_loop(
 
     for step in 1..=max_steps {
         if run.is_cancelled() {
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
             run.emit(
                 "done",
                 json!({
@@ -1443,7 +1505,7 @@ async fn run_agent_loop(
         {
             Ok(o) => o,
             Err(err) => {
-                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
                 run.emit(
                     "error",
                     json!({
@@ -1457,7 +1519,7 @@ async fn run_agent_loop(
         };
 
         if outcome.cancelled || run.is_cancelled() {
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
             run.emit(
                 "done",
                 json!({
@@ -1477,7 +1539,7 @@ async fn run_agent_loop(
 
         // Sem chamadas de ferramenta -> resposta final do agente!
         if outcome.tool_calls.is_empty() {
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
             run.emit(
                 "done",
                 json!({
@@ -1520,7 +1582,7 @@ async fn run_agent_loop(
         // Executa cada chamada de ferramenta solicitada neste turno.
         for (call_id, tool_name, raw_args) in outcome.tool_calls {
             if run.is_cancelled() {
-                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
                 run.emit(
                     "done",
                     json!({
@@ -1599,7 +1661,7 @@ async fn run_agent_loop(
                 }
 
                 let Some(decision_res) = decision_opt else {
-                    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+                    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
                     run.emit(
                         "done",
                         json!({
@@ -1664,7 +1726,7 @@ async fn run_agent_loop(
                     }
                     Err(_) => {
                         if run.is_cancelled() {
-                            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+                            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
                             run.emit(
                                 "done",
                                 json!({
@@ -1749,7 +1811,7 @@ async fn run_agent_loop(
                     // Recursos serão limpos ao finalizar o blocking task em segundo plano.
                     tokio::spawn(async move {
                         let _ = exec_join.await;
-                        shutdown_resources(browser, mcp).await;
+                        shutdown_resources(browser, mcp, keep_browser_alive).await;
                     });
                     run.emit(
                         "done",
@@ -1834,7 +1896,7 @@ async fn run_agent_loop(
     }
 
     // Atingiu o limite máximo de passos (`max_steps`).
-    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp)).await;
+    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive).await;
     let final_text = if last_final_text.is_empty() {
         format!(
             "Limite máximo de {} passos atingido antes de concluir a resposta final.",
@@ -1875,9 +1937,9 @@ mod tests {
     }
 
     #[test]
-    fn test_mcp_templates_has_all_8_curated_entries() {
+    fn test_mcp_templates_has_all_curated_entries() {
         let templates = mcp_templates();
-        assert_eq!(templates.len(), 8);
+        assert_eq!(templates.len(), 12);
 
         let ids: Vec<&str> = templates.iter().map(|t| t.id).collect();
         assert_eq!(
@@ -1891,6 +1953,10 @@ mod tests {
                 "sqlite",
                 "postgres",
                 "sequential-thinking",
+                "context7",
+                "git",
+                "brave-search",
+                "time",
             ]
         );
 

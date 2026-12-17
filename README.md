@@ -106,8 +106,8 @@ curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/inst
 
 **Opção B — Pacote `.deb` (Ubuntu, Debian, Linux Mint, Pop!\_OS — inclui ícone e janela desktop `WMap Studio` no menu de aplicativos):**
 ```bash
-curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_2.0.0_amd64.deb
-sudo apt install ./wmap_2.0.0_amd64.deb
+curl -fLO https://github.com/build-source/wmap/releases/latest/download/wmap_2.1.0_amd64.deb
+sudo apt install ./wmap_2.1.0_amd64.deb
 wmap --version
 ```
 *(Depois de instalar o `.deb`, basta clicar em **WMap Studio** no menu de aplicativos do Linux — ou rodar `wmap-studio` — para abrir em uma janela dedicada! E o endereço `http://127.0.0.1:11434/` continua acessível simultaneamente no navegador e nas APIs Ollama/OpenAI.)*
@@ -119,7 +119,7 @@ wmap --version
 ### 2. Instalar no Windows (x86\_64)
 
 **Opção A — Instalador gráfico `.exe` (Next → Next → Instalar, cria atalho `WMap Studio` + opção de iniciar com o Windows):**
-- Baixe **`wmap-setup-2.0.0-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
+- Baixe **`wmap-setup-2.1.0-x86_64.exe`** nas [GitHub Releases](https://github.com/build-source/wmap/releases) e dê duplo clique!
 - Já inclui opção de adicionar `wmap` ao `PATH`, criar atalho **WMap Studio** no Menu Iniciar / Área de Trabalho e iniciar automaticamente com o Windows.
 
 **Opção B — Comando único no PowerShell (instala, adiciona ao `PATH` e cria o atalho `WMap Studio`):**
@@ -187,9 +187,19 @@ wmap agent --approval workspace --browser
 wmap agent --approval full --browser --prompt "Crie um script de teste, execute e valide o resultado"
 ```
 
-#### C) Modo Agente + Gerenciador Visual de MCPs direto no WMap Studio
-- **Botão `Modo Agente`** na barra superior: ativa a barra de agente (nível de permissão, pasta de trabalho, toggle `Chrome CDP`, toggle `MCPs` e histórico de **Auditoria SQLite**), exibindo cards de ferramentas com diffs coloridos, screenshots clicáveis e botões ao vivo **[Permitir] / [Permitir sempre] / [Negar]**.
-- **Botão `MCPs`** na barra superior: gerencie `~/.config/wmap/mcp.json` sem editar arquivos manualmente — adicione servidores MCP via **templates em 1 clique** (Filesystem, GitHub, Playwright, Fetch, Memory, SQLite, PostgreSQL, Sequential Thinking), formulário customizado (comando, argumentos, `ENV`), importação de JSON bruto e botão **Testar conexão** com descoberta de ferramentas ao vivo.
+#### C) Estação Completa no WMap Studio (v2.1.0)
+- **Modo Agente Local (`Modo Agente`)**: ferramentas nativas (arquivos, terminal, Chrome CDP + Visão, MCPs), 3 níveis de permissão (`Mediador` / `Projeto` / `Autônomo`), cards com diffs coloridos, aprovações ao vivo e histórico de **Auditoria SQLite**.
+- **Painel Lateral Multi-Abas (`Painel`)**:
+  - **Navegador Interno ao Vivo**: controle interativo (URL, cliques, scroll, teclado, screenshot → Visão Qwen4) compartilhado em tempo real com o agente;
+  - **Terminal & Tarefas em Segundo Plano**: execute processos longos, acompanhe logs ao vivo, envie `stdin` ou pare em 1 clique;
+  - **Explorador de Arquivos**: navegue pelo projeto, visualize código e anexe qualquer arquivo ao chat como `@arquivo`;
+  - **Orquestrador Multi-Agente (`Swarm`)**: equipe visual coordenada (*Planejador → Implementador → Revisor → QA Navegador*) com quadro compartilhado e aprovações ao vivo.
+- **Comandos Nativos (`/`), Menções `@arquivo`, Ditado por Voz (🎤), Diagramas Mermaid & Widgets Interativos**: digite `/` no chat (`/compact`, `/browser`, `/swarm`, `/plan`, `/review`, `/learn`, `/remember`, `/undo`, `/terminal`, `/remote`, `/schedule`, `/cache`, `/mcps`) ou `@` para buscar e anexar arquivos instantaneamente.
+- **Central Inteligente (`Central`)**:
+  - **Cache Semântico de Contexto (SQLite WAL + FTS5 BM25)**: deduplicação SHA-256 de `/compact`, recall automático entre conversas respeitando orçamento de tokens e fatos fixados;
+  - **Regras & Skills Persistentes (`/learn`)**, **Checkpoints com 1 clique para Desfazer edições**, **Automações Agendadas (`/schedule`)** e **Perfis de Workspace**.
+- **Controle Remoto pelo Celular (`📱`)**: ative o servidor remoto autenticado (sem reiniciar a GPU!), escaneie o **QR Code SVG nativo** para pareamento automático (Wi-Fi LAN, Tailscale ou túnel HTTPS via `cloudflared`), aprove ações do agente e controle o PC direto do smartphone.
+- **Gerenciador Visual de MCPs (`MCPs`)**: gerencie `~/.config/wmap/mcp.json` com **12 templates em 1 clique**, formulário customizado, importação JSON e teste de conexão ao vivo.
 
 ---
 

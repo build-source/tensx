@@ -96,7 +96,7 @@ impl BrowserController {
         chrome_cmd
             .arg(format!("--remote-debugging-port={}", port))
             .arg(format!("--user-data-dir={}", user_data_dir.display()))
-            .arg("--window-size=1280,820")
+            .arg("--window-size=1280,800")
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
             .arg("about:blank")
@@ -196,6 +196,89 @@ impl BrowserController {
         Ok(())
     }
 
+    /// Envia uma operação nomeada (`op`) com parâmetros JSON adicionais para o `cdp_bridge.mjs`.
+    pub fn execute(&mut self, op: &str, params: Value) -> Result<Value> {
+        let mut obj = match params {
+            Value::Object(map) => map,
+            Value::Null => serde_json::Map::new(),
+            other => {
+                let mut map = serde_json::Map::new();
+                map.insert("value".to_string(), other);
+                map
+            }
+        };
+        obj.insert("op".to_string(), Value::String(op.to_string()));
+        self.call(Value::Object(obj))
+    }
+
+    /// Captura um frame rápido do viewport atual em JPEG (ou PNG) junto com URL, título e dimensões.
+    pub fn capture_frame(&mut self, quality: u8) -> Result<Value> {
+        self.execute("frame", json!({ "quality": quality }))
+    }
+
+    /// Dispara clique real de mouse via CDP nas coordenadas CSS `(x, y)` do viewport.
+    pub fn click_xy(&mut self, x: f64, y: f64) -> Result<Value> {
+        self.execute(
+            "click_xy",
+            json!({ "x": x, "y": y, "button": "left", "click_count": 1 }),
+        )
+    }
+
+    /// Envia texto (`Input.insertText`) e/ou tecla especial (`Input.dispatchKeyEvent`) via CDP.
+    pub fn key_press(&mut self, text: Option<&str>, key: Option<&str>) -> Result<Value> {
+        let mut payload = serde_json::Map::new();
+        if let Some(t) = text {
+            if !t.is_empty() {
+                payload.insert("text".to_string(), Value::String(t.to_string()));
+            }
+        }
+        if let Some(k) = key {
+            if !k.is_empty() {
+                payload.insert("key".to_string(), Value::String(k.to_string()));
+            }
+        }
+        self.execute("key_press", Value::Object(payload))
+    }
+
+    /// Navega para a entrada anterior do histórico da aba ativa.
+    pub fn navigate_back(&mut self) -> Result<Value> {
+        self.execute("back", json!({}))
+    }
+
+    /// Navega para a próxima entrada do histórico da aba ativa.
+    pub fn navigate_forward(&mut self) -> Result<Value> {
+        self.execute("forward", json!({}))
+    }
+
+    /// Recarrega a aba ativa do navegador.
+    pub fn reload(&mut self) -> Result<Value> {
+        self.execute("reload", json!({}))
+    }
+
+    /// Dispara rolagem de roda do mouse (`mouseWheel`) nas coordenadas `(x, y)` do viewport.
+    pub fn scroll_wheel(&mut self, delta_y: f64, x: f64, y: f64) -> Result<Value> {
+        self.execute("scroll_xy", json!({ "delta_y": delta_y, "x": x, "y": y }))
+    }
+
+    /// Normaliza a URL (prefixando `https://` se não houver esquema suportado) e navega na aba ativa.
+    pub fn navigate_url(&mut self, url: &str) -> Result<Value> {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            bail!("URL não pode estar vazia");
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let normalized = if lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("about:")
+            || lower.starts_with("file://")
+        {
+            trimmed.to_string()
+        } else {
+            format!("https://{}", trimmed)
+        };
+        self.execute("navigate", json!({ "url": normalized }))
+    }
+
     /// Envia um comando JSON ao `cdp_bridge.mjs` e retorna a resposta JSON.
     pub fn call(&mut self, req: Value) -> Result<Value> {
         let is_close = req.get("op").and_then(Value::as_str) == Some("close");
@@ -280,6 +363,12 @@ impl Drop for BrowserController {
         self.shutdown();
     }
 }
+
+// Garante em tempo de compilação que BrowserController pode ser compartilhado via Arc<Mutex<_>>.
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<BrowserController>();
+};
 
 /// Retorna os schemas de ferramentas no formato OpenAI function-calling para controle do navegador.
 pub fn browser_tool_schemas() -> Vec<Value> {
@@ -497,13 +586,18 @@ fn find_node_binary() -> Option<PathBuf> {
     }
     #[cfg(windows)]
     {
-        if let Some(p) = find_in_path("node.exe").or_else(|| find_in_path("node")) {
+        if let Some(p) = find_in_path("node.exe")
+            .or_else(|| find_in_path("node"))
+            .or_else(|| crate::mcp_client::resolve_binary_in_enriched_path("node"))
+        {
             return Some(p);
         }
     }
     #[cfg(not(windows))]
     {
-        if let Some(p) = find_in_path("node") {
+        if let Some(p) = find_in_path("node")
+            .or_else(|| crate::mcp_client::resolve_binary_in_enriched_path("node"))
+        {
             return Some(p);
         }
     }

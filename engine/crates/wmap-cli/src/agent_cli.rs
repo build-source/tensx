@@ -41,6 +41,7 @@ const ANSI_BOLD_CYAN: &str = "\x1b[1;36m";
 pub struct AgentCliOptions {
     pub model: Option<String>,
     pub url: String,
+    pub api_key: Option<String>,
     pub approval: ApprovalMode,
     pub cwd: PathBuf,
     pub enable_browser: bool,
@@ -57,6 +58,7 @@ impl Default for AgentCliOptions {
         Self {
             model: None,
             url: DEFAULT_SERVER_URL.to_string(),
+            api_key: None,
             approval: ApprovalMode::Ask,
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             enable_browser: false,
@@ -135,9 +137,23 @@ struct AgentSession {
 /// ou REPL interativo (`opts.prompt = None`).
 pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
     let base_url = normalize_base_url(&opts.url);
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(600))
+        .timeout(Duration::from_secs(600));
+    let effective_key = opts
+        .api_key
+        .as_deref()
+        .map(str::to_string)
+        .or_else(|| std::env::var("WMAP_API_KEY").ok())
+        .or_else(|| std::env::var("OPENAI_API_KEY").ok());
+    if let Some(key) = effective_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Ok(val) = reqwest::header::HeaderValue::from_str(&format!("Bearer {}", key)) {
+            headers.insert(reqwest::header::AUTHORIZATION, val);
+        }
+        client_builder = client_builder.default_headers(headers);
+    }
+    let client = client_builder
         .build()
         .context("Falha ao inicializar cliente HTTP do agente WMap")?;
 
@@ -359,7 +375,7 @@ impl AgentSession {
             }
 
             if input.starts_with('/') {
-                if self.handle_slash_command(input) {
+                if self.handle_slash_command(input).await {
                     break;
                 }
                 continue;
@@ -384,7 +400,7 @@ impl AgentSession {
     }
 
     /// Processa comandos slash no REPL. Retorna `true` se o usuário pediu para sair.
-    fn handle_slash_command(&mut self, input: &str) -> bool {
+    async fn handle_slash_command(&mut self, input: &str) -> bool {
         let mut parts = input.splitn(2, char::is_whitespace);
         let cmd = parts.next().unwrap_or("").to_ascii_lowercase();
         let arg = parts.next().map(str::trim).unwrap_or("");
@@ -396,13 +412,37 @@ impl AgentSession {
             }
             "/help" | "/?" => {
                 println!("\n{}Comandos disponíveis:{}", ANSI_BOLD, ANSI_RESET);
+                println!("  /compact [foco]            Compacta o histórico da conversa em um resumo estruturado");
+                println!("  /status                    Exibe o estado atual da sessão, contexto e estimativa de tokens");
                 println!("  /mode ask|workspace|full   Altera a política de aprovação de ferramentas");
                 println!("  /browser on|off            Ativa ou desativa ferramentas do navegador Chrome (CDP)");
                 println!("  /model <nome>              Troca o modelo ativo para as próximas gerações");
                 println!("  /mcp                       Lista servidores MCP carregados, ferramentas e caminho do mcp.json");
+                println!("  /ide [alvo]                Exibe snippets de configuração para IDEs (Cline, Continue, Codex, MCP)");
                 println!("  /clear                     Limpa o histórico da conversa e aprovações da sessão");
                 println!("  /help                      Exibe esta ajuda");
                 println!("  /exit, /quit               Encerra o agente\n");
+            }
+            "/compact" => {
+                let focus = if arg.is_empty() { None } else { Some(arg) };
+                if let Err(err) = self.compact_conversation(focus).await {
+                    eprintln!(
+                        "\n{}[erro]{} Falha ao compactar contexto: {:#}\n",
+                        ANSI_BOLD_RED, ANSI_RESET, err
+                    );
+                }
+            }
+            "/status" => {
+                self.print_session_status();
+            }
+            "/ide" => {
+                let target = if arg.is_empty() { "all" } else { arg };
+                if let Err(err) = run_ide_config(target, &self.base_url, Some(&self.model), false) {
+                    eprintln!(
+                        "{}[erro]{} {:#}\n",
+                        ANSI_BOLD_RED, ANSI_RESET, err
+                    );
+                }
             }
             "/clear" => {
                 self.session_allow_all = false;
@@ -570,6 +610,130 @@ impl AgentSession {
         println!();
     }
 
+    fn print_session_status(&self) {
+        let mcp_servers = self.mcp.server_names();
+        let mcp_tools = self.mcp.tool_schemas().len();
+        let total_messages = self.messages.len();
+        let conversation_messages = self
+            .messages
+            .iter()
+            .filter(|m| m.get("role").and_then(Value::as_str) != Some("system"))
+            .count();
+        let (est_chars, est_tokens) = estimate_context_stats(&self.messages);
+
+        let browser_label = if self.enable_browser {
+            let state = if self.browser.is_running() {
+                "em execução"
+            } else {
+                "sob demanda"
+            };
+            format!("{}ativado{} ({})", ANSI_GREEN, ANSI_RESET, state)
+        } else {
+            format!("{}desativado{}", ANSI_DIM, ANSI_RESET)
+        };
+
+        let mcp_label = if mcp_servers.is_empty() {
+            format!("{}0 servidores, 0 ferramentas{}", ANSI_DIM, ANSI_RESET)
+        } else {
+            format!(
+                "{}{} servidor(es) [{}], {} ferramenta(s){}",
+                ANSI_CYAN,
+                mcp_servers.len(),
+                mcp_servers.join(", "),
+                mcp_tools,
+                ANSI_RESET
+            )
+        };
+
+        println!("\n{}Status da sessão WMap Agent:{}", ANSI_BOLD_CYAN, ANSI_RESET);
+        println!("  Modelo     : {}{}{}", ANSI_BOLD, self.model, ANSI_RESET);
+        println!("  Servidor   : {}", self.base_url);
+        println!("  Aprovação  : {}", format_mode_badge(self.approval));
+        println!("  Workspace  : {}", self.cwd.display());
+        println!("  Chrome CDP : {}", browser_label);
+        println!("  MCP        : {}", mcp_label);
+        println!(
+            "  Mensagens  : {} no contexto ({} na conversa)",
+            total_messages, conversation_messages
+        );
+        println!(
+            "  Contexto   : ~{} caracteres (~{} tokens estimados)\n",
+            est_chars, est_tokens
+        );
+    }
+
+    async fn compact_conversation(&mut self, focus: Option<&str>) -> Result<()> {
+        if self.messages.len() < 3 {
+            println!(
+                "{}Nada para compactar ainda ({} mensagem(ns) no contexto).{}\n",
+                ANSI_DIM,
+                self.messages.len(),
+                ANSI_RESET
+            );
+            return Ok(());
+        }
+
+        let focus_clean = focus.map(str::trim).filter(|s| !s.is_empty());
+        let (chars_before, tokens_before) = estimate_context_stats(&self.messages);
+
+        if let Some(f) = focus_clean {
+            println!(
+                "\n{}Compactando contexto (foco: {})...{}",
+                ANSI_CYAN, f, ANSI_RESET
+            );
+        } else {
+            println!("\n{}Compactando contexto...{}", ANSI_CYAN, ANSI_RESET);
+        }
+
+        let compact_messages = build_compaction_messages(&self.messages, focus_clean);
+        let payload = json!({
+            "model": self.model,
+            "messages": compact_messages,
+            "stream": true,
+            "enable_thinking": false,
+            "max_tokens": 1024,
+            "temperature": 0.1,
+        });
+
+        let turn = self.stream_chat_payload(&payload, false, 0).await?;
+        let summary = turn.content.trim();
+        if summary.is_empty() {
+            bail!("O modelo retornou um resumo vazio; histórico original preservado.");
+        }
+
+        let system_prompt = self
+            .messages
+            .first()
+            .filter(|m| m.get("role").and_then(Value::as_str) == Some("system"))
+            .cloned()
+            .unwrap_or_else(|| {
+                json!({
+                    "role": "system",
+                    "content": self.build_system_prompt()
+                })
+            });
+
+        let compacted_count =
+            compact_conversation_messages(&mut self.messages, system_prompt, summary)
+                .ok_or_else(|| anyhow!("Não foi possível compactar o histórico atual."))?;
+
+        let (chars_after, tokens_after) = estimate_context_stats(&self.messages);
+        println!(
+            "\n{}✓ Contexto compactado:{} {} mensagens -> 1 resumo compacto {}(~{} -> ~{} tokens estimados, {} -> {} chars){}\n",
+            ANSI_BOLD_GREEN,
+            ANSI_RESET,
+            compacted_count,
+            ANSI_DIM,
+            tokens_before,
+            tokens_after,
+            chars_before,
+            chars_after,
+            ANSI_RESET
+        );
+
+        Ok(())
+    }
+
     async fn run_agent_turn(&mut self) -> Result<()> {
         for step in 1..=self.max_steps {
             let tools = self.collect_tool_schemas();
@@ -621,7 +785,6 @@ impl AgentSession {
     }
 
     async fn stream_completion(&self, tools: &[Value], step: usize) -> Result<StreamedTurn> {
-        let endpoint = format!("{}/v1/chat/completions", self.base_url);
         let mut payload = json!({
             "model": self.model,
             "messages": self.messages,
@@ -634,10 +797,22 @@ impl AgentSession {
             payload["tools"] = Value::Array(tools.to_vec());
         }
 
+        self.stream_chat_payload(&payload, self.enable_thinking, step)
+            .await
+    }
+
+    async fn stream_chat_payload(
+        &self,
+        payload: &Value,
+        show_thinking: bool,
+        step: usize,
+    ) -> Result<StreamedTurn> {
+        let endpoint = format!("{}/v1/chat/completions", self.base_url);
+
         let resp = self
             .client
             .post(&endpoint)
-            .json(&payload)
+            .json(payload)
             .send()
             .await
             .with_context(|| {
@@ -682,7 +857,7 @@ impl AgentSession {
                 let line_str = String::from_utf8_lossy(&raw_line);
                 if process_sse_line(
                     &line_str,
-                    self.enable_thinking,
+                    show_thinking,
                     &mut full_content,
                     &mut full_reasoning,
                     &mut tool_calls_map,
@@ -707,7 +882,7 @@ impl AgentSession {
             let line_str = String::from_utf8_lossy(&line_buf);
             let _ = process_sse_line(
                 &line_str,
-                self.enable_thinking,
+                show_thinking,
                 &mut full_content,
                 &mut full_reasoning,
                 &mut tool_calls_map,
@@ -1407,6 +1582,212 @@ fn truncate_multiline(s: &str, max_lines: usize, max_chars: usize) -> String {
     out
 }
 
+fn estimate_context_stats(messages: &[Value]) -> (usize, usize) {
+    let mut total_chars = 0usize;
+
+    for msg in messages {
+        if let Some(content) = msg.get("content") {
+            match content {
+                Value::String(s) => total_chars += s.chars().count(),
+                Value::Array(parts) => {
+                    for part in parts {
+                        if let Some(text) = part.get("text").and_then(Value::as_str) {
+                            total_chars += text.chars().count();
+                        } else if part.get("type").and_then(Value::as_str) == Some("image_url") {
+                            total_chars += 256;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(reasoning) = msg.get("reasoning_content").and_then(Value::as_str) {
+            total_chars += reasoning.chars().count();
+        }
+
+        if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
+            for tc in tcs {
+                if let Some(func) = tc.get("function") {
+                    if let Some(name) = func.get("name").and_then(Value::as_str) {
+                        total_chars += name.chars().count();
+                    }
+                    if let Some(args) = func.get("arguments").and_then(Value::as_str) {
+                        total_chars += args.chars().count();
+                    }
+                }
+            }
+        }
+    }
+
+    let est_tokens = total_chars.div_ceil(4);
+    (total_chars, est_tokens)
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in s.chars().enumerate() {
+        if idx >= max_chars {
+            out.push_str("... [truncado]");
+            return out;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn format_message_content_for_compaction(content: &Value, max_chars: usize) -> String {
+    match content {
+        Value::String(s) => truncate_chars(s.trim(), max_chars),
+        Value::Array(parts) => {
+            let mut pieces = Vec::new();
+            for part in parts {
+                if let Some(text) = part.get("text").and_then(Value::as_str) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        pieces.push(trimmed.to_string());
+                    }
+                } else if part.get("type").and_then(Value::as_str) == Some("image_url") {
+                    pieces.push("[screenshot/imagem anexada]".to_string());
+                }
+            }
+            truncate_chars(&pieces.join("\n"), max_chars)
+        }
+        _ => String::new(),
+    }
+}
+
+fn build_compaction_messages(messages: &[Value], focus: Option<&str>) -> Vec<Value> {
+    let mut sections = Vec::new();
+
+    for msg in messages {
+        let role = msg.get("role").and_then(Value::as_str).unwrap_or("");
+        if role == "system" {
+            continue;
+        }
+
+        let content_text = msg
+            .get("content")
+            .map(|c| format_message_content_for_compaction(c, 2400))
+            .unwrap_or_default();
+
+        match role {
+            "user" => {
+                if !content_text.is_empty() {
+                    sections.push(format!("### Usuário\n{}", content_text));
+                }
+            }
+            "assistant" => {
+                let mut block = String::from("### Assistente");
+                if !content_text.is_empty() {
+                    block.push('\n');
+                    block.push_str(&content_text);
+                }
+                if let Some(tcs) = msg.get("tool_calls").and_then(Value::as_array) {
+                    for tc in tcs {
+                        if let Some(func) = tc.get("function") {
+                            let name = func.get("name").and_then(Value::as_str).unwrap_or("?");
+                            let args = func.get("arguments").and_then(Value::as_str).unwrap_or("{}");
+                            let short_args = truncate_single_line(args, 240);
+                            block.push_str(&format!(
+                                "\n- Ferramenta chamada: `{}`({})",
+                                name, short_args
+                            ));
+                        }
+                    }
+                }
+                if block != "### Assistente" {
+                    sections.push(block);
+                }
+            }
+            "tool" => {
+                let tool_name = msg
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ferramenta");
+                if !content_text.is_empty() {
+                    sections.push(format!(
+                        "### Resultado da ferramenta ({})\n{}",
+                        tool_name, content_text
+                    ));
+                }
+            }
+            other if !other.is_empty() && !content_text.is_empty() => {
+                sections.push(format!("### {}\n{}", other, content_text));
+            }
+            _ => {}
+        }
+    }
+
+    let focus_section = focus
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|f| {
+            format!(
+                "\nFoco prioritário indicado pelo usuário: {}\nDê atenção especial aos detalhes ligados a esse foco sem omitir o estado essencial da sessão.\n",
+                f
+            )
+        })
+        .unwrap_or_default();
+
+    let transcript = sections.join("\n\n");
+    let user_prompt = format!(
+        "Resuma a conversa abaixo em português do Brasil (pt-BR), preservando obrigatoriamente:\n\
+         - Objetivo do usuário\n\
+         - Decisões tomadas\n\
+         - Arquivos criados ou editados\n\
+         - Comandos executados e resultados importantes\n\
+         - Próximos passos pendentes\n\
+         {focus}\
+         Seja objetivo, use tópicos claros e responda apenas com o resumo estruturado.\n\
+         \n\
+         <historico_da_conversa>\n\
+         {transcript}\n\
+         </historico_da_conversa>",
+        focus = focus_section,
+        transcript = transcript
+    );
+
+    vec![
+        json!({
+            "role": "system",
+            "content": "Você é um assistente técnico especializado em compactar históricos de sessões de engenharia de software em português do Brasil (pt-BR). Produza um resumo fiel, estruturado e conciso para continuação do trabalho, sem inventar fatos."
+        }),
+        json!({
+            "role": "user",
+            "content": user_prompt
+        }),
+    ]
+}
+
+fn compact_conversation_messages(
+    messages: &mut Vec<Value>,
+    system_prompt: Value,
+    summary: &str,
+) -> Option<usize> {
+    if messages.len() < 3 {
+        return None;
+    }
+    let trimmed_summary = summary.trim();
+    if trimmed_summary.is_empty() {
+        return None;
+    }
+
+    let compacted_count = messages
+        .iter()
+        .filter(|m| m.get("role").and_then(Value::as_str) != Some("system"))
+        .count();
+
+    messages.clear();
+    messages.push(system_prompt);
+    messages.push(json!({
+        "role": "assistant",
+        "content": format!("[Contexto compactado]\n\n{}", trimmed_summary),
+    }));
+
+    Some(compacted_count)
+}
+
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1658,6 +2039,94 @@ mod tests {
         assert_eq!(updated, after_second);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_compaction_message_builder_and_replacement() {
+        let system_prompt = json!({
+            "role": "system",
+            "content": "Prompt de sistema do WMap Agent."
+        });
+
+        // Menos de 3 mensagens não deve compactar.
+        let mut short_history = vec![
+            system_prompt.clone(),
+            json!({"role": "user", "content": "Olá"}),
+        ];
+        assert_eq!(
+            compact_conversation_messages(&mut short_history, system_prompt.clone(), "Resumo"),
+            None
+        );
+        assert_eq!(short_history.len(), 2);
+
+        let mut messages = vec![
+            system_prompt.clone(),
+            json!({"role": "user", "content": "Adicione comandos slash no REPL."}),
+            json!({
+                "role": "assistant",
+                "content": "Vou inspecionar agent_cli.rs.",
+                "tool_calls": [{
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {
+                        "name": "read_file",
+                        "arguments": "{\"path\":\"agent_cli.rs\"}"
+                    }
+                }]
+            }),
+            json!({
+                "role": "tool",
+                "tool_call_id": "call_1",
+                "name": "read_file",
+                "content": [
+                    {"type": "text", "text": "Arquivo lido com sucesso."},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAABBBB"}}
+                ]
+            }),
+            json!({"role": "assistant", "content": "Estrutura analisada, pronto para editar."}),
+        ];
+
+        let req_msgs = build_compaction_messages(&messages, Some("focar no /compact e /status"));
+        assert_eq!(req_msgs.len(), 2);
+        assert_eq!(req_msgs[0]["role"], "system");
+        assert_eq!(req_msgs[1]["role"], "user");
+
+        let user_prompt = req_msgs[1]["content"].as_str().unwrap();
+        assert!(user_prompt.contains("Objetivo do usuário"));
+        assert!(user_prompt.contains("Decisões tomadas"));
+        assert!(user_prompt.contains("Arquivos criados ou editados"));
+        assert!(user_prompt.contains("Comandos executados e resultados importantes"));
+        assert!(user_prompt.contains("Próximos passos pendentes"));
+        assert!(user_prompt.contains("focar no /compact e /status"));
+        assert!(user_prompt.contains("read_file"));
+        assert!(user_prompt.contains("[screenshot/imagem anexada]"));
+        assert!(!user_prompt.contains("AAAABBBB"));
+        assert!(!user_prompt.contains("Prompt de sistema do WMap Agent."));
+
+        let (chars_before, tokens_before) = estimate_context_stats(&messages);
+        assert!(chars_before > 0);
+        assert_eq!(tokens_before, chars_before.div_ceil(4));
+
+        // Resumo vazio não deve substituir o histórico.
+        assert_eq!(
+            compact_conversation_messages(&mut messages, system_prompt.clone(), "   "),
+            None
+        );
+        assert_eq!(messages.len(), 5);
+
+        let compacted = compact_conversation_messages(
+            &mut messages,
+            system_prompt.clone(),
+            "  - Objetivo: adicionar /compact, /status e /ide.\n- Próximo passo: rodar cargo test.  ",
+        );
+        assert_eq!(compacted, Some(4));
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0], system_prompt);
+        assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(
+            messages[1]["content"],
+            "[Contexto compactado]\n\n- Objetivo: adicionar /compact, /status e /ide.\n- Próximo passo: rodar cargo test."
+        );
     }
 }
 

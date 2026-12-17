@@ -1,17 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#191922"/>
-      <stop offset="100%" stop-color="#0b0b11"/>
+      <stop offset="0%" stop-color="#14161D"/>
+      <stop offset="100%" stop-color="#070709"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#8083ff"/>
-      <stop offset="100%" stop-color="#53ddfc"/>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FEC803"/>
+      <stop offset="55%" stop-color="#EBC534"/>
+      <stop offset="100%" stop-color="#D9A708"/>
     </linearGradient>
   </defs>
-  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)" stroke="#8083ff" stroke-opacity="0.45" stroke-width="3"/>
-  <polygon points="64,24 100,44 100,84 64,104 28,84 28,44" fill="none" stroke="url(#accent)" stroke-width="6" stroke-linejoin="round"/>
-  <polyline points="28,44 64,64 100,44" fill="none" stroke="url(#accent)" stroke-width="5.5" stroke-linejoin="round"/>
-  <line x1="64" y1="64" x2="64" y2="104" stroke="url(#accent)" stroke-width="5.5" stroke-linecap="round"/>
-  <circle cx="64" cy="64" r="7" fill="#53ddfc"/>
+  <!-- Obsidian squircle container (BuildDB brand surface) -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="#FEC803" stroke-opacity="0.38" stroke-width="2.5"/>
+  <!-- Signature geometric D-arc from BuildDB mark -->
+  <path d="M22 36 H54 C74 36 86 48 86 64 C86 80 74 92 54 92 H22" fill="none" stroke="url(#gold)" stroke-width="11.5" stroke-linecap="butt" stroke-linejoin="round"/>
+  <!-- Signature center horizontal bar -->
+  <rect x="22" y="58.25" width="32" height="11.5" fill="url(#gold)"/>
+  <!-- Signature crisp vertical accent bar on the right -->
+  <rect x="100" y="24" width="5.5" height="80" rx="1.5" fill="url(#gold)"/>
+  <!-- Subtle WMap AI neural spark node on the arc apex -->
+  <circle cx="86" cy="64" r="3.5" fill="#070709"/>
 </svg>

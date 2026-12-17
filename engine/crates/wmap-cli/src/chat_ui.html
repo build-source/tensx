@@ -3,77 +3,78 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#10141a" />
+  <meta name="theme-color" content="#070709" />
   <title>WMap Studio — Rust + CUDA BF16</title>
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=2.1" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js" defer></script>
   <script id="tailwind-config">
     tailwind.config = {
       darkMode: "class",
       theme: {
         extend: {
           colors: {
-            "surface-bright": "#353940",
-            "surface": "#10141a",
-            "surface-dim": "#10141a",
-            "background": "#10141a",
-            "surface-container-lowest": "#0a0e14",
-            "surface-container-low": "#181c22",
-            "surface-container": "#1c2026",
-            "surface-container-high": "#262a31",
-            "surface-container-highest": "#31353c",
-            "surface-variant": "#31353c",
-            "on-surface": "#dfe2eb",
-            "on-background": "#dfe2eb",
-            "on-surface-variant": "#c7c4d7",
-            "outline": "#908fa0",
-            "outline-variant": "#464554",
-            "primary": "#c0c1ff",
-            "primary-container": "#8083ff",
-            "on-primary-container": "#0d0096",
-            "primary-fixed": "#e1e0ff",
-            "secondary": "#4cd7f6",
-            "secondary-container": "#03b5d3",
-            "tertiary": "#4edea3",
-            "tertiary-container": "#00885d",
-            "error": "#ffb4ab",
-            "error-container": "#93000a",
-            "on-error-container": "#ffdad6"
+            "surface-bright": "#22252F",
+            "surface": "#070709",
+            "surface-dim": "#070709",
+            "background": "#070709",
+            "surface-container-lowest": "#050507",
+            "surface-container-low": "#0A0B0E",
+            "surface-container": "#0F1014",
+            "surface-container-high": "#16181E",
+            "surface-container-highest": "#1F222B",
+            "surface-variant": "#1F222B",
+            "on-surface": "#F5F5F7",
+            "on-background": "#F5F5F7",
+            "on-surface-variant": "#A1A6B3",
+            "outline": "#717684",
+            "outline-variant": "#272A34",
+            "primary": "#FEC803",
+            "primary-container": "#EBC534",
+            "on-primary-container": "#070709",
+            "primary-fixed": "#FEF08A",
+            "secondary": "#FFD236",
+            "secondary-container": "#FCBB00",
+            "tertiary": "#20B982",
+            "tertiary-container": "#009767",
+            "error": "#FF667F",
+            "error-container": "#5B1020",
+            "on-error-container": "#FFCCD3"
           },
           fontFamily: {
             sans: ["Inter", "system-ui", "-apple-system", "sans-serif"],
-            mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "monospace"]
+            mono: ["Fira Code", "ui-monospace", "SFMono-Regular", "monospace"]
           }
         }
       }
     };
   </script>
   <style>
-    html, body { background: #10141a; color: #dfe2eb; font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    html, body { background: #070709; color: #F5F5F7; font-family: 'Inter', system-ui, -apple-system, sans-serif; font-feature-settings: "cv02", "cv03", "cv04", "cv11"; }
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: rgba(144, 143, 160, 0.24); border-radius: 9999px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(144, 143, 160, 0.42); }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(254, 200, 3, 0.42); }
     .material-symbols-outlined {
       font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
       font-size: 18px; line-height: 1; vertical-align: middle; user-select: none;
     }
     input[type="range"] { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
-    input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 9999px; background: #31353c; }
+    input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 9999px; background: #1F222B; }
     input[type="range"]::-webkit-slider-thumb {
       -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 9999px;
-      background: #c0c1ff; border: 2px solid #10141a; margin-top: -5px;
-      box-shadow: 0 0 0 1px rgba(192, 193, 255, 0.45); transition: transform 0.12s ease;
+      background: #FEC803; border: 2px solid #070709; margin-top: -5px;
+      box-shadow: 0 0 0 1px rgba(254, 200, 3, 0.45); transition: transform 0.12s ease;
     }
     input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.15); }
     .md-body p { margin: 0 0 0.65rem 0; line-height: 1.65; }
     .md-body p:last-child { margin-bottom: 0; }
-    .md-body h1, .md-body h2, .md-body h3 { color: #dfe2eb; font-weight: 600; margin: 0.9rem 0 0.45rem 0; letter-spacing: -0.01em; }
+    .md-body h1, .md-body h2, .md-body h3 { color: #FFFFFF; font-weight: 600; margin: 0.9rem 0 0.45rem 0; letter-spacing: -0.015em; }
     .md-body h1 { font-size: 1.2rem; }
     .md-body h2 { font-size: 1.08rem; }
     .md-body h3 { font-size: 0.98rem; }
@@ -81,23 +82,23 @@
     .md-body ul { list-style-type: disc; }
     .md-body ol { list-style-type: decimal; }
     .md-body li { margin-bottom: 0.3rem; line-height: 1.55; }
-    .md-body strong { color: #f0f3fa; font-weight: 600; }
+    .md-body strong { color: #FFFFFF; font-weight: 600; }
     .md-body code.inline-code {
-      font-family: 'JetBrains Mono', monospace; font-size: 12.5px; padding: 1px 6px;
-      border-radius: 5px; background: #262a31; color: #4cd7f6; border: 1px solid rgba(70,69,84,0.5);
+      font-family: 'Fira Code', monospace; font-size: 12.5px; padding: 1px 6px;
+      border-radius: 5px; background: #16181E; color: #FEC803; border: 1px solid rgba(254, 200, 3, 0.22);
     }
     .md-body blockquote {
-      border-left: 3px solid #8083ff; padding-left: 12px; margin: 0.6rem 0; color: #c7c4d7; font-style: italic;
+      border-left: 3px solid #FEC803; padding-left: 12px; margin: 0.6rem 0; color: #A1A6B3; font-style: italic;
     }
-    .drag-over { outline: 2px dashed #4cd7f6 !important; outline-offset: -4px; background: rgba(76, 215, 246, 0.06) !important; }
+    .drag-over { outline: 2px dashed #FEC803 !important; outline-offset: -4px; background: rgba(254, 200, 3, 0.06) !important; }
     @keyframes blinkCaret { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
     .stream-dot { animation: blinkCaret 0.9s infinite; }
     @keyframes spinIcon { to { transform: rotate(360deg); } }
     .spin-icon { animation: spinIcon 0.9s linear infinite; display: inline-block; }
-    .diff-line-add { background: rgba(78, 222, 163, 0.12); color: #7ef2be; display: block; padding: 0 6px; }
-    .diff-line-del { background: rgba(255, 180, 171, 0.12); color: #ffb4ab; display: block; padding: 0 6px; }
-    .diff-line-hunk { color: #4cd7f6; display: block; padding: 0 6px; }
-    .diff-line-ctx { color: #c7c4d7; display: block; padding: 0 6px; }
+    .diff-line-add { background: rgba(32, 185, 130, 0.14); color: #5EE9B5; display: block; padding: 0 6px; }
+    .diff-line-del { background: rgba(255, 102, 127, 0.14); color: #FFA2AE; display: block; padding: 0 6px; }
+    .diff-line-hunk { color: #FEC803; display: block; padding: 0 6px; }
+    .diff-line-ctx { color: #A1A6B3; display: block; padding: 0 6px; }
   </style>
 </head>
 <body class="bg-surface text-on-surface antialiased h-screen w-screen overflow-hidden flex selection:bg-primary-container/30 selection:text-primary-fixed">
@@ -108,8 +109,8 @@
       <!-- Brand Header -->
       <div class="flex items-center justify-between px-1.5">
         <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-lg bg-primary-container/20 border border-primary/30 flex items-center justify-center shadow-[0_0_16px_rgba(128,131,255,0.25)]">
-            <span class="material-symbols-outlined text-primary text-[18px]" style="font-variation-settings:'FILL' 1;">deployed_code</span>
+          <div class="w-8 h-8 rounded-lg overflow-hidden shrink-0 shadow-[0_0_16px_rgba(254,200,3,0.18)]">
+            <img src="/icon.svg?v=2.1" alt="WMap Studio" class="w-8 h-8 block" />
           </div>
           <div class="flex flex-col">
             <div class="flex items-center gap-1.5">
@@ -185,64 +186,74 @@
   <!-- 2. Main Workspace -->
   <div class="relative flex-1 flex flex-col h-screen min-w-0 bg-surface overflow-hidden">
     <!-- Ambient Radial Glow -->
-    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(128,131,255,0.09),_transparent_55%)]"></div>
+    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(254,200,3,0.065),_transparent_55%)]"></div>
 
     <!-- Top Header Bar (56px) -->
-    <header class="relative z-20 flex justify-between items-center w-full h-14 shrink-0 px-4 bg-surface-container/80 backdrop-blur-md border-b border-outline-variant/60">
-      <div class="flex items-center gap-2.5 min-w-0">
-        <button id="expand-sidebar-btn" class="hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Mostrar barra lateral">
+    <header class="relative z-20 flex justify-between items-center gap-2 w-full h-14 shrink-0 px-3 sm:px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/80">
+      <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <button id="expand-sidebar-btn" class="hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Mostrar barra lateral">
           <span class="material-symbols-outlined text-[18px]">dock_to_right</span>
         </button>
 
         <!-- Custom Model Selector Dropdown -->
-        <div class="relative">
-          <button id="model-selector-btn" type="button" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 transition-all max-w-[340px]">
-            <span class="w-2 h-2 rounded-full bg-secondary shrink-0"></span>
-            <span id="selected-model-name" class="font-mono text-[13px] font-medium text-on-surface truncate">Carregando...</span>
-            <span id="selected-model-tag" class="hidden sm:inline px-1.5 py-0.5 rounded bg-secondary-container/20 border border-secondary/30 text-secondary text-[10.5px] font-medium shrink-0">BF16</span>
+        <div class="relative shrink-0">
+          <button id="model-selector-btn" type="button" class="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[180px] sm:max-w-[230px] xl:max-w-[280px]">
+            <span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
+            <span id="selected-model-name" class="font-mono text-[12.5px] font-medium text-on-surface truncate">Carregando...</span>
+            <span id="selected-model-tag" class="hidden 2xl:inline px-1.5 py-0.5 rounded bg-primary/10 border border-primary/35 text-primary text-[10.5px] font-medium shrink-0">BF16</span>
             <span class="material-symbols-outlined text-[16px] text-on-surface-variant shrink-0">expand_more</span>
           </button>
           <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-80 rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
         </div>
 
-        <button id="open-models-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-secondary/50 text-on-surface-variant hover:text-secondary text-[12px] font-medium transition-all shrink-0" title="Baixar ou gerenciar modelos .wmap do Hugging Face">
+        <button id="open-models-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-secondary/50 text-on-surface-variant hover:text-secondary text-[12px] font-medium transition-all shrink-0" title="Baixar ou gerenciar modelos .wmap do Hugging Face">
           <span class="material-symbols-outlined text-[16px]">cloud_download</span>
-          <span class="hidden md:inline">Modelos</span>
+          <span class="hidden lg:inline">Modelos</span>
           <span id="models-dl-badge" class="hidden px-1.5 py-0.5 rounded-full bg-secondary/20 text-secondary font-mono text-[10px] animate-pulse"></span>
         </button>
 
-        <button id="open-mcps-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/50 text-on-surface-variant hover:text-primary text-[12px] font-medium transition-all shrink-0" title="Gerenciar servidores MCP (Model Context Protocol)">
+        <button id="open-mcps-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/50 text-on-surface-variant hover:text-primary text-[12px] font-medium transition-all shrink-0" title="Gerenciar servidores MCP (Model Context Protocol)">
           <span class="material-symbols-outlined text-[16px]">hub</span>
-          <span class="hidden md:inline">MCPs</span>
+          <span class="hidden lg:inline">MCPs</span>
           <span id="mcps-count-badge" class="hidden px-1.5 py-0.5 rounded-full bg-primary/20 text-primary font-mono text-[10px]">0</span>
+        </button>
+
+        <button id="open-hub-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/90 hover:bg-surface-container-high border border-outline-variant/60 hover:border-tertiary/50 text-on-surface-variant hover:text-tertiary text-[12px] font-medium transition-all shrink-0" title="Cache FTS5, Regras/Skills, Checkpoints (Desfazer), Automações e Workspaces">
+          <span class="material-symbols-outlined text-[16px]">auto_awesome_mosaic</span>
+          <span class="hidden xl:inline">Central</span>
         </button>
 
         <button id="header-update-btn" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/45 text-secondary text-[12px] font-semibold transition-all shrink-0 shadow-[0_0_16px_rgba(83,221,252,0.18)]" title="Nova versão do WMap disponível no GitHub Releases">
           <span class="material-symbols-outlined text-[16px]">system_update_alt</span>
-          <span id="header-update-label" class="hidden sm:inline">Atualizar</span>
+          <span id="header-update-label" class="hidden xl:inline">Atualizar</span>
         </button>
       </div>
 
       <!-- Right Controls -->
-      <div class="flex items-center gap-2">
-        <button id="header-think-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Ativar/desativar raciocínio interno (<think>)">
-          <span class="material-symbols-outlined text-[16px]">psychology</span>
-          <span class="hidden sm:inline">Raciocínio (&lt;think&gt;)</span>
-        </button>
-
-        <button id="header-agent-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Ativar/desativar Modo Agente Local (ferramentas, arquivos, terminal, Chrome CDP e MCPs)">
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="header-agent-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Ativar/desativar Modo Agente Local (ferramentas, arquivos, terminal, Chrome CDP e MCPs)">
           <span class="material-symbols-outlined text-[16px]">smart_toy</span>
-          <span class="hidden sm:inline">Modo Agente</span>
+          <span class="hidden lg:inline">Modo Agente</span>
         </button>
 
-        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all" title="Parâmetros e Telemetria">
+        <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 hover:border-secondary/50 text-on-surface-variant hover:text-secondary text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
+          <span class="material-symbols-outlined text-[16px]">web</span>
+          <span class="hidden xl:inline">Painel</span>
+        </button>
+
+        <button id="open-remote-btn" type="button" class="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 hover:border-tertiary/50 text-on-surface-variant hover:text-tertiary text-[12px] font-medium transition-all shrink-0" title="Controle Remoto pelo Celular (QR Code + Wi-Fi/Tailscale/Túnel)">
+          <span class="material-symbols-outlined text-[16px]">smartphone</span>
+          <span id="remote-live-dot" class="hidden w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.9)]"></span>
+        </button>
+
+        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg bg-surface-container-low/80 hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Parâmetros e Telemetria">
           <span class="material-symbols-outlined text-[16px]">tune</span>
-          <span class="hidden sm:inline">Parâmetros</span>
+          <span class="hidden xl:inline">Parâmetros</span>
         </button>
 
-        <button id="clear-btn" type="button" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error text-[12px] font-medium transition-all" title="Limpar conversa atual">
+        <button id="clear-btn" type="button" class="flex items-center gap-1 px-2 xl:px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error text-[12px] font-medium transition-all shrink-0" title="Limpar conversa atual">
           <span class="material-symbols-outlined text-[17px]">delete_sweep</span>
-          <span class="hidden md:inline">Limpar</span>
+          <span class="hidden xl:inline">Limpar</span>
         </button>
       </div>
     </header>
@@ -272,16 +283,11 @@
               <span class="material-symbols-outlined text-[14px]">warning</span>
               <span>Modo autônomo ativo</span>
             </span>
-
-            <div class="flex items-center gap-1.5 min-w-[180px] flex-1 max-w-[360px] px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus-within:border-primary/60">
-              <span class="material-symbols-outlined text-[15px] text-outline shrink-0">folder_open</span>
-              <input id="agent-cwd-input" type="text" placeholder="Pasta de trabalho..." class="w-full bg-transparent border-0 focus:ring-0 p-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline truncate" title="Pasta de trabalho do Agente Local" />
-            </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-1.5 shrink-0">
-            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/45 text-on-surface-variant hover:text-on-surface cursor-pointer select-none transition-colors" title="Habilitar ferramentas de controle de navegador (Chrome DevTools Protocol)">
-              <input id="agent-browser-toggle" type="checkbox" class="rounded bg-surface-container-lowest border-outline-variant text-secondary focus:ring-0 w-3.5 h-3.5 cursor-pointer" />
+            <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/45 text-on-surface-variant hover:text-on-surface cursor-pointer select-none transition-colors" title="Habilitar ferramentas de controle de navegador (Chrome DevTools Protocol + Visão)">
+              <input id="agent-browser-toggle" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-secondary focus:ring-0 w-3.5 h-3.5 cursor-pointer" />
               <span class="material-symbols-outlined text-[14px] text-secondary">language</span>
               <span>Chrome CDP</span>
             </label>
@@ -309,8 +315,8 @@
         <main id="chat-scroll" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
           <!-- Welcome Empty State (Stitch Screen 2) -->
           <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-4">
-            <div class="w-14 h-14 rounded-2xl bg-surface-container-high/80 border border-primary/30 flex items-center justify-center mb-5 shadow-[0_0_32px_rgba(128,131,255,0.22)]">
-              <span class="material-symbols-outlined text-primary text-[28px]" style="font-variation-settings:'FILL' 1;">deployed_code</span>
+            <div class="w-16 h-16 rounded-2xl overflow-hidden mb-5 shadow-[0_0_36px_rgba(254,200,3,0.18)]">
+              <img src="/icon.svg?v=2.1" alt="WMap Studio" class="w-16 h-16 block" />
             </div>
             <h1 class="text-[26px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-2">
               Como posso ajudar hoje?
@@ -368,8 +374,29 @@
 
         <!-- Bottom Floating Composer -->
         <div class="relative z-20 px-4 sm:px-6 pb-4 pt-2">
-          <form id="composer-form" class="max-w-[840px] mx-auto rounded-2xl bg-surface-container/90 backdrop-blur-xl border border-outline-variant/80 focus-within:border-primary focus-within:shadow-[0_0_0_3px_rgba(192,193,255,0.14)] shadow-[0_16px_40px_rgba(0,0,0,0.45)] p-3 flex flex-col gap-2 transition-all">
+          <!-- Floating Slash Command Palette (/) -->
+          <div id="slash-palette" class="hidden max-w-[840px] mx-auto mb-2 rounded-xl bg-surface-container/98 backdrop-blur-xl border border-primary/40 shadow-2xl overflow-hidden">
+            <div class="px-3 py-1.5 bg-surface-container-low border-b border-outline-variant/50 flex items-center justify-between text-[11px] text-outline">
+              <span class="font-semibold text-primary">Comandos Nativos (/)</span>
+              <span class="font-mono">↑↓ navegar · Enter selecionar · Esc fechar</span>
+            </div>
+            <div id="slash-palette-list" class="max-h-60 overflow-y-auto p-1 flex flex-col gap-0.5"></div>
+          </div>
+
+          <!-- Floating @arquivo Mention Palette -->
+          <div id="mention-palette" class="hidden max-w-[840px] mx-auto mb-2 rounded-xl bg-surface-container/98 backdrop-blur-xl border border-secondary/40 shadow-2xl overflow-hidden">
+            <div class="px-3 py-1.5 bg-surface-container-low border-b border-outline-variant/50 flex items-center justify-between text-[11px] text-outline">
+              <span class="font-semibold text-secondary">Anexar arquivo ou pasta (@)</span>
+              <span class="font-mono">Enter selecionar · Esc fechar</span>
+            </div>
+            <div id="mention-palette-list" class="max-h-56 overflow-y-auto p-1 flex flex-col gap-0.5"></div>
+          </div>
+
+          <form id="composer-form" class="max-w-[840px] mx-auto rounded-2xl bg-surface-container/95 backdrop-blur-xl border border-outline-variant/90 focus-within:border-primary/75 focus-within:shadow-[0_0_0_3px_rgba(254,200,3,0.12)] shadow-[0_16px_40px_rgba(0,0,0,0.65)] p-3 flex flex-col gap-2 transition-all">
             <input type="file" id="img-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+
+            <!-- Attached @arquivo Context Chips -->
+            <div id="mention-chips-bar" class="hidden flex-wrap items-center gap-1.5"></div>
 
             <!-- Compact Attachment Preview Chip -->
             <div id="attachment-bar" class="hidden items-center gap-2.5 w-fit px-2.5 py-1.5 rounded-xl bg-surface-container-high border border-outline-variant/70">
@@ -391,7 +418,13 @@
               <div class="flex items-center gap-1.5">
                 <button type="button" id="attach-btn" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors" title="Anexar imagem (PNG/JPEG/WebP)">
                   <span class="material-symbols-outlined text-[17px]">attach_file</span>
-                  <span class="hidden sm:inline">Anexar imagem</span>
+                  <span class="hidden sm:inline">Imagem</span>
+                </button>
+                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
+                  <span>/</span>
+                </button>
+                <button type="button" id="voice-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-secondary text-[12px] transition-colors" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
+                  <span class="material-symbols-outlined text-[17px]">mic</span>
                 </button>
                 <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11.5px] transition-all" title="Alternar raciocínio <think>">
                   <span class="material-symbols-outlined text-[14px]">psychology</span>
@@ -405,7 +438,7 @@
                   <span class="material-symbols-outlined text-[16px]">stop_circle</span>
                   <span>Parar</span>
                 </button>
-                <button type="submit" id="send-btn" class="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-gradient-to-r from-primary-container to-secondary-container text-[#070a14] text-[13px] font-semibold hover:opacity-95 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity shadow-sm">
+                <button type="submit" id="send-btn" class="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[13px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(254,200,3,0.18)]">
                   <span>Enviar</span>
                   <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
                 </button>
@@ -414,6 +447,146 @@
           </form>
         </div>
       </div>
+
+      <!-- 2.5. Antigravity Multi-Tab Side Pane (Navegador Interno · Terminal · Arquivos · Multi-Agente Swarm) -->
+      <aside id="studio-side-pane" class="hidden w-full sm:w-[460px] lg:w-[540px] shrink-0 h-full bg-surface-container-low/98 backdrop-blur-xl border-l border-outline-variant/70 flex flex-col overflow-hidden z-20">
+        <!-- Side Pane Tab Bar -->
+        <div class="flex items-center justify-between gap-1 px-2.5 py-2 border-b border-outline-variant/60 bg-surface-container/90 shrink-0">
+          <div class="flex items-center gap-1 overflow-x-auto">
+            <button type="button" data-sp-tab="browser" class="sp-tab-btn flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-semibold bg-secondary/15 border border-secondary/40 text-secondary shrink-0">
+              <span class="material-symbols-outlined text-[15px]">language</span><span>Navegador</span>
+            </button>
+            <button type="button" data-sp-tab="terminal" class="sp-tab-btn flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[15px]">terminal</span><span>Terminal</span>
+            </button>
+            <button type="button" data-sp-tab="files" class="sp-tab-btn flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[15px]">folder_open</span><span>Arquivos</span>
+            </button>
+            <button type="button" data-sp-tab="swarm" class="sp-tab-btn flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[15px]">groups</span><span>Swarm</span>
+            </button>
+          </div>
+          <button type="button" id="close-sidepane-btn" class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface shrink-0" title="Fechar painel lateral">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+
+        <!-- Tab 1: Navegador Interno ao Vivo (Chrome CDP) -->
+        <div id="sp-view-browser" class="flex-1 flex flex-col min-h-0">
+          <form id="ib-nav-form" class="flex items-center gap-1 p-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <button type="button" id="ib-back-btn" class="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Voltar"><span class="material-symbols-outlined text-[16px]">arrow_back</span></button>
+            <button type="button" id="ib-fwd-btn" class="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Avançar"><span class="material-symbols-outlined text-[16px]">arrow_forward</span></button>
+            <button type="button" id="ib-reload-btn" class="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Recarregar"><span class="material-symbols-outlined text-[16px]">refresh</span></button>
+            <input id="ib-url-input" type="text" placeholder="https://..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface" />
+            <button type="submit" class="px-2.5 py-1 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Ir</button>
+          </form>
+
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-surface-container-low border-b border-outline-variant/40 text-[11px] shrink-0">
+            <span id="ib-status-text" class="text-on-surface-variant truncate">Navegador pronto · digite uma URL ou peça ao Agente</span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="ib-send-vision-btn" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/35 text-primary font-medium" title="Capturar tela atual e anexar ao chat para Visão Qwen4">
+                <span class="material-symbols-outlined text-[13px]">photo_camera</span><span>Visão</span>
+              </button>
+              <button type="button" id="ib-close-chrome-btn" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error" title="Encerrar processo do Chrome">
+                <span class="material-symbols-outlined text-[13px]">power_settings_new</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="ib-viewport-wrap" class="flex-1 relative bg-[#070a12] flex items-center justify-center overflow-hidden select-none">
+            <div id="ib-empty" class="flex flex-col items-center gap-3 p-6 text-center max-w-xs">
+              <div class="w-12 h-12 rounded-2xl bg-secondary/10 border border-secondary/30 flex items-center justify-center text-secondary">
+                <span class="material-symbols-outlined text-[26px]">language</span>
+              </div>
+              <div class="text-[13px] font-semibold text-on-surface">Navegador Interno WMap</div>
+              <p class="text-[11.5px] text-on-surface-variant leading-relaxed">Compartilhado em tempo real com o Agente Local. Clique, role, digite ou deixe o modelo controlar e enxergar a tela.</p>
+              <div class="flex flex-wrap justify-center gap-1.5">
+                <button type="button" class="ib-quick-url px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/50 text-[11px] text-on-surface" data-url="https://github.com/build-source/wmap">GitHub WMap</button>
+                <button type="button" class="ib-quick-url px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/50 text-[11px] text-on-surface" data-url="https://huggingface.co/buildsource">Hugging Face</button>
+                <button type="button" class="ib-quick-url px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/50 text-[11px] text-on-surface" data-url="https://www.google.com">Google</button>
+              </div>
+            </div>
+            <img id="ib-canvas-img" class="hidden max-w-full max-h-full object-contain cursor-crosshair shadow-2xl" alt="Navegador Interno" draggable="false" />
+          </div>
+
+          <form id="ib-key-form" class="flex items-center gap-1.5 p-2 border-t border-outline-variant/50 bg-surface-container-lowest/80 shrink-0">
+            <input id="ib-key-input" type="text" placeholder="Digitar texto na página focada + Enter..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 focus:border-secondary focus:ring-0 text-[11.5px] text-on-surface" />
+            <button type="submit" class="px-2 py-1 rounded-lg bg-surface-container-high hover:bg-secondary/20 text-secondary text-[11px] font-medium">Enviar</button>
+            <button type="button" class="ib-special-key px-2 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-mono text-[10.5px]" data-key="Enter">↵</button>
+            <button type="button" class="ib-special-key px-2 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-mono text-[10.5px]" data-key="Backspace">⌫</button>
+          </form>
+        </div>
+
+        <!-- Tab 2: Terminal Integrado & Tarefas em Segundo Plano -->
+        <div id="sp-view-terminal" class="hidden flex-1 flex flex-col min-h-0">
+          <form id="term-run-form" class="flex items-center gap-1.5 p-2.5 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <span class="font-mono text-secondary text-[12px] font-bold">$</span>
+            <input id="term-cmd-input" type="text" placeholder="Executar comando em background (ex: npm run dev, cargo test, ls -la)..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface" />
+            <button type="submit" class="px-3 py-1 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Rodar</button>
+          </form>
+          <div id="term-tasks-list" class="max-h-40 overflow-y-auto p-2 border-b border-outline-variant/50 flex flex-col gap-1.5 bg-surface-container-low/50 shrink-0">
+            <div class="text-[11.5px] text-outline text-center py-2">Nenhuma tarefa em segundo plano ainda.</div>
+          </div>
+          <div class="flex-1 flex flex-col min-h-0 bg-[#070a12]">
+            <div class="flex items-center justify-between px-3 py-1.5 border-b border-outline-variant/40 text-[11px] bg-surface-container/60 shrink-0">
+              <span id="term-active-title" class="font-mono text-on-surface-variant truncate">Selecione uma tarefa para ver logs ao vivo</span>
+              <button type="button" id="term-kill-btn" class="hidden px-2 py-0.5 rounded bg-error/15 border border-error/40 text-error text-[10.5px] font-semibold">Parar Processo</button>
+            </div>
+            <pre id="term-log-output" class="flex-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed text-emerald-200/90 whitespace-pre-wrap"></pre>
+            <form id="term-stdin-form" class="hidden flex items-center gap-1.5 p-2 border-t border-outline-variant/40 bg-surface-container-lowest/80 shrink-0">
+              <input id="term-stdin-input" type="text" placeholder="Enviar entrada para stdin do processo..." class="flex-1 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 font-mono text-[11.5px] text-on-surface" />
+              <button type="submit" class="px-2.5 py-1 rounded-lg bg-primary/20 text-primary text-[11px] font-semibold">Enviar</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Tab 3: Explorador de Arquivos & Código -->
+        <div id="sp-view-files" class="hidden flex-1 flex flex-col min-h-0">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <button type="button" id="exp-up-btn" class="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Pasta anterior"><span class="material-symbols-outlined text-[16px]">arrow_upward</span></button>
+              <span id="exp-cur-path" class="font-mono text-[11.5px] text-secondary truncate">/</span>
+            </div>
+            <button type="button" id="exp-refresh-btn" class="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Atualizar"><span class="material-symbols-outlined text-[16px]">refresh</span></button>
+          </div>
+          <div id="exp-tree-list" class="max-h-56 overflow-y-auto p-2 border-b border-outline-variant/50 flex flex-col gap-0.5 shrink-0"></div>
+          <div class="flex-1 flex flex-col min-h-0 bg-[#070a12]">
+            <div class="flex items-center justify-between px-3 py-1.5 border-b border-outline-variant/40 bg-surface-container/60 text-[11px] shrink-0">
+              <span id="exp-viewer-name" class="font-mono text-on-surface-variant truncate">Clique em um arquivo para visualizar</span>
+              <button type="button" id="exp-attach-btn" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary font-medium">
+                <span class="material-symbols-outlined text-[13px]">alternate_email</span><span>Enviar ao Chat</span>
+              </button>
+            </div>
+            <pre id="exp-viewer-code" class="flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-on-surface/90 whitespace-pre"></pre>
+          </div>
+        </div>
+
+        <!-- Tab 4: Orquestrador Multi-Agente Visual (Swarm) -->
+        <div id="sp-view-swarm" class="hidden flex-1 flex flex-col min-h-0 overflow-y-auto p-3 gap-3">
+          <div class="p-3 rounded-xl bg-surface-container border border-outline-variant/60 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[12.5px] font-semibold text-on-surface flex items-center gap-1.5"><span class="material-symbols-outlined text-[17px] text-primary">groups</span>Equipe Multi-Agente (Swarm Local)</span>
+              <span id="swarm-status-pill" class="px-2 py-0.5 rounded-full bg-surface-container-high text-outline font-mono text-[10px]">Pronto</span>
+            </div>
+            <textarea id="swarm-goal-input" rows="3" placeholder="Descreva a tarefa complexa para a equipe de agentes (ex: Crie uma API REST em Python com testes, revise a segurança e valide no navegador)..." class="w-full rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 text-[12px] text-on-surface p-2"></textarea>
+            <div class="flex flex-wrap gap-2 text-[11.5px]">
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-primary" value="planner" checked /><span>Planejador</span></label>
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-primary" value="coder" checked /><span>Implementador</span></label>
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-primary" value="reviewer" checked /><span>Revisor</span></label>
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-secondary" value="qa" /><span>QA Navegador</span></label>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" id="swarm-start-btn" class="flex-1 py-1.5 rounded-lg bg-gradient-to-r from-primary-container to-secondary-container text-[#070a14] font-semibold text-[12px]">Iniciar Equipe Swarm</button>
+              <button type="button" id="swarm-stop-btn" class="hidden px-3 py-1.5 rounded-lg bg-error/20 border border-error/45 text-error font-semibold text-[12px]">Parar</button>
+            </div>
+          </div>
+          <div id="swarm-agents-cards" class="flex flex-col gap-2"></div>
+          <div id="swarm-board-box" class="hidden p-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant/50 flex flex-col gap-1.5">
+            <span class="text-[10.5px] font-semibold uppercase tracking-wider text-outline">Quadro Compartilhado da Equipe</span>
+            <div id="swarm-board-log" class="flex flex-col gap-1 text-[11px] text-on-surface-variant"></div>
+          </div>
+        </div>
+      </aside>
 
       <!-- 3. Right-Side Parameters & Live Telemetry Drawer (320px, Stitch Screen 2) -->
       <aside id="right-drawer" class="hidden w-80 shrink-0 h-full bg-surface-container-low/95 backdrop-blur-xl border-l border-outline-variant/60 flex flex-col justify-between p-4 overflow-y-auto z-20">
@@ -465,6 +638,15 @@
                 <input id="stop-input" type="text" placeholder="+ Enter p/ adicionar" class="flex-1 min-w-[110px] bg-transparent border-0 focus:ring-0 p-0 font-mono text-[12px] text-on-surface placeholder:text-outline" />
               </div>
             </div>
+
+            <div class="flex flex-col gap-1.5 pt-2 border-t border-outline-variant/40">
+              <label class="text-[12px] font-medium text-on-surface-variant flex items-center gap-1.5" for="agent-cwd-input">
+                <span class="material-symbols-outlined text-[15px] text-secondary">folder_open</span>
+                <span>Pasta do Agente Local</span>
+              </label>
+              <input id="agent-cwd-input" type="text" placeholder="Diretório padrão do servidor" class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline" title="Pasta raiz usada pelo Modo Agente para ler/editar arquivos e executar comandos" />
+              <span class="text-[10.5px] text-outline">Usada no modo Projeto (workspace) e como diretório inicial de comandos.</span>
+            </div>
           </div>
         </div>
 
@@ -509,6 +691,169 @@
   <div id="studio-toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-surface-container-high/95 border border-secondary/40 text-[12.5px] text-on-surface shadow-xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
     <span class="material-symbols-outlined text-[16px] text-secondary">auto_awesome</span>
     <span id="studio-toast-text"></span>
+  </div>
+
+  <!-- Controle Remoto pelo Celular Modal (QR Code + LAN/Tailscale/Tunnel) -->
+  <div id="remote-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-tertiary/15 border border-tertiary/35 flex items-center justify-center text-tertiary">
+            <span class="material-symbols-outlined text-[20px]">smartphone</span>
+          </div>
+          <div>
+            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight">Controle Remoto Mobile</h2>
+            <p class="text-[11.5px] text-outline mt-0.5">Acesse o WMap Studio, aprove o agente e veja o navegador pelo celular</p>
+          </div>
+        </div>
+        <button type="button" id="close-remote-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
+          <span class="material-symbols-outlined text-[20px]">close</span>
+        </button>
+      </div>
+      <div class="p-5 overflow-y-auto flex flex-col gap-4">
+        <div class="flex items-center justify-between p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/60">
+          <div>
+            <div class="text-[13px] font-semibold text-on-surface">Servidor Remoto Protegido</div>
+            <div id="remote-status-desc" class="text-[11.5px] text-on-surface-variant">Desativado (apenas 127.0.0.1)</div>
+          </div>
+          <button type="button" id="remote-toggle-btn" class="px-4 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/45 text-tertiary font-semibold text-[12.5px] transition-colors">Ativar Remoto</button>
+        </div>
+
+        <div id="remote-active-body" class="hidden flex flex-col gap-3">
+          <div class="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-surface-container-lowest border border-outline-variant/60">
+            <div id="remote-qr-box" class="w-44 h-44 rounded-xl bg-white p-2 shrink-0 flex items-center justify-center shadow-lg"></div>
+            <div class="flex-1 min-w-0 flex flex-col gap-2 w-full">
+              <span class="text-[12px] font-semibold text-tertiary">Escaneie com a câmera do celular</span>
+              <p class="text-[11.5px] text-on-surface-variant leading-relaxed">O link já autentica automaticamente com cookie seguro <code>HttpOnly</code> — sem precisar digitar senha.</p>
+              <div class="flex items-center gap-1.5">
+                <input id="remote-pair-url" type="text" readonly class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/60 font-mono text-[11px] text-on-surface" />
+                <button type="button" id="remote-copy-url-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-primary/20 text-primary text-[11.5px] font-medium shrink-0">Copiar</button>
+              </div>
+              <div id="remote-extra-links" class="text-[11px] text-outline font-mono flex flex-col gap-0.5"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60">
+            <div class="flex flex-col">
+              <span class="text-[12px] font-semibold text-on-surface">Acesso fora de casa (HTTPS Público)</span>
+              <span id="remote-tunnel-desc" class="text-[11px] text-outline">Usa túnel rápido Cloudflare (ou Tailscale se instalado)</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" id="remote-tunnel-btn" class="px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Iniciar Túnel HTTPS</button>
+              <button type="button" id="remote-regen-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px]" title="Revogar sessões antigas e gerar novo QR Code">Novo Token</button>
+            </div>
+          </div>
+        </div>
+        <div id="remote-error-box" class="hidden p-3 rounded-xl bg-error/10 border border-error/40 text-error text-[12px]"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Central de Inteligência Modal (Cache FTS5 · Regras/Skills · Checkpoints · Automações · Workspaces) -->
+  <div id="hub-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-3xl max-h-[88vh] rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-outline-variant/60 bg-surface-container-low/90 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-tertiary/15 border border-tertiary/35 flex items-center justify-center text-tertiary">
+            <span class="material-symbols-outlined text-[19px]">auto_awesome_mosaic</span>
+          </div>
+          <div>
+            <h2 class="text-[15px] font-semibold text-on-surface leading-tight">Central Inteligente WMap Studio</h2>
+            <p class="text-[11px] text-outline">Cache Semântico FTS5 · Regras/Skills · Checkpoints 1-Clique · Automações · Workspaces</p>
+          </div>
+        </div>
+        <button type="button" id="close-hub-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"><span class="material-symbols-outlined text-[20px]">close</span></button>
+      </div>
+
+      <div class="flex items-center gap-1.5 px-5 py-2.5 border-b border-outline-variant/50 bg-surface-container-lowest/60 overflow-x-auto shrink-0">
+        <button type="button" data-hubtab="cache" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-semibold bg-tertiary/15 border border-tertiary/40 text-tertiary shrink-0">Cache FTS5</button>
+        <button type="button" data-hubtab="rules" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Regras &amp; Skills</button>
+        <button type="button" data-hubtab="checkpoints" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Checkpoints (Desfazer)</button>
+        <button type="button" data-hubtab="schedules" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Automações (/schedule)</button>
+        <button type="button" data-hubtab="workspaces" class="hubtab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Workspaces</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4">
+        <!-- Tab: Cache Inteligente SQLite FTS5 -->
+        <div id="hub-view-cache" class="flex flex-col gap-3">
+          <div id="cache-stats-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+          <form id="cache-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Fixar fato permanente na memória inteligente</div>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="cache-new-title" type="text" placeholder="Título curto (ex: Stack do projeto)" class="sm:w-52 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="cache-new-content" type="text" placeholder="Informação que o modelo deve sempre lembrar..." class="flex-1 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/40 text-tertiary text-[12px] font-semibold shrink-0">Fixar</button>
+            </div>
+          </form>
+          <div class="flex items-center justify-between gap-2">
+            <input id="cache-search-input" type="text" placeholder="Buscar no índice FTS5 BM25..." class="flex-1 px-3 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+            <button type="button" id="cache-clear-unpinned-btn" class="px-3 py-1.5 rounded-lg bg-surface-container-low hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px] shrink-0">Limpar não fixadas</button>
+          </div>
+          <div id="cache-memories-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Regras & Skills (/learn) -->
+        <div id="hub-view-rules" class="hidden flex flex-col gap-3">
+          <form id="rule-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Adicionar Regra Persistente ou Skill (/trigger)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="rule-name" type="text" placeholder="Nome (ex: Padrão TypeScript)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <select id="rule-kind" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface">
+                <option value="rule">Regra (sempre ativa no prompt)</option>
+                <option value="skill">Skill (ativada por comando /)</option>
+              </select>
+              <input id="rule-trigger" type="text" placeholder="Trigger opcional (ex: /padrao)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+            </div>
+            <textarea id="rule-content" rows="2" placeholder="Instruções detalhadas que o modelo deve seguir..." class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface"></textarea>
+            <div class="flex justify-end"><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar Regra / Skill</button></div>
+          </form>
+          <div id="rules-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Checkpoints (Desfazer 1-clique) -->
+        <div id="hub-view-checkpoints" class="hidden flex flex-col gap-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[12px] text-on-surface-variant">Snapshots salvos automaticamente antes de cada <code>write_file</code> / <code>edit_file</code> do agente.</span>
+            <button type="button" id="checkpoints-refresh-btn" class="px-2.5 py-1 rounded-lg bg-surface-container-low border border-outline-variant/60 text-[11.5px] text-on-surface-variant hover:text-on-surface">Atualizar</button>
+          </div>
+          <div id="checkpoints-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Automações Agendadas (/schedule) -->
+        <div id="hub-view-schedules" class="hidden flex flex-col gap-3">
+          <form id="sched-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Nova Automação Recorrente Local</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="sched-name" type="text" placeholder="Nome (ex: Checar site diário)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="sched-interval" type="number" min="1" value="60" placeholder="Intervalo (minutos)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <select id="sched-mode" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface">
+                <option value="workspace">Modo Projeto (workspace)</option>
+                <option value="full">Modo Autônomo (full)</option>
+              </select>
+            </div>
+            <textarea id="sched-prompt" rows="2" placeholder="Prompt da tarefa que o agente executará automaticamente..." class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface"></textarea>
+            <div class="flex items-center justify-between">
+              <label class="inline-flex items-center gap-1.5 text-[11.5px] text-on-surface-variant cursor-pointer"><input id="sched-browser" type="checkbox" class="rounded text-secondary" /><span>Permitir Chrome CDP</span></label>
+              <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/40 text-secondary text-[12px] font-semibold">Criar Automação</button>
+            </div>
+          </form>
+          <div id="schedules-list" class="flex flex-col gap-2"></div>
+        </div>
+
+        <!-- Tab: Perfis de Workspace -->
+        <div id="hub-view-workspaces" class="hidden flex flex-col gap-3">
+          <form id="ws-add-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="text-[12px] font-semibold text-on-surface">Salvar Perfil de Projeto (Workspace)</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="ws-name" type="text" placeholder="Nome do projeto (ex: WMap Engine)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="ws-cwd" type="text" placeholder="Caminho da pasta (ex: /home/...)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+            </div>
+            <div class="flex justify-end"><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar Workspace</button></div>
+          </form>
+          <div id="workspaces-list" class="flex flex-col gap-2"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Update WMap Studio Modal -->
@@ -705,6 +1050,23 @@
 
       <!-- Tab 1: Meus MCPs -->
       <div id="mcp-tab-installed" class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
+        <!-- Built-in Native Tools Banner -->
+        <div class="p-3.5 rounded-xl bg-secondary/10 border border-secondary/30 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-secondary">verified</span>
+              <span class="text-[12.5px] font-semibold text-on-surface">Ferramentas Nativas já Ativas no WMap</span>
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[10.5px] font-medium">Zero configuração</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/50 text-on-surface-variant"><span class="material-symbols-outlined text-[13px] text-secondary">folder_open</span>Arquivos do PC (ler, criar, editar, buscar)</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/50 text-on-surface-variant"><span class="material-symbols-outlined text-[13px] text-secondary">terminal</span>Comandos no Terminal (shell)</span>
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container-lowest/90 border border-outline-variant/50 text-on-surface-variant"><span class="material-symbols-outlined text-[13px] text-secondary">language</span>Navegador Chrome (CDP + Visão)</span>
+          </div>
+          <p class="text-[11px] text-on-surface-variant/85">Adicione servidores MCP abaixo para expandir ainda mais o agente (memória persistente, GitHub, documentação, bancos de dados, Playwright, etc.).</p>
+        </div>
+
         <div id="mcp-servers-list" class="flex flex-col gap-2.5">
           <div class="py-10 text-center text-on-surface-variant text-[13px]">Carregando servidores MCP...</div>
         </div>
@@ -848,7 +1210,6 @@
     const selectedModelNameEl = document.getElementById('selected-model-name');
     const selectedModelTagEl = document.getElementById('selected-model-tag');
 
-    const headerThinkBtn = document.getElementById('header-think-btn');
     const composerThinkBtn = document.getElementById('composer-think-btn');
     const toggleDrawerBtn = document.getElementById('toggle-drawer-btn');
     const closeDrawerBtn = document.getElementById('close-drawer-btn');
@@ -938,13 +1299,41 @@
       const blocks = [];
       let text = md.replace(/```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
         const idx = blocks.length;
+        const rawLang = (lang || 'text').trim().toLowerCase();
         const cleanLang = escHtml(lang || 'text');
-        const escapedCode = escHtml(code.replace(/\n$/, ''));
+        const trimmedCode = code.replace(/\n$/, '');
+        const escapedCode = escHtml(trimmedCode);
+        if (rawLang === 'mermaid') {
+          blocks.push(
+            `<div class="rounded-xl bg-surface-container-lowest border border-secondary/35 overflow-hidden my-3">` +
+            `<div class="flex items-center justify-between px-3.5 py-1.5 bg-surface-container-low border-b border-outline-variant/50">` +
+            `<span class="font-mono text-[11.5px] text-secondary flex items-center gap-1.5"><span class="material-symbols-outlined text-[14px]">account_tree</span>mermaid</span>` +
+            `<button type="button" class="copy-code-btn flex items-center gap-1 px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px] font-medium" data-code="${encodeURIComponent(trimmedCode)}">` +
+            `<span class="material-symbols-outlined text-[14px]">content_copy</span><span>Copiar</span></button></div>` +
+            `<div class="wmap-mermaid-box p-4 overflow-x-auto flex justify-center" data-mermaid="${encodeURIComponent(trimmedCode)}"><pre class="font-mono text-[12px] text-on-surface-variant">${escapedCode}</pre></div></div>`
+          );
+          return `\uE000CODEBLK_${idx}\uE001`;
+        }
+        if (rawLang === 'html-widget' || rawLang === 'widget') {
+          const srcDoc = escHtml(trimmedCode);
+          blocks.push(
+            `<div class="wmap-widget-card rounded-xl bg-surface-container-lowest border border-primary/40 overflow-hidden my-3">` +
+            `<div class="flex items-center justify-between px-3.5 py-1.5 bg-surface-container-low border-b border-outline-variant/50">` +
+            `<span class="font-mono text-[11.5px] text-primary flex items-center gap-1.5"><span class="material-symbols-outlined text-[14px]">widgets</span>Widget Interativo</span>` +
+            `<div class="flex items-center gap-1.5">` +
+            `<button type="button" class="toggle-widget-code-btn px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px]">Ver Código</button>` +
+            `<button type="button" class="copy-code-btn flex items-center gap-1 px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px]" data-code="${encodeURIComponent(trimmedCode)}"><span class="material-symbols-outlined text-[14px]">content_copy</span><span>Copiar</span></button>` +
+            `</div></div>` +
+            `<iframe class="wmap-widget-frame w-full h-72 bg-[#0b0e14] border-0" sandbox="allow-scripts" srcdoc="${srcDoc}"></iframe>` +
+            `<pre class="wmap-widget-code hidden p-3.5 overflow-x-auto font-mono text-[12px] leading-relaxed text-on-surface"><code>${escapedCode}</code></pre></div>`
+          );
+          return `\uE000CODEBLK_${idx}\uE001`;
+        }
         blocks.push(
           `<div class="rounded-xl bg-surface-container-lowest border border-outline-variant/75 overflow-hidden my-3">` +
           `<div class="flex items-center justify-between px-3.5 py-1.5 bg-surface-container-low border-b border-outline-variant/50">` +
           `<span class="font-mono text-[11.5px] text-secondary">${cleanLang}</span>` +
-          `<button type="button" class="copy-code-btn flex items-center gap-1 px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px] font-medium transition-colors" data-code="${encodeURIComponent(code.replace(/\n$/, ''))}">` +
+          `<button type="button" class="copy-code-btn flex items-center gap-1 px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px] font-medium transition-colors" data-code="${encodeURIComponent(trimmedCode)}">` +
           `<span class="material-symbols-outlined text-[14px]">content_copy</span><span>Copiar</span></button></div>` +
           `<pre class="p-3.5 overflow-x-auto font-mono text-[12.5px] leading-relaxed text-on-surface"><code>${escapedCode}</code></pre></div>`
         );
@@ -1437,10 +1826,8 @@
           el.classList.add('bg-surface-container-low', 'border-outline-variant/60', 'text-on-surface-variant');
         }
       };
-      apply(headerThinkBtn, thinkEnabled);
       apply(composerThinkBtn, thinkEnabled);
     }
-    headerThinkBtn.addEventListener('click', () => setThink(!thinkEnabled));
     composerThinkBtn.addEventListener('click', () => setThink(!thinkEnabled));
 
     // ---------- Sidebar & Right Drawer ----------
@@ -2141,8 +2528,27 @@
       const curModelObj = availableModels.find(m => m.name === selectedModel);
       const modelCanSee = supportsVision(curModelObj);
 
-      // Monta payload limpo para /api/chat (reidrata imagens do SQLite apenas quando o modelo ativo suporta Visão)
+      // Monta payload limpo para /api/chat (injeta Regras persistentes + Cache FTS5 relevante + imagens)
       const apiMessages = [];
+      try {
+        const qText = (lastUserMsg && lastUserMsg.content) ? lastUserMsg.content : '';
+        if (qText && qText.length >= 4) {
+          const rResp = await fetch('/api/studio/cache/recall', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: qText, scope: agentCwd || 'global', max_tokens: 1100 }),
+          });
+          if (rResp.ok) {
+            const rData = await rResp.json();
+            const sysParts = [];
+            if (rData.rules_block) sysParts.push(rData.rules_block);
+            if (rData.recalled_block) sysParts.push(rData.recalled_block);
+            if (sysParts.length > 0) {
+              apiMessages.push({ role: 'system', content: sysParts.join('\n\n') });
+            }
+          }
+        }
+      } catch {}
       for (const m of historyMsgs) {
         let contentText = m.content || '';
         const o = { role: m.role, content: contentText };
@@ -2258,6 +2664,15 @@
         await persistConversation(conv);
         renderSidebar();
         pollTelemetry();
+        if (typeof hydrateRichBlocks === 'function') hydrateRichBlocks(ui.mdBody);
+        // Indexa automaticamente trocas relevantes no Cache Semântico FTS5 em segundo plano
+        if (lastUserMsg && assistantMsg.content && assistantMsg.content.length >= 120 && !assistantMsg.content.startsWith('Erro:')) {
+          fetch('/api/studio/cache/index', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scope: agentCwd || 'global', user_prompt: lastUserMsg.content || '', assistant_reply: assistantMsg.content }),
+          }).catch(() => {});
+        }
         promptInput.focus();
       }
     }
@@ -2283,8 +2698,27 @@
     composerForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (isGenerating) return;
-      const text = promptInput.value.trim();
-      if (!text && !pendingImg) return;
+      let text = promptInput.value.trim();
+      if (!text && !pendingImg && attachedMentions.length === 0) return;
+
+      // Intercepta comandos nativos iniciados com '/' (ex: /compact, /browser, /swarm, /review, /learn...)
+      if (text.startsWith('/') && !pendingImg && typeof tryHandleSlashCommand === 'function') {
+        const handled = await tryHandleSlashCommand(text);
+        if (handled) {
+          promptInput.value = '';
+          autoResizeTextarea();
+          hideComposerPalettes();
+          return;
+        }
+      }
+
+      // Expande chips @arquivo anexados diretamente no contexto da mensagem
+      if (attachedMentions.length > 0) {
+        const ctxBlocks = attachedMentions.map(m => `\`\`\`\n// @${m.path}\n${m.content}\n\`\`\``).join('\n\n');
+        text = `${ctxBlocks}\n\n${text || 'Analise os arquivos anexados acima.'}`.trim();
+        attachedMentions = [];
+        renderMentionChips();
+      }
 
       const conv = getActiveConv();
       if (!conv.messages) conv.messages = [];
@@ -3044,8 +3478,13 @@
 
     let agentModeEnabled = localStorage.getItem(AGENT_PREF_ENABLED) === '1';
     let agentApprovalMode = localStorage.getItem(AGENT_PREF_MODE) || 'ask';
-    let agentCwd = localStorage.getItem(AGENT_PREF_CWD) || '';
-    let agentBrowserEnabled = localStorage.getItem(AGENT_PREF_BROWSER) === '1';
+    let savedCwd = localStorage.getItem(AGENT_PREF_CWD) || '';
+    if (savedCwd.startsWith('/tmp/wmap-')) {
+      savedCwd = '';
+      localStorage.removeItem(AGENT_PREF_CWD);
+    }
+    let agentCwd = savedCwd;
+    let agentBrowserEnabled = localStorage.getItem(AGENT_PREF_BROWSER) !== '0';
     let agentMcpEnabled = localStorage.getItem(AGENT_PREF_MCP) !== '0';
 
     function updateAgentWarningPill() {
@@ -3592,15 +4031,1141 @@
         await persistConversation(conv);
         renderSidebar();
         pollTelemetry();
+        if (typeof hydrateRichBlocks === 'function') hydrateRichBlocks(ui.mdBody);
         chatScroll.scrollTop = chatScroll.scrollHeight;
         promptInput.focus();
       }
     }
 
+    // =========================================================================
+    // WMap Studio v2.1 — Superpoderes estilo Antigravity:
+    // Mermaid + Widgets, Comandos /, @arquivo, Voz, Painel Lateral (Navegador
+    // Interno, Terminal, Arquivos, Multi-Agente Swarm), Controle Remoto Mobile
+    // (QR Code) e Central Inteligente (Cache FTS5, Regras, Checkpoints, Schedule, Workspaces)
+    // =========================================================================
+
+    // ---------- 1. Mermaid Diagrams & Generative UI Widget Toggle ----------
+    let mermaidInited = false;
+    async function hydrateRichBlocks(container) {
+      if (!container) return;
+      container.querySelectorAll('.toggle-widget-code-btn').forEach(btn => {
+        if (btn.dataset.bound) return;
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', () => {
+          const card = btn.closest('.wmap-widget-card');
+          const iframe = card.querySelector('.wmap-widget-frame');
+          const pre = card.querySelector('.wmap-widget-code');
+          const showCode = pre.classList.contains('hidden');
+          pre.classList.toggle('hidden', !showCode);
+          iframe.classList.toggle('hidden', showCode);
+          btn.textContent = showCode ? 'Ver Preview' : 'Ver Código';
+        });
+      });
+      if (window.mermaid) {
+        if (!mermaidInited) {
+          try {
+            window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
+            mermaidInited = true;
+          } catch {}
+        }
+        const boxes = container.querySelectorAll('.wmap-mermaid-box:not([data-rendered="1"])');
+        let idx = 0;
+        for (const box of boxes) {
+          box.dataset.rendered = '1';
+          const code = decodeURIComponent(box.dataset.mermaid || '');
+          try {
+            const id = `mmd_${Date.now()}_${idx++}`;
+            const res = await window.mermaid.render(id, code);
+            box.innerHTML = res.svg;
+          } catch {}
+        }
+      }
+    }
+
+    // ---------- 2. Side Pane Controller (Navegador · Terminal · Arquivos · Swarm) ----------
+    const studioSidePane = document.getElementById('studio-side-pane');
+    const toggleSidepaneBtn = document.getElementById('toggle-sidepane-btn');
+    const closeSidepaneBtn = document.getElementById('close-sidepane-btn');
+    const spTabBtns = document.querySelectorAll('.sp-tab-btn');
+    const spViews = {
+      browser: document.getElementById('sp-view-browser'),
+      terminal: document.getElementById('sp-view-terminal'),
+      files: document.getElementById('sp-view-files'),
+      swarm: document.getElementById('sp-view-swarm'),
+    };
+    let activeSideTab = 'browser';
+    let ibPollTimer = null;
+    let termPollTimer = null;
+
+    function openSidePane(tab) {
+      if (tab) activeSideTab = tab;
+      studioSidePane.classList.remove('hidden');
+      studioSidePane.classList.add('flex');
+      switchSideTab(activeSideTab);
+    }
+
+    function closeSidePane() {
+      studioSidePane.classList.add('hidden');
+      studioSidePane.classList.remove('flex');
+      stopIbPolling();
+      stopTermPolling();
+    }
+
+    function switchSideTab(tab) {
+      activeSideTab = tab;
+      Object.entries(spViews).forEach(([k, el]) => {
+        el.classList.toggle('hidden', k !== tab);
+        if (k === tab) el.classList.add('flex'); else el.classList.remove('flex');
+      });
+      spTabBtns.forEach(btn => {
+        const active = btn.dataset.spTab === tab;
+        btn.classList.toggle('bg-secondary/15', active);
+        btn.classList.toggle('border-secondary/40', active);
+        btn.classList.toggle('text-secondary', active);
+        btn.classList.toggle('font-semibold', active);
+        btn.classList.toggle('bg-surface-container-low', !active);
+        btn.classList.toggle('border-outline-variant/50', !active);
+        btn.classList.toggle('text-on-surface-variant', !active);
+      });
+      if (tab === 'browser') startIbPolling(); else stopIbPolling();
+      if (tab === 'terminal') { loadBgTasks(); startTermPolling(); } else stopTermPolling();
+      if (tab === 'files') loadExplorerTree(expCurRel);
+    }
+
+    toggleSidepaneBtn.addEventListener('click', () => {
+      if (studioSidePane.classList.contains('hidden')) openSidePane(activeSideTab);
+      else closeSidePane();
+    });
+    closeSidepaneBtn.addEventListener('click', closeSidePane);
+    spTabBtns.forEach(b => b.addEventListener('click', () => switchSideTab(b.dataset.spTab)));
+
+    // ---------- 2A. Navegador Interno ao Vivo (Chrome CDP) ----------
+    const ibNavForm = document.getElementById('ib-nav-form');
+    const ibUrlInput = document.getElementById('ib-url-input');
+    const ibBackBtn = document.getElementById('ib-back-btn');
+    const ibFwdBtn = document.getElementById('ib-fwd-btn');
+    const ibReloadBtn = document.getElementById('ib-reload-btn');
+    const ibStatusText = document.getElementById('ib-status-text');
+    const ibEmpty = document.getElementById('ib-empty');
+    const ibCanvasImg = document.getElementById('ib-canvas-img');
+    const ibKeyForm = document.getElementById('ib-key-form');
+    const ibKeyInput = document.getElementById('ib-key-input');
+    const ibSendVisionBtn = document.getElementById('ib-send-vision-btn');
+    const ibCloseChromeBtn = document.getElementById('ib-close-chrome-btn');
+    let ibLastFrame = null;
+    let ibBusy = false;
+
+    function applyIbFrame(data) {
+      if (!data || !data.active || !data.image_base64) {
+        if (data && data.active === false) {
+          ibCanvasImg.classList.add('hidden');
+          ibEmpty.classList.remove('hidden');
+          ibStatusText.textContent = data.error ? `Chrome parado (${data.error})` : 'Navegador pronto · digite uma URL ou peça ao Agente';
+          ibLastFrame = null;
+        }
+        return;
+      }
+      ibLastFrame = data;
+      ibEmpty.classList.add('hidden');
+      ibCanvasImg.classList.remove('hidden');
+      const mime = data.mime || 'image/jpeg';
+      ibCanvasImg.src = `data:${mime};base64,${data.image_base64}`;
+      if (document.activeElement !== ibUrlInput && data.url) ibUrlInput.value = data.url;
+      ibStatusText.textContent = `${data.title || data.url || 'Ativo'} · ${data.width || ''}×${data.height || ''}`;
+    }
+
+    async function pollIbFrame() {
+      if (ibBusy || studioSidePane.classList.contains('hidden') || activeSideTab !== 'browser') return;
+      ibBusy = true;
+      try {
+        const res = await fetch('/api/studio/browser/frame');
+        if (res.ok) applyIbFrame(await res.json());
+      } catch {} finally { ibBusy = false; }
+    }
+
+    function startIbPolling() {
+      stopIbPolling();
+      pollIbFrame();
+      ibPollTimer = setInterval(pollIbFrame, 900);
+    }
+    function stopIbPolling() {
+      if (ibPollTimer) { clearInterval(ibPollTimer); ibPollTimer = null; }
+    }
+
+    async function navigateInternalBrowser(url) {
+      if (!url || !url.trim()) return;
+      ibStatusText.textContent = `Abrindo ${url.trim()}...`;
+      ibBusy = true;
+      try {
+        const res = await fetch('/api/studio/browser/navigate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: url.trim() }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        applyIbFrame(data);
+      } catch (e) {
+        ibStatusText.textContent = `Erro: ${e.message}`;
+        showToast(e.message);
+      } finally { ibBusy = false; }
+    }
+
+    ibNavForm.addEventListener('submit', (e) => { e.preventDefault(); navigateInternalBrowser(ibUrlInput.value); });
+    document.querySelectorAll('.ib-quick-url').forEach(btn => btn.addEventListener('click', () => {
+      ibUrlInput.value = btn.dataset.url;
+      navigateInternalBrowser(btn.dataset.url);
+    }));
+    async function ibDoAction(action) {
+      ibBusy = true;
+      try {
+        const res = await fetch('/api/studio/browser/action', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+        });
+        if (res.ok) applyIbFrame(await res.json());
+      } catch {} finally { ibBusy = false; }
+    }
+    ibBackBtn.addEventListener('click', () => ibDoAction('back'));
+    ibFwdBtn.addEventListener('click', () => ibDoAction('forward'));
+    ibReloadBtn.addEventListener('click', () => ibDoAction('reload'));
+    ibCloseChromeBtn.addEventListener('click', () => ibDoAction('close'));
+
+    ibCanvasImg.addEventListener('click', async (e) => {
+      if (!ibLastFrame) return;
+      const rect = ibCanvasImg.getBoundingClientRect();
+      const vw = ibLastFrame.width || ibCanvasImg.naturalWidth || rect.width;
+      const vh = ibLastFrame.height || ibCanvasImg.naturalHeight || rect.height;
+      const x = Math.round(((e.clientX - rect.left) / rect.width) * vw);
+      const y = Math.round(((e.clientY - rect.top) / rect.height) * vh);
+      ibBusy = true;
+      try {
+        const res = await fetch('/api/studio/browser/click', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ x, y }),
+        });
+        if (res.ok) applyIbFrame(await res.json());
+      } catch {} finally { ibBusy = false; }
+    });
+
+    let ibWheelTimer = null;
+    ibCanvasImg.addEventListener('wheel', (e) => {
+      if (!ibLastFrame) return;
+      e.preventDefault();
+      if (ibWheelTimer) return;
+      ibWheelTimer = setTimeout(async () => {
+        ibWheelTimer = null;
+        try {
+          const res = await fetch('/api/studio/browser/scroll', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ delta_y: e.deltaY, x: 400, y: 300 }),
+          });
+          if (res.ok) applyIbFrame(await res.json());
+        } catch {}
+      }, 140);
+    }, { passive: false });
+
+    ibKeyForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const txt = ibKeyInput.value;
+      if (!txt) return;
+      ibKeyInput.value = '';
+      try {
+        const res = await fetch('/api/studio/browser/key', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: txt }),
+        });
+        if (res.ok) applyIbFrame(await res.json());
+      } catch {}
+    });
+    document.querySelectorAll('.ib-special-key').forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/api/studio/browser/key', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: btn.dataset.key }),
+        });
+        if (res.ok) applyIbFrame(await res.json());
+      } catch {}
+    }));
+    ibSendVisionBtn.addEventListener('click', async () => {
+      if (!ibLastFrame || !ibLastFrame.image_base64) { showToast('Abra uma página no Navegador Interno primeiro.'); return; }
+      const mime = ibLastFrame.mime || 'image/jpeg';
+      const dataUrl = `data:${mime};base64,${ibLastFrame.image_base64}`;
+      pendingImg = { name: 'navegador_interno.jpg', base64: ibLastFrame.image_base64, dataUrl, mimeType: mime, sizeBytes: Math.round(ibLastFrame.image_base64.length * 0.75) };
+      attachmentThumb.src = dataUrl;
+      attachmentName.textContent = pendingImg.name;
+      attachmentSize.textContent = fmtBytes(pendingImg.sizeBytes);
+      attachmentBar.classList.remove('hidden');
+      attachmentBar.classList.add('flex');
+      ensureVisionModelIfNeeded();
+      showToast('Tela do Navegador Interno anexada para Visão Qwen4!');
+      promptInput.focus();
+    });
+
+    // ---------- 2B. Terminal Integrado & Tarefas em Segundo Plano ----------
+    const termRunForm = document.getElementById('term-run-form');
+    const termCmdInput = document.getElementById('term-cmd-input');
+    const termTasksList = document.getElementById('term-tasks-list');
+    const termActiveTitle = document.getElementById('term-active-title');
+    const termKillBtn = document.getElementById('term-kill-btn');
+    const termLogOutput = document.getElementById('term-log-output');
+    const termStdinForm = document.getElementById('term-stdin-form');
+    const termStdinInput = document.getElementById('term-stdin-input');
+    let activeBgTaskId = null;
+    let activeBgNextLine = 0;
+
+    async function loadBgTasks() {
+      try {
+        const res = await fetch('/api/studio/tasks');
+        if (!res.ok) return;
+        const data = await res.json();
+        const tasks = data.tasks || [];
+        if (!tasks.length) {
+          termTasksList.innerHTML = '<div class="text-[11.5px] text-outline text-center py-2">Nenhuma tarefa em segundo plano ainda.</div>';
+          return;
+        }
+        termTasksList.innerHTML = '';
+        for (const t of tasks) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          const isSel = t.id === activeBgTaskId;
+          const badgeCls = t.status === 'running' ? 'bg-secondary/20 text-secondary' : (t.exit_code === 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-error/20 text-error');
+          btn.className = `w-full text-left px-2.5 py-1.5 rounded-lg border transition-colors flex items-center justify-between gap-2 ${isSel ? 'bg-surface-container-high border-secondary/50' : 'bg-surface-container border-outline-variant/50 hover:border-outline'}`;
+          btn.innerHTML = `<span class="font-mono text-[11px] text-on-surface truncate">$ ${escHtml(t.command)}</span><span class="px-1.5 py-0.5 rounded font-mono text-[10px] shrink-0 ${badgeCls}">${escHtml(t.status === 'running' ? 'rodando' : (t.status === 'killed' ? 'parado' : `exit ${t.exit_code ?? '?'}`))}</span>`;
+          btn.addEventListener('click', () => selectBgTask(t.id));
+          termTasksList.appendChild(btn);
+        }
+      } catch {}
+    }
+
+    function selectBgTask(id) {
+      activeBgTaskId = id;
+      activeBgNextLine = 0;
+      termLogOutput.textContent = '';
+      pollActiveBgLogs();
+      loadBgTasks();
+    }
+
+    async function pollActiveBgLogs() {
+      if (!activeBgTaskId) return;
+      try {
+        const res = await fetch(`/api/studio/tasks/${encodeURIComponent(activeBgTaskId)}/logs?after=${activeBgNextLine}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        termActiveTitle.textContent = `$ ${data.command} (${data.status})`;
+        const running = data.status === 'running';
+        termKillBtn.classList.toggle('hidden', !running);
+        termStdinForm.classList.toggle('hidden', !running);
+        if (running) termStdinForm.classList.add('flex');
+        if (Array.isArray(data.lines) && data.lines.length > 0) {
+          termLogOutput.textContent += data.lines.map(l => l.text).join('\n') + '\n';
+          termLogOutput.scrollTop = termLogOutput.scrollHeight;
+        }
+        activeBgNextLine = data.next_line || activeBgNextLine;
+      } catch {}
+    }
+
+    function startTermPolling() {
+      stopTermPolling();
+      termPollTimer = setInterval(() => { loadBgTasks(); pollActiveBgLogs(); }, 1000);
+    }
+    function stopTermPolling() {
+      if (termPollTimer) { clearInterval(termPollTimer); termPollTimer = null; }
+    }
+
+    async function startBackgroundCommand(cmd) {
+      if (!cmd || !cmd.trim()) return;
+      try {
+        const res = await fetch('/api/studio/tasks', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: cmd.trim(), cwd: agentCwd || undefined }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        selectBgTask(data.task.id);
+      } catch (e) { showToast(`Erro no terminal: ${e.message}`); }
+    }
+
+    termRunForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const cmd = termCmdInput.value.trim();
+      if (!cmd) return;
+      termCmdInput.value = '';
+      await startBackgroundCommand(cmd);
+    });
+    termKillBtn.addEventListener('click', async () => {
+      if (!activeBgTaskId) return;
+      await fetch(`/api/studio/tasks/${encodeURIComponent(activeBgTaskId)}/kill`, { method: 'POST' });
+      loadBgTasks(); pollActiveBgLogs();
+    });
+    termStdinForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!activeBgTaskId || !termStdinInput.value) return;
+      const val = termStdinInput.value;
+      termStdinInput.value = '';
+      await fetch(`/api/studio/tasks/${encodeURIComponent(activeBgTaskId)}/input`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input: val }),
+      });
+    });
+
+    // ---------- 2C. Explorador de Arquivos & Visualizador ----------
+    const expUpBtn = document.getElementById('exp-up-btn');
+    const expCurPath = document.getElementById('exp-cur-path');
+    const expRefreshBtn = document.getElementById('exp-refresh-btn');
+    const expTreeList = document.getElementById('exp-tree-list');
+    const expViewerName = document.getElementById('exp-viewer-name');
+    const expAttachBtn = document.getElementById('exp-attach-btn');
+    const expViewerCode = document.getElementById('exp-viewer-code');
+    let expCurRel = '';
+    let expViewedFile = null;
+
+    async function loadExplorerTree(rel) {
+      expCurRel = rel || '';
+      try {
+        const qs = new URLSearchParams({ path: expCurRel });
+        if (agentCwd) qs.set('cwd', agentCwd);
+        const res = await fetch('/api/studio/files/tree?' + qs.toString());
+        if (!res.ok) return;
+        const data = await res.json();
+        expCurPath.textContent = data.rel_path ? `/${data.rel_path}` : (data.cwd || '/');
+        expTreeList.innerHTML = '';
+        for (const item of (data.entries || [])) {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'w-full text-left px-2 py-1 rounded hover:bg-surface-container-high flex items-center justify-between gap-2 text-[11.5px]';
+          row.innerHTML = `<span class="flex items-center gap-1.5 min-w-0 truncate"><span class="material-symbols-outlined text-[15px] ${item.is_dir ? 'text-secondary' : 'text-on-surface-variant'}">${item.is_dir ? 'folder' : 'description'}</span><span class="font-mono truncate text-on-surface">${escHtml(item.name)}</span></span><span class="text-[10px] font-mono text-outline shrink-0">${item.is_dir ? '' : fmtBytes(item.size_bytes)}</span>`;
+          row.addEventListener('click', () => {
+            if (item.is_dir) loadExplorerTree(item.rel_path);
+            else viewExplorerFile(item.rel_path);
+          });
+          expTreeList.appendChild(row);
+        }
+      } catch {}
+    }
+
+    async function viewExplorerFile(relPath) {
+      try {
+        const qs = new URLSearchParams({ path: relPath });
+        if (agentCwd) qs.set('cwd', agentCwd);
+        const res = await fetch('/api/studio/files/view?' + qs.toString());
+        if (!res.ok) return;
+        const data = await res.json();
+        expViewedFile = data;
+        expViewerName.textContent = `${data.rel_path} (${data.lines || 0} linhas)`;
+        expViewerCode.textContent = data.is_binary ? '[Arquivo binário não exibível]' : (data.content || '');
+        expAttachBtn.classList.toggle('hidden', !!data.is_binary);
+      } catch {}
+    }
+
+    expUpBtn.addEventListener('click', () => {
+      if (!expCurRel) return;
+      const parts = expCurRel.split('/').filter(Boolean);
+      parts.pop();
+      loadExplorerTree(parts.join('/'));
+    });
+    expRefreshBtn.addEventListener('click', () => loadExplorerTree(expCurRel));
+    expAttachBtn.addEventListener('click', () => {
+      if (!expViewedFile || expViewedFile.is_binary) return;
+      addMentionChip(expViewedFile.rel_path, (expViewedFile.content || '').slice(0, 12000));
+      showToast(`Anexado @${expViewedFile.rel_path} no chat!`);
+    });
+
+    // ---------- 2D. Multi-Agente Visual (Swarm) ----------
+    const swarmGoalInput = document.getElementById('swarm-goal-input');
+    const swarmStartBtn = document.getElementById('swarm-start-btn');
+    const swarmStopBtn = document.getElementById('swarm-stop-btn');
+    const swarmStatusPill = document.getElementById('swarm-status-pill');
+    const swarmAgentsCards = document.getElementById('swarm-agents-cards');
+    const swarmBoardBox = document.getElementById('swarm-board-box');
+    const swarmBoardLog = document.getElementById('swarm-board-log');
+    let activeSwarmId = null;
+    let swarmPollTimer = null;
+
+    function renderSwarmState(data) {
+      swarmStatusPill.textContent = data.status === 'running' ? 'Executando...' : (data.status === 'done' ? 'Concluído' : data.status);
+      const running = data.status === 'running';
+      swarmStartBtn.disabled = running;
+      swarmStopBtn.classList.toggle('hidden', !running);
+      swarmAgentsCards.innerHTML = '';
+      for (const ag of (data.agents || [])) {
+        const card = document.createElement('div');
+        const stCls = ag.status === 'done' ? 'text-emerald-300 bg-emerald-500/15' : (ag.status === 'running' ? 'text-secondary bg-secondary/15' : (ag.status === 'waiting_approval' ? 'text-amber-300 bg-amber-500/20' : 'text-outline bg-surface-container-high'));
+        card.className = 'p-3 rounded-xl bg-surface-container border border-outline-variant/60 flex flex-col gap-2';
+        let approveHtml = '';
+        if (ag.pending_approval && ag.run_id) {
+          approveHtml = `<div class="p-2 rounded-lg bg-amber-500/10 border border-amber-400/40 flex flex-col gap-1.5"><div class="text-[11px] font-semibold text-amber-200">Aprovação necessária: <code>${escHtml(ag.pending_approval.name || '')}</code></div><pre class="text-[10.5px] font-mono text-on-surface-variant whitespace-pre-wrap max-h-24 overflow-y-auto">${escHtml(ag.pending_approval.preview || '')}</pre><div class="flex gap-1.5"><button type="button" class="swarm-app-btn px-2.5 py-1 rounded bg-secondary text-[#070a14] text-[11px] font-semibold" data-rid="${escHtml(ag.run_id)}" data-cid="${escHtml(ag.pending_approval.call_id)}" data-dec="allow">Permitir</button><button type="button" class="swarm-app-btn px-2.5 py-1 rounded bg-surface-container-high text-on-surface text-[11px]" data-rid="${escHtml(ag.run_id)}" data-cid="${escHtml(ag.pending_approval.call_id)}" data-dec="allow_all">Tudo</button><button type="button" class="swarm-app-btn px-2.5 py-1 rounded bg-error/20 text-error text-[11px]" data-rid="${escHtml(ag.run_id)}" data-cid="${escHtml(ag.pending_approval.call_id)}" data-dec="deny">Negar</button></div></div>`;
+        }
+        card.innerHTML = `<div class="flex items-center justify-between gap-2"><div><span class="text-[12.5px] font-semibold text-on-surface">${escHtml(ag.title)}</span> <span class="text-[10.5px] text-outline">· ${escHtml(ag.badge)}</span></div><span class="px-2 py-0.5 rounded-full font-mono text-[10px] ${stCls}">${escHtml(ag.status)}</span></div>${approveHtml}${ag.output ? `<div class="text-[11.5px] text-on-surface-variant whitespace-pre-wrap max-h-40 overflow-y-auto bg-surface-container-lowest p-2 rounded-lg border border-outline-variant/40">${escHtml(ag.output)}</div>` : ''}`;
+        swarmAgentsCards.appendChild(card);
+      }
+      swarmAgentsCards.querySelectorAll('.swarm-app-btn').forEach(btn => btn.addEventListener('click', async () => {
+        await fetch(`/api/studio/agent/approve/${encodeURIComponent(btn.dataset.rid)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ call_id: btn.dataset.cid, decision: btn.dataset.dec }),
+        });
+      }));
+      if (Array.isArray(data.board_messages) && data.board_messages.length) {
+        swarmBoardBox.classList.remove('hidden');
+        swarmBoardLog.innerHTML = data.board_messages.map(m => `<div><strong class="text-primary">${escHtml(m.from)}:</strong> ${escHtml(m.text)}</div>`).join('');
+      }
+    }
+
+    async function startSwarmRun(goalText) {
+      const goal = (goalText || swarmGoalInput.value || '').trim();
+      if (!goal) { showToast('Descreva o objetivo do Swarm.'); return; }
+      swarmGoalInput.value = goal;
+      const roles = Array.from(document.querySelectorAll('.swarm-role-cb:checked')).map(c => c.value);
+      try {
+        const res = await fetch('/api/studio/swarm/start', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            goal,
+            model: selectedModel || undefined,
+            cwd: agentCwd || undefined,
+            approval_mode: agentApprovalMode || 'workspace',
+            roles: roles.length ? roles : ['planner', 'coder', 'reviewer'],
+            enable_browser: agentBrowserEnabled,
+            enable_mcp: agentMcpEnabled,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        activeSwarmId = data.swarm_id;
+        renderSwarmState(data);
+        if (swarmPollTimer) clearInterval(swarmPollTimer);
+        swarmPollTimer = setInterval(async () => {
+          if (!activeSwarmId) return;
+          const r = await fetch(`/api/studio/swarm/${encodeURIComponent(activeSwarmId)}`);
+          if (!r.ok) return;
+          const st = await r.json();
+          renderSwarmState(st);
+          if (st.status !== 'running') { clearInterval(swarmPollTimer); swarmPollTimer = null; }
+        }, 650);
+      } catch (e) { showToast(`Erro no Swarm: ${e.message}`); }
+    }
+
+    swarmStartBtn.addEventListener('click', () => startSwarmRun());
+    swarmStopBtn.addEventListener('click', async () => {
+      if (!activeSwarmId) return;
+      await fetch(`/api/studio/swarm/${encodeURIComponent(activeSwarmId)}/stop`, { method: 'POST' });
+    });
+
+    // ---------- 3. Comandos Nativos (/) + @arquivo Mentions + Voz ----------
+    const slashPalette = document.getElementById('slash-palette');
+    const slashPaletteList = document.getElementById('slash-palette-list');
+    const mentionPalette = document.getElementById('mention-palette');
+    const mentionPaletteList = document.getElementById('mention-palette-list');
+    const mentionChipsBar = document.getElementById('mention-chips-bar');
+    const composerSlashBtn = document.getElementById('composer-slash-btn');
+    const voiceBtn = document.getElementById('voice-btn');
+
+    let attachedMentions = [];
+    let customSlashSkills = [];
+
+    const BUILTIN_SLASH_CMDS = [
+      { cmd: '/compact', hint: '[foco]', desc: 'Compacta o contexto da conversa com cache SHA-256 em SQLite' },
+      { cmd: '/browser', hint: '[url]', desc: 'Abre o Navegador Interno ao vivo (e navega para a URL)' },
+      { cmd: '/swarm', hint: '<objetivo>', desc: 'Aciona equipe Multi-Agente (Planejador → Implementador → Revisor)' },
+      { cmd: '/plan', hint: '<tarefa>', desc: 'Gera um plano estruturado somente-leitura antes de editar' },
+      { cmd: '/review', hint: '', desc: 'Analisa git status + git diff do workspace e sugere melhorias' },
+      { cmd: '/learn', hint: '<regra>', desc: 'Salva uma regra persistente aplicada em futuras conversas' },
+      { cmd: '/remember', hint: '<fato>', desc: 'Fixa um fato permanente no Cache Inteligente FTS5' },
+      { cmd: '/undo', hint: '', desc: 'Abre Checkpoints para desfazer edições de arquivos em 1 clique' },
+      { cmd: '/terminal', hint: '[cmd]', desc: 'Abre o Terminal Integrado (e executa o comando se informado)' },
+      { cmd: '/files', hint: '', desc: 'Abre o Explorador de Arquivos do workspace' },
+      { cmd: '/remote', hint: '', desc: 'Abre o Controle Remoto Mobile (QR Code)' },
+      { cmd: '/schedule', hint: '', desc: 'Gerencia Automações Agendadas locais' },
+      { cmd: '/cache', hint: '', desc: 'Abre o painel do Cache Inteligente FTS5' },
+      { cmd: '/mcps', hint: '', desc: 'Abre o Gerenciador Visual de MCPs' },
+      { cmd: '/agent', hint: '', desc: 'Liga/desliga o Modo Agente Local' },
+      { cmd: '/mode', hint: 'ask|workspace|full', desc: 'Altera o nível de permissão do agente' },
+      { cmd: '/clear', hint: '', desc: 'Limpa a conversa atual' },
+    ];
+
+    function hideComposerPalettes() {
+      slashPalette.classList.add('hidden');
+      mentionPalette.classList.add('hidden');
+    }
+
+    function renderMentionChips() {
+      if (!attachedMentions.length) {
+        mentionChipsBar.classList.add('hidden');
+        mentionChipsBar.classList.remove('flex');
+        mentionChipsBar.innerHTML = '';
+        return;
+      }
+      mentionChipsBar.classList.remove('hidden');
+      mentionChipsBar.classList.add('flex');
+      mentionChipsBar.innerHTML = '';
+      attachedMentions.forEach((m, idx) => {
+        const chip = document.createElement('span');
+        chip.className = 'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-secondary/15 border border-secondary/35 text-secondary font-mono text-[11px]';
+        chip.innerHTML = `<span>@${escHtml(m.path)}</span><button type="button" class="hover:text-error" title="Remover">×</button>`;
+        chip.querySelector('button').addEventListener('click', () => {
+          attachedMentions.splice(idx, 1);
+          renderMentionChips();
+        });
+        mentionChipsBar.appendChild(chip);
+      });
+    }
+
+    function addMentionChip(path, content) {
+      if (!attachedMentions.some(m => m.path === path)) {
+        attachedMentions.push({ path, content });
+        renderMentionChips();
+      }
+    }
+
+    function showSlashPalette(filter) {
+      const q = (filter || '').toLowerCase();
+      const all = [...BUILTIN_SLASH_CMDS, ...customSlashSkills.map(s => ({ cmd: s.trigger, hint: '', desc: `Skill: ${s.name}` }))];
+      const matches = all.filter(c => c.cmd.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
+      if (!matches.length) { slashPalette.classList.add('hidden'); return; }
+      slashPaletteList.innerHTML = '';
+      matches.slice(0, 12).forEach(c => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-surface-container-high flex items-center justify-between gap-3 text-[12px]';
+        btn.innerHTML = `<span class="font-mono text-primary font-semibold">${escHtml(c.cmd)} <span class="text-outline font-normal">${escHtml(c.hint)}</span></span><span class="text-[11px] text-on-surface-variant truncate">${escHtml(c.desc)}</span>`;
+        btn.addEventListener('click', () => {
+          promptInput.value = c.hint ? `${c.cmd} ` : c.cmd;
+          slashPalette.classList.add('hidden');
+          promptInput.focus();
+          if (!c.hint) composerForm.requestSubmit();
+        });
+        slashPaletteList.appendChild(btn);
+      });
+      slashPalette.classList.remove('hidden');
+    }
+
+    let mentionSearchTimer = null;
+    promptInput.addEventListener('input', () => {
+      const v = promptInput.value;
+      if (v.startsWith('/') && !v.includes('\n')) {
+        mentionPalette.classList.add('hidden');
+        showSlashPalette(v.split(' ')[0]);
+        return;
+      }
+      slashPalette.classList.add('hidden');
+      const m = v.match(/(?:^|\s)@([^\s@]*)$/);
+      if (m) {
+        const q = m[1];
+        clearTimeout(mentionSearchTimer);
+        mentionSearchTimer = setTimeout(async () => {
+          try {
+            const qs = new URLSearchParams({ q, limit: '15' });
+            if (agentCwd) qs.set('cwd', agentCwd);
+            const res = await fetch('/api/studio/files/search?' + qs.toString());
+            if (!res.ok) return;
+            const data = await res.json();
+            const files = data.files || [];
+            if (!files.length) { mentionPalette.classList.add('hidden'); return; }
+            mentionPaletteList.innerHTML = '';
+            files.forEach(f => {
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-surface-container-high flex items-center justify-between gap-2 text-[11.5px]';
+              btn.innerHTML = `<span class="font-mono text-secondary truncate">${f.is_dir ? '📁 ' : '📄 '}${escHtml(f.path)}</span><span class="text-[10px] font-mono text-outline shrink-0">${f.is_dir ? 'pasta' : fmtBytes(f.size_bytes)}</span>`;
+              btn.addEventListener('click', async () => {
+                mentionPalette.classList.add('hidden');
+                promptInput.value = promptInput.value.replace(/(?:^|\s)@([^\s@]*)$/, ' ').trimStart();
+                const r = await fetch('/api/studio/files/read', {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ path: f.path, cwd: agentCwd || undefined }),
+                });
+                if (r.ok) {
+                  const sn = await r.json();
+                  addMentionChip(f.path, sn.content || '');
+                }
+                promptInput.focus();
+              });
+              mentionPaletteList.appendChild(btn);
+            });
+            mentionPalette.classList.remove('hidden');
+          } catch {}
+        }, 120);
+      } else {
+        mentionPalette.classList.add('hidden');
+      }
+    });
+
+    composerSlashBtn.addEventListener('click', () => {
+      if (slashPalette.classList.contains('hidden')) {
+        if (!promptInput.value.startsWith('/')) promptInput.value = '/';
+        showSlashPalette('/');
+        promptInput.focus();
+      } else {
+        slashPalette.classList.add('hidden');
+      }
+    });
+
+    async function tryHandleSlashCommand(raw) {
+      const parts = raw.trim().split(/\s+/);
+      const cmd = parts[0].toLowerCase();
+      const arg = raw.trim().slice(cmd.length).trim();
+
+      if (cmd === '/compact') {
+        const conv = getActiveConv();
+        if (!conv.messages || conv.messages.length < 2) { showToast('Envie pelo menos 2 mensagens antes de usar /compact.'); return true; }
+        showToast('Compactando contexto com Cache Inteligente SQLite...');
+        try {
+          const res = await fetch('/api/studio/cache/compact', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              conversation_id: conv.id,
+              messages: conv.messages.map(m => ({ role: m.role, content: m.content || '' })),
+              focus: arg || undefined,
+              model: selectedModel || undefined,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          conv.messages = [{
+            role: 'assistant',
+            content: `### Contexto Compactado (${data.original_messages} msgs → 1 resumo · ~${data.tokens_saved} tokens economizados${data.cache_hit ? ' · Cache Hit Instantâneo' : ''})\n\n${data.summary}`,
+            thinking: '',
+            meta: `Compactação SQLite · ${data.cache_hit ? 'SHA-256 Hit' : 'Novo resumo'}`,
+            attachments: [],
+          }];
+          conv.messageCount = 1;
+          await persistConversation(conv);
+          renderActiveConversation();
+          showToast(`Contexto compactado! ~${data.tokens_saved} tokens economizados.`);
+        } catch (e) { showToast(`Erro ao compactar: ${e.message}`); }
+        return true;
+      }
+      if (cmd === '/browser') {
+        openSidePane('browser');
+        if (arg) { ibUrlInput.value = arg; navigateInternalBrowser(arg); }
+        return true;
+      }
+      if (cmd === '/terminal') {
+        openSidePane('terminal');
+        if (arg) startBackgroundCommand(arg);
+        return true;
+      }
+      if (cmd === '/files') { openSidePane('files'); return true; }
+      if (cmd === '/swarm') {
+        openSidePane('swarm');
+        if (arg) startSwarmRun(arg);
+        return true;
+      }
+      if (cmd === '/remote') { openRemoteModal(); return true; }
+      if (cmd === '/cache') { openHubModal('cache'); return true; }
+      if (cmd === '/undo') { openHubModal('checkpoints'); return true; }
+      if (cmd === '/schedule') { openHubModal('schedules'); return true; }
+      if (cmd === '/mcps') { openMcpsModal('installed'); return true; }
+      if (cmd === '/agent') { setAgentMode(!agentModeEnabled); showToast(`Modo Agente ${agentModeEnabled ? 'ativado' : 'desativado'}.`); return true; }
+      if (cmd === '/mode' && ['ask', 'workspace', 'full'].includes(arg.toLowerCase())) {
+        agentApprovalSelect.value = arg.toLowerCase();
+        agentApprovalSelect.dispatchEvent(new Event('change'));
+        setAgentMode(true);
+        showToast(`Permissão do Agente alterada para: ${arg.toLowerCase()}`);
+        return true;
+      }
+      if (cmd === '/clear') { clearBtn.click(); return true; }
+      if (cmd === '/learn') {
+        if (!arg) { openHubModal('rules'); return true; }
+        const id = 'rule_' + Date.now().toString(36);
+        await fetch('/api/studio/rules', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, name: arg.slice(0, 40), kind: 'rule', description: 'Criada via /learn', content: arg, enabled: true, trigger: '' }),
+        });
+        showToast('Regra salva permanentemente! Será aplicada nas próximas respostas.');
+        return true;
+      }
+      if (cmd === '/remember') {
+        if (!arg) { openHubModal('cache'); return true; }
+        await fetch('/api/studio/cache/memories', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: agentCwd || 'global', kind: 'fact', title: arg.slice(0, 48), content: arg, pinned: true }),
+        });
+        showToast('Fato fixado permanentemente no Cache Inteligente FTS5!');
+        return true;
+      }
+      if (cmd === '/review') {
+        try {
+          const qs = agentCwd ? ('?cwd=' + encodeURIComponent(agentCwd)) : '';
+          const res = await fetch('/api/studio/git/diff' + qs);
+          const d = await res.json();
+          if (!d.is_git) { showToast('A pasta atual não é um repositório Git.'); return true; }
+          promptInput.value = `Faça uma revisão técnica rigorosa (bugs, segurança, clareza e melhorias) do git diff abaixo:\n\nStatus:\n\`\`\`\n${d.status || '(limpo)'}\n\`\`\`\n\nDiff:\n\`\`\`diff\n${d.diff || '(sem alterações)'}\n\`\`\``;
+          return false; // deixa enviar como prompt normal!
+        } catch { return true; }
+      }
+      if (cmd === '/plan' && arg) {
+        promptInput.value = `Crie um plano técnico passo a passo em checklist Markdown (sem editar arquivos ainda) para: ${arg}`;
+        return false;
+      }
+      // Verifica Skills customizadas salvas em Regras & Skills
+      const matchedSkill = customSlashSkills.find(s => s.trigger && s.trigger.toLowerCase() === cmd);
+      if (matchedSkill) {
+        promptInput.value = `${matchedSkill.content}\n\n${arg}`.trim();
+        return false;
+      }
+      return false;
+    }
+
+    // Ditado por Voz (Web Speech API — PC & Celular)
+    let speechRec = null;
+    let voiceActive = false;
+    voiceBtn.addEventListener('click', () => {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { showToast('Seu navegador não suporta ditado de voz nativo.'); return; }
+      if (voiceActive && speechRec) { speechRec.stop(); return; }
+      speechRec = new SR();
+      speechRec.lang = 'pt-BR';
+      speechRec.interimResults = false;
+      speechRec.onstart = () => {
+        voiceActive = true;
+        voiceBtn.classList.add('text-error', 'bg-error/15');
+        showToast('Ouvindo... fale sua instrução');
+      };
+      speechRec.onresult = (ev) => {
+        const txt = Array.from(ev.results).map(r => r[0].transcript).join(' ').trim();
+        if (txt) {
+          promptInput.value = (promptInput.value ? promptInput.value + ' ' : '') + txt;
+          autoResizeTextarea();
+        }
+      };
+      speechRec.onerror = () => { voiceActive = false; voiceBtn.classList.remove('text-error', 'bg-error/15'); };
+      speechRec.onend = () => { voiceActive = false; voiceBtn.classList.remove('text-error', 'bg-error/15'); };
+      speechRec.start();
+    });
+
+    // ---------- 4. Controle Remoto Mobile Modal (QR Code) ----------
+    const openRemoteBtn = document.getElementById('open-remote-btn');
+    const remoteLiveDot = document.getElementById('remote-live-dot');
+    const remoteModal = document.getElementById('remote-modal');
+    const closeRemoteModalBtn = document.getElementById('close-remote-modal');
+    const remoteStatusDesc = document.getElementById('remote-status-desc');
+    const remoteToggleBtn = document.getElementById('remote-toggle-btn');
+    const remoteActiveBody = document.getElementById('remote-active-body');
+    const remoteQrBox = document.getElementById('remote-qr-box');
+    const remotePairUrl = document.getElementById('remote-pair-url');
+    const remoteCopyUrlBtn = document.getElementById('remote-copy-url-btn');
+    const remoteExtraLinks = document.getElementById('remote-extra-links');
+    const remoteTunnelBtn = document.getElementById('remote-tunnel-btn');
+    const remoteTunnelDesc = document.getElementById('remote-tunnel-desc');
+    const remoteRegenBtn = document.getElementById('remote-regen-btn');
+    const remoteErrorBox = document.getElementById('remote-error-box');
+    let remoteState = null;
+
+    function renderRemoteStatus(st) {
+      remoteState = st;
+      remoteLiveDot.classList.toggle('hidden', !st.enabled);
+      remoteStatusDesc.textContent = st.enabled ? `Ativo na porta ${st.port} (autenticação obrigatória)` : 'Desativado (apenas 127.0.0.1)';
+      remoteToggleBtn.textContent = st.enabled ? 'Desativar' : 'Ativar Remoto';
+      remoteActiveBody.classList.toggle('hidden', !st.enabled);
+      remoteErrorBox.classList.toggle('hidden', !st.last_error);
+      if (st.last_error) remoteErrorBox.textContent = st.last_error;
+      if (st.enabled) {
+        remoteQrBox.innerHTML = st.qr_svg || '<span class="text-xs text-slate-600">Sem IP LAN</span>';
+        remotePairUrl.value = st.active_pair_url || '';
+        const extras = [];
+        if (st.lan_url) extras.push(`Wi-Fi LAN: ${st.lan_ip}:${st.port}`);
+        if (st.tailscale_url) extras.push(`Tailscale: ${st.tailscale_ip}:${st.port}`);
+        if (st.tunnel_url) extras.push(`Túnel HTTPS ativo!`);
+        remoteExtraLinks.textContent = extras.join(' · ');
+        remoteTunnelBtn.textContent = st.tunnel_running ? 'Parar Túnel HTTPS' : 'Iniciar Túnel HTTPS';
+        remoteTunnelDesc.textContent = st.cloudflared_available ? 'cloudflared detectado · 1 clique para link HTTPS externo' : 'Instale cloudflared para link público (Wi-Fi/Tailscale já funcionam!)';
+      }
+    }
+
+    async function loadRemoteStatus() {
+      try {
+        const res = await fetch('/api/studio/remote/status');
+        if (res.ok) renderRemoteStatus(await res.json());
+      } catch {}
+    }
+    function openRemoteModal() { remoteModal.classList.remove('hidden'); loadRemoteStatus(); }
+    openRemoteBtn.addEventListener('click', openRemoteModal);
+    closeRemoteModalBtn.addEventListener('click', () => remoteModal.classList.add('hidden'));
+    remoteModal.addEventListener('click', () => remoteModal.classList.add('hidden'));
+    remoteToggleBtn.addEventListener('click', async () => {
+      const ep = (remoteState && remoteState.enabled) ? '/api/studio/remote/disable' : '/api/studio/remote/enable';
+      const res = await fetch(ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const data = await res.json();
+      if (res.ok) renderRemoteStatus(data); else showToast(data.error || 'Erro');
+    });
+    remoteCopyUrlBtn.addEventListener('click', () => {
+      if (remotePairUrl.value) { navigator.clipboard.writeText(remotePairUrl.value); showToast('Link de pareamento copiado!'); }
+    });
+    remoteRegenBtn.addEventListener('click', async () => {
+      const res = await fetch('/api/studio/remote/regenerate', { method: 'POST' });
+      if (res.ok) { renderRemoteStatus(await res.json()); showToast('Novo token gerado! Sessões antigas revogadas.'); }
+    });
+    remoteTunnelBtn.addEventListener('click', async () => {
+      const ep = (remoteState && remoteState.tunnel_running) ? '/api/studio/remote/tunnel/stop' : '/api/studio/remote/tunnel/start';
+      remoteTunnelBtn.disabled = true;
+      try {
+        const res = await fetch(ep, { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) renderRemoteStatus(data); else { remoteErrorBox.textContent = data.error || 'Erro no túnel'; remoteErrorBox.classList.remove('hidden'); }
+      } finally { remoteTunnelBtn.disabled = false; }
+    });
+
+    // ---------- 5. Central de Inteligência Modal (Cache FTS5 · Regras · Checkpoints · Schedule · Workspaces) ----------
+    const openHubBtn = document.getElementById('open-hub-btn');
+    const hubModal = document.getElementById('hub-modal');
+    const closeHubModalBtn = document.getElementById('close-hub-modal');
+    const hubTabBtns = document.querySelectorAll('.hubtab-btn');
+    const hubViews = {
+      cache: document.getElementById('hub-view-cache'),
+      rules: document.getElementById('hub-view-rules'),
+      checkpoints: document.getElementById('hub-view-checkpoints'),
+      schedules: document.getElementById('hub-view-schedules'),
+      workspaces: document.getElementById('hub-view-workspaces'),
+    };
+
+    function openHubModal(tab = 'cache') {
+      hubModal.classList.remove('hidden');
+      switchHubTab(tab);
+    }
+    function switchHubTab(tab) {
+      Object.entries(hubViews).forEach(([k, el]) => {
+        el.classList.toggle('hidden', k !== tab);
+      });
+      hubTabBtns.forEach(btn => {
+        const active = btn.dataset.hubtab === tab;
+        btn.classList.toggle('bg-tertiary/15', active);
+        btn.classList.toggle('border-tertiary/40', active);
+        btn.classList.toggle('text-tertiary', active);
+        btn.classList.toggle('font-semibold', active);
+        btn.classList.toggle('bg-surface-container-low', !active);
+        btn.classList.toggle('border-outline-variant/50', !active);
+        btn.classList.toggle('text-on-surface-variant', !active);
+      });
+      if (tab === 'cache') loadCacheHub();
+      if (tab === 'rules') loadRulesHub();
+      if (tab === 'checkpoints') loadCheckpointsHub();
+      if (tab === 'schedules') loadSchedulesHub();
+      if (tab === 'workspaces') loadWorkspacesHub();
+    }
+    openHubBtn.addEventListener('click', () => openHubModal('cache'));
+    closeHubModalBtn.addEventListener('click', () => hubModal.classList.add('hidden'));
+    hubModal.addEventListener('click', () => hubModal.classList.add('hidden'));
+    hubTabBtns.forEach(b => b.addEventListener('click', () => switchHubTab(b.dataset.hubtab)));
+
+    // 5A. Cache FTS5
+    async function loadCacheHub() {
+      const q = (document.getElementById('cache-search-input').value || '').trim();
+      const [stRes, memRes] = await Promise.all([
+        fetch('/api/studio/cache/stats'),
+        fetch('/api/studio/cache/memories' + (q ? `?q=${encodeURIComponent(q)}` : '')),
+      ]);
+      if (stRes.ok) {
+        const st = await stRes.json();
+        document.getElementById('cache-stats-grid').innerHTML = [
+          ['Memórias FTS5', st.memory_chunks_count],
+          ['Fatos Fixados', st.pinned_count],
+          ['Hits de Recall', `${st.recall_hits}/${st.recall_queries}`],
+          ['Tokens Economizados', st.tokens_saved_total],
+        ].map(([k, v]) => `<div class="p-2.5 rounded-xl bg-surface-container-low border border-outline-variant/60"><div class="text-[10.5px] text-outline">${k}</div><div class="font-mono text-[15px] font-semibold text-tertiary mt-0.5">${v}</div></div>`).join('');
+      }
+      if (memRes.ok) {
+        const d = await memRes.json();
+        const list = document.getElementById('cache-memories-list');
+        const mems = d.memories || [];
+        if (!mems.length) { list.innerHTML = '<div class="py-6 text-center text-[12px] text-outline">Nenhuma memória no cache ainda. Converse ou fixe um fato acima!</div>'; return; }
+        list.innerHTML = '';
+        for (const m of mems) {
+          const row = document.createElement('div');
+          row.className = 'p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex items-start justify-between gap-3';
+          row.innerHTML = `<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5 flex-wrap"><span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary font-mono text-[10px]">${escHtml(m.kind)}</span>${m.pinned ? '<span class="px-1.5 py-0.5 rounded bg-tertiary/15 text-tertiary text-[10px] font-semibold">Fixado</span>' : ''}<span class="text-[12.5px] font-semibold text-on-surface">${escHtml(m.title || 'Sem título')}</span></div><p class="text-[11.5px] text-on-surface-variant mt-1 whitespace-pre-wrap">${escHtml(m.content)}</p></div><div class="flex items-center gap-1 shrink-0"><button type="button" class="pin-mem-btn px-2 py-1 rounded bg-surface-container hover:bg-tertiary/15 text-[11px] text-on-surface-variant hover:text-tertiary">${m.pinned ? 'Desafixar' : 'Fixar'}</button><button type="button" class="del-mem-btn px-2 py-1 rounded bg-surface-container hover:bg-error/15 text-[11px] text-on-surface-variant hover:text-error">Excluir</button></div>`;
+          row.querySelector('.pin-mem-btn').addEventListener('click', async () => {
+            await fetch(`/api/studio/cache/memories/${m.id}/pin`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pinned: !m.pinned }) });
+            loadCacheHub();
+          });
+          row.querySelector('.del-mem-btn').addEventListener('click', async () => {
+            await fetch(`/api/studio/cache/memories/${m.id}`, { method: 'DELETE' });
+            loadCacheHub();
+          });
+          list.appendChild(row);
+        }
+      }
+    }
+    document.getElementById('cache-add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title = document.getElementById('cache-new-title').value.trim();
+      const content = document.getElementById('cache-new-content').value.trim();
+      if (!content) return;
+      await fetch('/api/studio/cache/memories', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: agentCwd || 'global', kind: 'fact', title: title || content.slice(0, 40), content, pinned: true }),
+      });
+      document.getElementById('cache-new-title').value = '';
+      document.getElementById('cache-new-content').value = '';
+      loadCacheHub();
+    });
+    document.getElementById('cache-search-input').addEventListener('input', () => loadCacheHub());
+    document.getElementById('cache-clear-unpinned-btn').addEventListener('click', async () => {
+      await fetch('/api/studio/cache/clear', { method: 'POST' });
+      loadCacheHub(); showToast('Entradas não fixadas removidas.');
+    });
+
+    // 5B. Regras & Skills
+    async function loadRulesHub() {
+      const res = await fetch('/api/studio/rules');
+      if (!res.ok) return;
+      const data = await res.json();
+      const rules = data.rules || [];
+      customSlashSkills = rules.filter(r => r.enabled && r.kind === 'skill' && r.trigger);
+      const list = document.getElementById('rules-list');
+      if (!rules.length) { list.innerHTML = '<div class="py-6 text-center text-[12px] text-outline">Nenhuma regra ou skill salva ainda. Use /learn ou o formulário acima!</div>'; return; }
+      list.innerHTML = '';
+      for (const r of rules) {
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex items-start justify-between gap-3';
+        row.innerHTML = `<div class="min-w-0 flex-1"><div class="flex items-center gap-1.5"><span class="px-1.5 py-0.5 rounded ${r.kind === 'skill' ? 'bg-secondary/15 text-secondary' : 'bg-primary/15 text-primary'} font-mono text-[10px]">${escHtml(r.kind)}</span>${r.trigger ? `<span class="font-mono text-[11px] text-secondary">${escHtml(r.trigger)}</span>` : ''}<span class="text-[12.5px] font-semibold text-on-surface">${escHtml(r.name)}</span></div><p class="text-[11.5px] text-on-surface-variant mt-1 whitespace-pre-wrap">${escHtml(r.content)}</p></div><div class="flex gap-1 shrink-0"><button type="button" class="tog-rule-btn px-2 py-1 rounded bg-surface-container text-[11px] ${r.enabled ? 'text-tertiary' : 'text-outline'}">${r.enabled ? 'Ativa' : 'Inativa'}</button><button type="button" class="del-rule-btn px-2 py-1 rounded bg-surface-container hover:text-error text-[11px]">Excluir</button></div>`;
+        row.querySelector('.tog-rule-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/rules/${encodeURIComponent(r.id)}/toggle`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !r.enabled }) });
+          loadRulesHub();
+        });
+        row.querySelector('.del-rule-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/rules/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+          loadRulesHub();
+        });
+        list.appendChild(row);
+      }
+    }
+    document.getElementById('rule-add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('rule-name').value.trim();
+      const kind = document.getElementById('rule-kind').value;
+      const trigger = document.getElementById('rule-trigger').value.trim();
+      const content = document.getElementById('rule-content').value.trim();
+      if (!name || !content) return;
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || ('rule_' + Date.now());
+      await fetch('/api/studio/rules', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, name, kind, description: '', content, enabled: true, trigger }),
+      });
+      document.getElementById('rule-name').value = '';
+      document.getElementById('rule-trigger').value = '';
+      document.getElementById('rule-content').value = '';
+      loadRulesHub(); showToast('Regra/Skill salva!');
+    });
+
+    // 5C. Checkpoints (1-Click Undo)
+    async function loadCheckpointsHub() {
+      const res = await fetch('/api/studio/checkpoints');
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = document.getElementById('checkpoints-list');
+      const items = data.checkpoints || [];
+      if (!items.length) { list.innerHTML = '<div class="py-6 text-center text-[12px] text-outline">Nenhum checkpoint de edição registrado ainda.</div>'; return; }
+      list.innerHTML = '';
+      for (const c of items) {
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex items-center justify-between gap-3';
+        row.innerHTML = `<div class="min-w-0 flex-1"><div class="font-mono text-[12px] text-on-surface truncate">${escHtml(c.path)}</div><div class="text-[11px] text-outline mt-0.5">${escHtml(c.tool_name)} · ${c.existed_before ? 'Arquivo existente (restaurar conteúdo)' : 'Arquivo novo (remover arquivo)'} · ${fmtAuditTime(c.created_at)}</div></div><button type="button" class="restore-chk-btn px-3 py-1 rounded-lg ${c.restored ? 'bg-surface-container text-outline' : 'bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200'} text-[11.5px] font-semibold shrink-0" ${c.restored ? 'disabled' : ''}>${c.restored ? 'Desfeito ✓' : 'Desfazer'}</button>`;
+        row.querySelector('.restore-chk-btn').addEventListener('click', async () => {
+          const r = await fetch(`/api/studio/checkpoints/${encodeURIComponent(c.id)}/restore`, { method: 'POST' });
+          const d = await r.json();
+          if (r.ok) { showToast(`Checkpoint revertido (${d.action}): ${d.path}`); loadCheckpointsHub(); }
+          else showToast(d.error || 'Erro ao restaurar');
+        });
+        list.appendChild(row);
+      }
+    }
+    document.getElementById('checkpoints-refresh-btn').addEventListener('click', loadCheckpointsHub);
+
+    // 5D. Automações Agendadas (/schedule)
+    async function loadSchedulesHub() {
+      const res = await fetch('/api/studio/schedules');
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = document.getElementById('schedules-list');
+      const items = data.schedules || [];
+      if (!items.length) { list.innerHTML = '<div class="py-6 text-center text-[12px] text-outline">Nenhuma automação agendada ainda.</div>'; return; }
+      list.innerHTML = '';
+      for (const s of items) {
+        const row = document.createElement('div');
+        row.className = 'p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-1.5';
+        row.innerHTML = `<div class="flex items-center justify-between gap-2"><div class="flex items-center gap-2"><span class="text-[12.5px] font-semibold text-on-surface">${escHtml(s.name)}</span><span class="px-1.5 py-0.5 rounded bg-secondary/15 text-secondary font-mono text-[10px]">a cada ${s.interval_minutes} min</span><span class="font-mono text-[10px] text-outline">${escHtml(s.last_status || 'idle')}</span></div><div class="flex gap-1"><button type="button" class="run-sch-btn px-2 py-0.5 rounded bg-primary/15 text-primary text-[11px]">Rodar Agora</button><button type="button" class="tog-sch-btn px-2 py-0.5 rounded bg-surface-container text-[11px] ${s.enabled ? 'text-tertiary' : 'text-outline'}">${s.enabled ? 'Ativa' : 'Pausada'}</button><button type="button" class="del-sch-btn px-2 py-0.5 rounded bg-surface-container hover:text-error text-[11px]">Excluir</button></div></div><div class="text-[11.5px] text-on-surface-variant">${escHtml(s.prompt)}</div>${s.last_output ? `<div class="text-[11px] font-mono text-outline truncate">Último resultado: ${escHtml(s.last_output)}</div>` : ''}`;
+        row.querySelector('.run-sch-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/schedules/${encodeURIComponent(s.id)}/run`, { method: 'POST' });
+          showToast(`Automação "${s.name}" iniciada!`);
+          setTimeout(loadSchedulesHub, 600);
+        });
+        row.querySelector('.tog-sch-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/schedules/${encodeURIComponent(s.id)}/toggle`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !s.enabled }) });
+          loadSchedulesHub();
+        });
+        row.querySelector('.del-sch-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/schedules/${encodeURIComponent(s.id)}`, { method: 'DELETE' });
+          loadSchedulesHub();
+        });
+        list.appendChild(row);
+      }
+    }
+    document.getElementById('sched-add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('sched-name').value.trim();
+      const interval_minutes = Math.max(1, Number(document.getElementById('sched-interval').value) || 60);
+      const approval_mode = document.getElementById('sched-mode').value;
+      const prompt = document.getElementById('sched-prompt').value.trim();
+      const enable_browser = document.getElementById('sched-browser').checked;
+      if (!name || !prompt) return;
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || ('sch_' + Date.now());
+      await fetch('/api/studio/schedules', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, name, prompt, interval_minutes, model: selectedModel || null, approval_mode, cwd: agentCwd || null, enable_browser, enabled: true }),
+      });
+      document.getElementById('sched-name').value = '';
+      document.getElementById('sched-prompt').value = '';
+      loadSchedulesHub(); showToast('Automação agendada salva!');
+    });
+
+    // 5E. Workspaces
+    async function loadWorkspacesHub() {
+      const res = await fetch('/api/studio/workspaces');
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = document.getElementById('workspaces-list');
+      const items = data.workspaces || [];
+      if (!items.length) { list.innerHTML = '<div class="py-6 text-center text-[12px] text-outline">Nenhum workspace salvo ainda.</div>'; return; }
+      list.innerHTML = '';
+      for (const w of items) {
+        const isCur = agentCwd === w.cwd;
+        const row = document.createElement('div');
+        row.className = `p-3 rounded-xl bg-surface-container-low border ${isCur ? 'border-secondary/60' : 'border-outline-variant/60'} flex items-center justify-between gap-3`;
+        row.innerHTML = `<div class="min-w-0 flex-1"><div class="text-[12.5px] font-semibold text-on-surface">${escHtml(w.name)} ${isCur ? '<span class="text-[10px] text-secondary font-mono">(ativo)</span>' : ''}</div><div class="font-mono text-[11px] text-outline truncate">${escHtml(w.cwd)}</div></div><div class="flex gap-1.5 shrink-0"><button type="button" class="use-ws-btn px-2.5 py-1 rounded-lg bg-secondary/15 hover:bg-secondary/25 text-secondary text-[11.5px] font-semibold">Usar</button><button type="button" class="del-ws-btn px-2 py-1 rounded-lg bg-surface-container hover:text-error text-[11px]">Excluir</button></div>`;
+        row.querySelector('.use-ws-btn').addEventListener('click', () => {
+          agentCwd = w.cwd;
+          agentCwdInput.value = w.cwd;
+          localStorage.setItem(AGENT_PREF_CWD, w.cwd);
+          showToast(`Workspace ativo: ${w.name}`);
+          loadWorkspacesHub();
+          if (activeSideTab === 'files') loadExplorerTree('');
+        });
+        row.querySelector('.del-ws-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/workspaces/${encodeURIComponent(w.id)}`, { method: 'DELETE' });
+          loadWorkspacesHub();
+        });
+        list.appendChild(row);
+      }
+    }
+    document.getElementById('ws-add-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('ws-name').value.trim();
+      const cwd = document.getElementById('ws-cwd').value.trim();
+      if (!name || !cwd) return;
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || ('ws_' + Date.now());
+      await fetch('/api/studio/workspaces', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, name, cwd, model: selectedModel || null, approval_mode: agentApprovalMode || 'workspace', description: '' }),
+      });
+      document.getElementById('ws-name').value = '';
+      document.getElementById('ws-cwd').value = '';
+      loadWorkspacesHub(); showToast('Workspace salvo!');
+    });
+
     // ---------- Boot ----------
     setThink(false);
     setAgentMode(agentModeEnabled);
     loadAgentInfo();
+    loadRemoteStatus();
+    loadRulesHub().catch(() => {});
     loadConversations();
     loadModels();
     pollTelemetry();
