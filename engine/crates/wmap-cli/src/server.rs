@@ -48,7 +48,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::task::{Context, Poll};
 use std::time::Instant;
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{broadcast, mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::UnboundedReceiverStream;
 use wmap_model::qwen4_vision::{
     decode_image_source, IMAGE_PAD_TOKEN_ID, VISION_END_TOKEN_ID, VISION_START_TOKEN_ID,
@@ -60,7 +60,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-stu
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.1.3';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.1.6';
 const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -199,6 +199,13 @@ pub struct AppState {
     pub remote: Arc<RemoteAccessManager>,
     pub bg_tasks: Arc<BackgroundTaskManager>,
     pub swarm: Arc<SwarmManager>,
+    pub sync_tx: broadcast::Sender<String>,
+}
+
+impl AppState {
+    pub fn broadcast_sync_event(&self, payload: Value) {
+        let _ = self.sync_tx.send(payload.to_string());
+    }
 }
 
 impl AppState {
@@ -1349,6 +1356,7 @@ async fn studio_get_conversation(
 async fn studio_upsert_conversation(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
     Json(payload): Json<UpsertConversationInput>,
 ) -> Response {
     if id.trim().is_empty() || id.len() > 128 {
@@ -1358,8 +1366,24 @@ async fn studio_upsert_conversation(
         )
             .into_response();
     }
+    let client_id = headers
+        .get("x-wmap-client-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     match state.db.upsert_conversation(&id, payload) {
-        Ok(saved) => Json(saved).into_response(),
+        Ok(saved) => {
+            state.broadcast_sync_event(json!({
+                "type": "conversation_updated",
+                "id": saved.id,
+                "title": saved.title,
+                "model": saved.model,
+                "updated_at": saved.updated_at,
+                "message_count": saved.messages.len(),
+                "client_id": client_id,
+            }));
+            Json(saved).into_response()
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": format!("Erro ao salvar conversa: {}", e) })),
@@ -1371,15 +1395,130 @@ async fn studio_upsert_conversation(
 async fn studio_delete_conversation(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
+    let client_id = headers
+        .get("x-wmap-client-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
     match state.db.delete_conversation(&id) {
-        Ok(deleted) => Json(json!({ "deleted": deleted, "id": id })).into_response(),
+        Ok(deleted) => {
+            if deleted {
+                state.broadcast_sync_event(json!({
+                    "type": "conversation_deleted",
+                    "id": id,
+                    "client_id": client_id,
+                }));
+            }
+            Json(json!({ "deleted": deleted, "id": id })).into_response()
+        }
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Erro ao remover conversa: {}", e) })),
         )
             .into_response(),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct StudioSyncLiveReq {
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    thinking: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    meta: String,
+    #[serde(default)]
+    done: bool,
+}
+
+async fn studio_sync_live(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<StudioSyncLiveReq>,
+) -> Response {
+    if req.id.trim().is_empty() || req.id.len() > 128 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let client_id = headers
+        .get("x-wmap-client-id")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    state.broadcast_sync_event(json!({
+        "type": "conversation_stream",
+        "id": req.id,
+        "title": req.title,
+        "model": req.model,
+        "thinking": req.thinking,
+        "content": req.content,
+        "meta": req.meta,
+        "done": req.done,
+        "client_id": client_id,
+    }));
+    Json(json!({ "ok": true })).into_response()
+}
+
+async fn studio_sync_events(State(state): State<Arc<AppState>>) -> Response {
+    let mut bcast_rx = state.sync_tx.subscribe();
+    let (tx, rx) = mpsc::unbounded_channel::<Result<Event, Infallible>>();
+    let _ = tx.send(Ok(Event::default().data(
+        json!({ "type": "connected", "ts": chrono_like_now_ms() }).to_string(),
+    )));
+
+    tokio::spawn(async move {
+        loop {
+            match bcast_rx.recv().await {
+                Ok(msg) => {
+                    if tx.send(Ok(Event::default().data(msg))).is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if tx
+                        .send(Ok(Event::default()
+                            .data(json!({ "type": "resync" }).to_string())))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    let stream = UnboundedReceiverStream::new(rx);
+    let mut resp = Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(std::time::Duration::from_secs(15))
+                .text("keep-alive"),
+        )
+        .into_response();
+    let h = resp.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    h.insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    resp
+}
+
+fn chrono_like_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 async fn studio_get_attachment(
@@ -4170,6 +4309,7 @@ pub async fn serve_http(
         remote: Arc::new(RemoteAccessManager::new()),
         bg_tasks: Arc::new(BackgroundTaskManager::new()),
         swarm: Arc::new(SwarmManager::new()),
+        sync_tx: broadcast::channel(256).0,
     });
 
     // Scheduler de automações locais em background (verifica a cada 30s)
@@ -4230,6 +4370,8 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/generate", post(api_generate))
         .route("/api/chat", post(api_chat))
         .route("/api/studio/conversations", get(studio_list_conversations))
+        .route("/api/studio/sync/events", get(studio_sync_events))
+        .route("/api/studio/sync/live", post(studio_sync_live))
         .route(
             "/api/studio/conversations/:id",
             get(studio_get_conversation)

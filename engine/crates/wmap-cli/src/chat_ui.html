@@ -1513,8 +1513,38 @@
       };
     }
 
+    const STUDIO_CLIENT_ID = 'cli_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    let lastLiveSyncSentAt = 0;
+    let remoteStreamUi = null;
+    let syncEventSource = null;
+    let syncReconnectTimer = null;
+    let syncRefreshInFlight = false;
+
+    function pushLiveSyncSnapshot(conv, thinking, content, meta, done = false, force = false) {
+      if (!conv || !conv.id) return;
+      const now = Date.now();
+      if (!done && !force && now - lastLiveSyncSentAt < 250) return;
+      lastLiveSyncSentAt = now;
+      fetch('/api/studio/sync/live', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-WMap-Client-Id': STUDIO_CLIENT_ID,
+        },
+        body: JSON.stringify({
+          id: conv.id,
+          title: conv.title || 'Nova conversa',
+          model: selectedModel || conv.model || '',
+          thinking: thinking || '',
+          content: content || '',
+          meta: meta || 'Gerando...',
+          done: !!done,
+        }),
+      }).catch(() => {});
+    }
+
     async function fetchConversationDetail(id) {
-      const res = await fetch(`/api/studio/conversations/${encodeURIComponent(id)}`);
+      const res = await fetch(`/api/studio/conversations/${encodeURIComponent(id)}`, { cache: 'no-store' });
       if (!res.ok) return null;
       const data = await res.json();
       return normalizeConvFromServer(data);
@@ -1548,7 +1578,10 @@
       try {
         const res = await fetch(`/api/studio/conversations/${encodeURIComponent(conv.id)}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-WMap-Client-Id': STUDIO_CLIENT_ID,
+          },
           body: JSON.stringify(payload),
         });
         if (res.ok) {
@@ -1607,7 +1640,7 @@
 
     async function loadConversations() {
       try {
-        let res = await fetch('/api/studio/conversations');
+        let res = await fetch('/api/studio/conversations', { cache: 'no-store' });
         let list = res.ok ? ((await res.json()).conversations || []) : [];
         if (list.length === 0) {
           await migrateLegacyLocalStorage();
@@ -1686,7 +1719,10 @@
     async function deleteConversation(id, ev) {
       ev.stopPropagation();
       try {
-        await fetch(`/api/studio/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await fetch(`/api/studio/conversations/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: { 'X-WMap-Client-Id': STUDIO_CLIENT_ID },
+        });
       } catch {}
       conversations = conversations.filter(c => c.id !== id);
       if (conversations.length === 0) {
@@ -1732,6 +1768,7 @@
     }
 
     function renderActiveConversation() {
+      remoteStreamUi = null;
       const conv = getActiveConv();
       messagesFeed.innerHTML = '';
       if (!conv || !conv.messages || conv.messages.length === 0) {
@@ -2620,6 +2657,7 @@
       messagesFeed.appendChild(ui.root);
       ui.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na ${escHtml(detectedGpuName)}...</span>`;
       chatScroll.scrollTop = chatScroll.scrollHeight;
+      pushLiveSyncSnapshot(conv, '', '', 'Processando...', false, true);
 
       const t0 = performance.now();
       const temp = Number(tempSlider.value);
@@ -2732,11 +2770,13 @@
               assistantMsg.thinking = fullThink;
               ui.thinkBody.textContent = fullThink;
               ui.thinkLabel.textContent = `Raciocínio · ${((performance.now() - t0) / 1000).toFixed(1)}s`;
+              pushLiveSyncSnapshot(conv, fullThink, fullContent, 'Raciocinando...', false);
             }
             if (obj.message?.content) {
               fullContent += obj.message.content;
               assistantMsg.content = fullContent;
               ui.mdBody.innerHTML = renderMarkdown(fullContent);
+              pushLiveSyncSnapshot(conv, fullThink, fullContent, 'Gerando...', false);
             }
             if (obj.done) {
               if (!fullContent && fullThink) {
@@ -2752,6 +2792,7 @@
               assistantMsg.meta = `${tps} tok/s · ${obj.eval_count || 0} tokens · TTFT ${ttftMs} ms · temp ${temp.toFixed(1)} · ${totalS}s`;
               ui.metaStrip.textContent = assistantMsg.meta;
               if (tps !== '-') speedHint.textContent = `${tps} tok/s · BF16`;
+              pushLiveSyncSnapshot(conv, fullThink, fullContent, assistantMsg.meta, true, true);
             }
             chatScroll.scrollTop = chatScroll.scrollHeight;
           }
@@ -4111,6 +4152,7 @@
           }
 
           if (events.length > 0) {
+            pushLiveSyncSnapshot(conv, fullThink, fullContent, 'Agente executando...', false);
             chatScroll.scrollTop = chatScroll.scrollHeight;
           }
 
@@ -5364,13 +5406,214 @@
       });
     }
 
+    // ---------- Sincronização em Tempo Real entre Dispositivos (PC <-> Celular) ----------
+    function isUntouchedEmptyDraftConv(conv) {
+      if (!conv) return true;
+      const count = conv.messages ? conv.messages.length : (conv.messageCount || 0);
+      const hasInput = !!(promptInput && promptInput.value && promptInput.value.trim().length > 0);
+      return count === 0 && !isGenerating && !hasInput && !pendingImg;
+    }
+
+    async function syncConversationsFromServer(changedId = null) {
+      if (syncRefreshInFlight) return;
+      syncRefreshInFlight = true;
+      try {
+        const res = await fetch('/api/studio/conversations', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const serverList = (data.conversations || []).map(normalizeConvFromServer);
+
+        const prevById = new Map(conversations.map(c => [c.id, c]));
+        const curActiveBefore = getActiveConv();
+        const untouchedEmpty = isUntouchedEmptyDraftConv(curActiveBefore);
+
+        let activeNeedsReload = false;
+        const merged = serverList.map(sc => {
+          const prev = prevById.get(sc.id);
+          const sameVersion = prev && prev.messages !== null && prev.updatedAt === sc.updatedAt && prev.messageCount === sc.messageCount && prev.title === sc.title;
+          if (sameVersion) {
+            return prev;
+          }
+          if (sc.id === activeConvId) {
+            activeNeedsReload = true;
+          }
+          return sc;
+        });
+
+        // Se o dispositivo estava em um rascunho vazio não salvo e chegou mensagem em outro dispositivo, acompanha automaticamente
+        let targetSwitchId = null;
+        if (untouchedEmpty && merged.length > 0) {
+          if (changedId && merged.some(c => c.id === changedId)) {
+            targetSwitchId = changedId;
+          } else if (curActiveBefore && merged[0].updatedAt > (curActiveBefore.createdAt || 0) && merged[0].messageCount > 0) {
+            targetSwitchId = merged[0].id;
+          }
+        }
+
+        if (targetSwitchId) {
+          activeConvId = targetSwitchId;
+          activeNeedsReload = true;
+        } else if (curActiveBefore && !merged.some(c => c.id === curActiveBefore.id)) {
+          // Mantém o rascunho local ativo (ou conversa em geração)
+          merged.unshift(curActiveBefore);
+        }
+
+        conversations = merged;
+        if (changedId && changedId === activeConvId) {
+          activeNeedsReload = true;
+        }
+
+        if (activeNeedsReload && activeConvId && !isGenerating) {
+          const detail = await fetchConversationDetail(activeConvId);
+          if (detail) {
+            const idx = conversations.findIndex(c => c.id === activeConvId);
+            if (idx >= 0) conversations[idx] = detail;
+            else conversations.unshift(detail);
+            const nearBottom = (chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight) < 220;
+            renderActiveConversation();
+            if (nearBottom || targetSwitchId) {
+              chatScroll.scrollTop = chatScroll.scrollHeight;
+            }
+          }
+        }
+        renderSidebar();
+      } catch (e) {
+        // Silencioso em quedas momentâneas de rede móvel
+      } finally {
+        syncRefreshInFlight = false;
+      }
+    }
+
+    async function handleRemoteStreamEvent(ev) {
+      if (!ev || !ev.id || isGenerating) return;
+      const curActive = getActiveConv();
+      if (ev.id !== activeConvId) {
+        if (isUntouchedEmptyDraftConv(curActive)) {
+          await syncConversationsFromServer(ev.id);
+        } else {
+          return;
+        }
+      }
+      if (ev.id !== activeConvId) return;
+
+      const nearBottom = (chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight) < 220;
+      welcomeView.classList.add('hidden');
+      messagesFeed.classList.remove('hidden');
+
+      if (!remoteStreamUi || remoteStreamUi.convId !== ev.id || !remoteStreamUi.ui.root.isConnected) {
+        const stubMsg = {
+          role: 'assistant',
+          content: ev.content || '',
+          thinking: ev.thinking || '',
+          meta: 'Sincronizando ao vivo de outro dispositivo...',
+          attachments: [],
+        };
+        const ui = buildAssistantBlock(stubMsg, false);
+        messagesFeed.appendChild(ui.root);
+        remoteStreamUi = { convId: ev.id, ui };
+      }
+
+      const ui = remoteStreamUi.ui;
+      if (ev.thinking) {
+        ui.thinkBox.classList.remove('hidden');
+        ui.thinkBody.textContent = ev.thinking;
+        ui.thinkLabel.textContent = 'Raciocínio (ao vivo)';
+      }
+      if (ev.content) {
+        ui.mdBody.innerHTML = renderMarkdown(ev.content);
+      } else if (!ev.thinking) {
+        ui.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Respondendo em outro dispositivo...</span>`;
+      }
+      ui.metaStrip.textContent = ev.done ? (ev.meta || 'Sincronizado') : 'Sincronizando ao vivo de outro dispositivo...';
+      if (nearBottom) {
+        chatScroll.scrollTop = chatScroll.scrollHeight;
+      }
+      if (ev.done && typeof hydrateRichBlocks === 'function') {
+        hydrateRichBlocks(ui.mdBody);
+      }
+    }
+
+    function startRealtimeSync() {
+      if (syncEventSource) {
+        try { syncEventSource.close(); } catch {}
+        syncEventSource = null;
+      }
+      if (syncReconnectTimer) {
+        clearTimeout(syncReconnectTimer);
+        syncReconnectTimer = null;
+      }
+      try {
+        const es = new EventSource('/api/studio/sync/events');
+        syncEventSource = es;
+        let hasConnectedOnce = false;
+        es.onmessage = (msg) => {
+          let ev;
+          try { ev = JSON.parse(msg.data); } catch { return; }
+          if (!ev || !ev.type) return;
+          if (ev.type === 'connected') {
+            if (hasConnectedOnce && !isGenerating) {
+              syncConversationsFromServer(null);
+            }
+            hasConnectedOnce = true;
+            return;
+          }
+          if (ev.client_id && ev.client_id === STUDIO_CLIENT_ID) return;
+          if (ev.type === 'conversation_updated') {
+            syncConversationsFromServer(ev.id || null);
+          } else if (ev.type === 'conversation_deleted') {
+            const delId = ev.id;
+            conversations = conversations.filter(c => c.id !== delId);
+            if (conversations.length === 0) {
+              createNewConversation(false);
+            } else if (activeConvId === delId) {
+              selectConversation(conversations[0].id);
+            } else {
+              renderSidebar();
+            }
+          } else if (ev.type === 'conversation_stream') {
+            handleRemoteStreamEvent(ev);
+          } else if (ev.type === 'resync') {
+            syncConversationsFromServer(null);
+          }
+        };
+        es.onerror = () => {
+          try { es.close(); } catch {}
+          if (syncEventSource === es) syncEventSource = null;
+          if (!syncReconnectTimer) {
+            syncReconnectTimer = setTimeout(() => {
+              syncReconnectTimer = null;
+              startRealtimeSync();
+              if (!document.hidden && !isGenerating) syncConversationsFromServer(null);
+            }, 3000);
+          }
+        };
+      } catch {}
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !isGenerating) {
+        syncConversationsFromServer(null);
+        if (!syncEventSource || syncEventSource.readyState === 2) {
+          startRealtimeSync();
+        }
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (!isGenerating) syncConversationsFromServer(null);
+    });
+    setInterval(() => {
+      if (!document.hidden && !isGenerating && (!syncEventSource || syncEventSource.readyState !== 1)) {
+        syncConversationsFromServer(null);
+      }
+    }, 4000);
+
     // ---------- Boot ----------
     setThink(false);
     setAgentMode(agentModeEnabled);
     loadAgentInfo();
     loadRemoteStatus();
     loadRulesHub().catch(() => {});
-    loadConversations();
+    loadConversations().then(() => startRealtimeSync());
     loadModels();
     pollTelemetry();
     checkForUpdates(false, true);
