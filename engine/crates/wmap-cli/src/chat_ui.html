@@ -2,7 +2,7 @@
 <html class="dark" lang="pt-BR">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#070709" />
   <title>WMap Studio — Rust + CUDA BF16</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg?v=2.1" />
@@ -101,10 +101,13 @@
     .diff-line-ctx { color: #A1A6B3; display: block; padding: 0 6px; }
   </style>
 </head>
-<body class="bg-surface text-on-surface antialiased h-screen w-screen overflow-hidden flex selection:bg-primary-container/30 selection:text-primary-fixed">
+<body class="bg-surface text-on-surface antialiased h-[100dvh] w-full overflow-hidden flex selection:bg-primary-container/30 selection:text-primary-fixed">
 
-  <!-- 1. Left Collapsible Sidebar (260px) -->
-  <aside id="left-sidebar" class="flex flex-col justify-between h-screen w-64 shrink-0 px-2.5 py-4 bg-surface-container-low border-r border-outline-variant/60 transition-all duration-150 z-30">
+  <!-- Mobile Sidebar Backdrop (< 768px) -->
+  <div id="mobile-sidebar-backdrop" class="hidden fixed inset-0 z-30 bg-black/70 backdrop-blur-sm md:hidden"></div>
+
+  <!-- 1. Left Collapsible Sidebar (Mobile Slide-Over Drawer / Desktop 256px) -->
+  <aside id="left-sidebar" class="hidden md:flex fixed inset-y-0 left-0 z-40 md:static md:z-30 flex-col justify-between h-[100dvh] w-[276px] max-w-[84vw] md:w-64 shrink-0 px-2.5 py-3.5 md:py-4 bg-surface-container-low border-r border-outline-variant/70 shadow-2xl md:shadow-none transition-all duration-150">
     <div class="flex flex-col gap-3.5 min-h-0 flex-1 overflow-hidden">
       <!-- Brand Header -->
       <div class="flex items-center justify-between px-1.5">
@@ -219,55 +222,59 @@
   </aside>
 
   <!-- 2. Main Workspace -->
-  <div class="relative flex-1 flex flex-col h-screen min-w-0 bg-surface overflow-hidden">
+  <div class="relative flex-1 flex flex-col h-[100dvh] min-w-0 w-full bg-surface overflow-hidden">
     <!-- Ambient Radial Glow -->
     <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(254,200,3,0.065),_transparent_55%)]"></div>
 
-    <!-- Top Header Bar (52px — Minimal & Contextual) -->
-    <header class="relative z-20 flex justify-between items-center gap-3 w-full h-[52px] shrink-0 px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/75">
-      <!-- Left: Model + Segmented Chat/Agent Mode Switch -->
-      <div class="flex items-center gap-2.5 min-w-0">
+    <!-- Top Header Bar (52px — Minimal, Contextual & 100% Mobile Responsive) -->
+    <header class="relative z-20 flex justify-between items-center gap-1.5 sm:gap-3 w-full h-[52px] shrink-0 px-2.5 sm:px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/75">
+      <!-- Left: Mobile Menu + Model + Segmented Chat/Agent Mode Switch -->
+      <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <button id="mobile-menu-btn" type="button" class="md:hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Abrir menu e conversas">
+          <span class="material-symbols-outlined text-[20px]">menu</span>
+        </button>
+
         <button id="expand-sidebar-btn" class="hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Mostrar barra lateral">
           <span class="material-symbols-outlined text-[18px]">dock_to_right</span>
         </button>
 
         <!-- Custom Model Selector Dropdown -->
-        <div class="relative shrink-0">
-          <button id="model-selector-btn" type="button" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[200px] sm:max-w-[260px] lg:max-w-[340px]">
+        <div class="relative min-w-0">
+          <button id="model-selector-btn" type="button" class="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[132px] xs:max-w-[165px] sm:max-w-[250px] lg:max-w-[340px]">
             <span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
-            <span id="selected-model-name" class="font-mono text-[12.5px] font-medium text-on-surface truncate">Carregando...</span>
+            <span id="selected-model-name" class="font-mono text-[11.5px] sm:text-[12.5px] font-medium text-on-surface truncate">Carregando...</span>
             <span id="selected-model-tag" class="hidden md:inline px-1.5 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary text-[10px] font-medium shrink-0">BF16</span>
-            <span class="material-symbols-outlined text-[16px] text-on-surface-variant shrink-0">expand_more</span>
+            <span class="material-symbols-outlined text-[15px] sm:text-[16px] text-on-surface-variant shrink-0">expand_more</span>
           </button>
-          <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-80 rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
+          <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-[min(20rem,calc(100vw-20px))] rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
         </div>
 
         <!-- Tactile Segmented Mode Switch: Chat | Agente -->
         <div class="inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/75 shrink-0" role="group" aria-label="Modo de operação">
-          <button id="mode-chat-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-semibold bg-surface-container-high text-on-surface transition-all" title="Conversa direta com Visão, Cache FTS5 e Regras">
+          <button id="mode-chat-btn" type="button" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-semibold bg-surface-container-high text-on-surface transition-all" title="Conversa direta com Visão, Cache FTS5 e Regras">
             <span class="material-symbols-outlined text-[15px]">chat_bubble_outline</span>
             <span class="hidden sm:inline">Chat</span>
           </button>
-          <button id="header-agent-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-all" title="Modo Agente Local (arquivos, terminal, Chrome CDP e MCPs)">
+          <button id="header-agent-btn" type="button" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-all" title="Modo Agente Local (arquivos, terminal, Chrome CDP e MCPs)">
             <span class="material-symbols-outlined text-[15px]">smart_toy</span>
             <span class="hidden sm:inline">Agente</span>
           </button>
         </div>
 
-        <button id="header-update-btn" type="button" class="hidden items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/45 text-primary text-[12px] font-semibold transition-all shrink-0" title="Nova versão do WMap disponível no GitHub Releases">
-          <span class="material-symbols-outlined text-[16px]">system_update_alt</span>
+        <button id="header-update-btn" type="button" class="hidden items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/45 text-primary text-[11.5px] sm:text-[12px] font-semibold transition-all shrink-0" title="Nova versão do WMap disponível no GitHub Releases">
+          <span class="material-symbols-outlined text-[15px]">system_update_alt</span>
           <span id="header-update-label" class="hidden lg:inline">Atualizar</span>
         </button>
       </div>
 
       <!-- Right: Focused Workspace Controls (3 actions only) -->
-      <div class="flex items-center gap-2 shrink-0">
-        <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
+      <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+        <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
           <span class="material-symbols-outlined text-[16px] text-primary">dock_to_left</span>
           <span class="hidden md:inline">Painel</span>
         </button>
 
-        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Parâmetros, Pasta do Agente e Telemetria">
+        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Parâmetros, Pasta do Agente e Telemetria">
           <span class="material-symbols-outlined text-[16px]">tune</span>
           <span class="hidden lg:inline">Parâmetros</span>
         </button>
@@ -278,12 +285,12 @@
       </div>
     </header>
 
-    <!-- Workspace Body (Center Canvas + Optional Right Drawer) -->
-    <div class="relative z-10 flex-1 flex min-h-0 overflow-hidden">
+    <!-- Workspace Body (Center Canvas + Optional Side Pane / Right Drawer) -->
+    <div class="relative flex-1 flex min-h-0 overflow-hidden">
       <!-- Center Area -->
       <div class="flex-1 flex flex-col min-w-0 min-h-0">
         <!-- Agent Local Mode Toolbar (shown when Modo Agente is active) -->
-        <div id="agent-toolbar" class="hidden flex-wrap items-center justify-between gap-2 px-4 py-2 bg-surface-container-low/90 border-b border-outline-variant/60 text-[12px] backdrop-blur-md shrink-0">
+        <div id="agent-toolbar" class="hidden flex-wrap items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 sm:py-2 bg-surface-container-low/95 border-b border-outline-variant/60 text-[11.5px] sm:text-[12px] backdrop-blur-md shrink-0">
           <div class="flex flex-wrap items-center gap-2 min-w-0 flex-1">
             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-secondary/15 border border-secondary/35 text-secondary font-semibold text-[11px] shrink-0">
               <span class="material-symbols-outlined text-[14px]">smart_toy</span>
@@ -337,16 +344,16 @@
         </div>
 
         <!-- Scrollable Feed / Empty State -->
-        <main id="chat-scroll" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-          <!-- Welcome Empty State (Stitch Screen 2) -->
-          <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-4">
-            <div class="w-16 h-16 rounded-2xl overflow-hidden mb-5 shadow-[0_0_36px_rgba(254,200,3,0.18)]">
-              <img src="/icon.svg?v=2.1" alt="WMap Studio" class="w-16 h-16 block" />
+        <main id="chat-scroll" class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
+          <!-- Welcome Empty State -->
+          <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-2 sm:py-4">
+            <div class="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl overflow-hidden mt-2 sm:mt-0 mb-3 sm:mb-5 shadow-[0_0_36px_rgba(254,200,3,0.18)]">
+              <img src="/icon.svg?v=2.1" alt="WMap Studio" class="w-full h-full block" />
             </div>
-            <h1 class="text-[26px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-2">
+            <h1 class="text-[21px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-1.5 sm:mb-2">
               Como posso ajudar hoje?
             </h1>
-            <p id="welcome-subtitle" class="text-[14px] text-on-surface-variant text-center mb-8">
+            <p id="welcome-subtitle" class="text-[12.5px] sm:text-[14px] text-on-surface-variant text-center mb-5 sm:mb-8 px-2">
               Qwen4-35B-A3B · 100% BF16 Sem Perdas · Motor Rust + CUDA local
             </p>
 
@@ -398,7 +405,7 @@
         </main>
 
         <!-- Bottom Floating Composer -->
-        <div class="relative z-20 px-4 sm:px-6 pb-4 pt-2">
+        <div class="relative z-20 px-2.5 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5 sm:pt-2">
           <!-- Floating Slash Command Palette (/) -->
           <div id="slash-palette" class="hidden max-w-[840px] mx-auto mb-2 rounded-xl bg-surface-container/98 backdrop-blur-xl border border-primary/40 shadow-2xl overflow-hidden">
             <div class="px-3 py-1.5 bg-surface-container-low border-b border-outline-variant/50 flex items-center justify-between text-[11px] text-outline">
@@ -436,38 +443,38 @@
             </div>
 
             <!-- Auto-expanding Textarea -->
-            <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-48" placeholder="Envie uma mensagem, cole uma imagem (Ctrl+V) ou peça código... (Enter envia)"></textarea>
+            <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[15px] sm:text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-40 sm:max-h-48" placeholder="Envie uma mensagem, use /comandos ou @arquivos, cole uma imagem... (Enter envia)"></textarea>
 
             <!-- Action Row -->
-            <div class="flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-2">
-              <div class="flex items-center gap-1">
-                <button type="button" id="attach-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors" title="Anexar imagem (PNG/JPEG/WebP)">
+            <div class="flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-1.5 sm:gap-2">
+              <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
+                <button type="button" id="attach-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors shrink-0" title="Anexar imagem (PNG/JPEG/WebP)">
                   <span class="material-symbols-outlined text-[17px]">attach_file</span>
                   <span class="hidden sm:inline">Imagem</span>
                 </button>
-                <button type="button" id="composer-mention-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-mono transition-colors" title="Anexar arquivo ou pasta do workspace (@)">
+                <button type="button" id="composer-mention-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-mono transition-colors shrink-0" title="Anexar arquivo ou pasta do workspace (@)">
                   <span>@</span>
                 </button>
-                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
+                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors shrink-0" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
                   <span>/</span>
                 </button>
-                <button type="button" id="voice-btn" class="flex items-center gap-1 px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] transition-colors" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
+                <button type="button" id="voice-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] transition-colors shrink-0" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
                   <span class="material-symbols-outlined text-[17px]">mic</span>
                 </button>
-                <span class="w-px h-4 bg-outline-variant/60 mx-1"></span>
-                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11.5px] transition-all" title="Alternar raciocínio interno (<think>)">
+                <span class="w-px h-4 bg-outline-variant/60 mx-0.5 sm:mx-1 shrink-0"></span>
+                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Alternar raciocínio interno (<think>)">
                   <span class="material-symbols-outlined text-[14px]">psychology</span>
-                  <span>&lt;think&gt;</span>
+                  <span class="hidden xs:inline sm:inline">&lt;think&gt;</span>
                 </button>
-                <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2">16k · BF16</span>
+                <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2 truncate">16k · BF16</span>
               </div>
 
-              <div class="flex items-center gap-2">
-                <button type="button" id="stop-btn" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-lg bg-error-container/80 hover:bg-error-container border border-error/40 text-on-error-container text-[12.5px] font-semibold transition-colors">
+              <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button type="button" id="stop-btn" class="hidden items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-error-container/80 hover:bg-error-container border border-error/40 text-on-error-container text-[12px] sm:text-[12.5px] font-semibold transition-colors">
                   <span class="material-symbols-outlined text-[16px]">stop_circle</span>
                   <span>Parar</span>
                 </button>
-                <button type="submit" id="send-btn" class="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[13px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(254,200,3,0.18)]">
+                <button type="submit" id="send-btn" class="flex items-center gap-1 px-3 sm:px-4 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[12.5px] sm:text-[13px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(254,200,3,0.18)]">
                   <span>Enviar</span>
                   <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
                 </button>
@@ -477,8 +484,8 @@
         </div>
       </div>
 
-      <!-- 2.5. Antigravity Multi-Tab Side Pane (Navegador Interno · Terminal · Arquivos · Multi-Agente Swarm) -->
-      <aside id="studio-side-pane" class="hidden w-full sm:w-[460px] lg:w-[540px] shrink-0 h-full bg-surface-container-low/98 backdrop-blur-xl border-l border-outline-variant/70 flex flex-col overflow-hidden z-20">
+      <!-- 2.5. Antigravity Multi-Tab Side Pane (Full-Screen Sheet on Mobile/Tablet · Docked 500-540px on Desktop) -->
+      <aside id="studio-side-pane" class="hidden fixed inset-0 z-40 lg:static lg:inset-auto lg:z-20 lg:w-[500px] xl:w-[540px] shrink-0 h-full bg-surface-container-low/98 backdrop-blur-xl lg:border-l border-outline-variant/70 flex-col overflow-hidden">
         <!-- Side Pane Tab Bar -->
         <div class="flex items-center justify-between gap-1 px-2.5 py-2 border-b border-outline-variant/60 bg-surface-container/90 shrink-0">
           <div class="flex items-center gap-1 overflow-x-auto">
@@ -617,8 +624,8 @@
         </div>
       </aside>
 
-      <!-- 3. Right-Side Parameters & Live Telemetry Drawer (320px, Stitch Screen 2) -->
-      <aside id="right-drawer" class="hidden w-80 shrink-0 h-full bg-surface-container-low/95 backdrop-blur-xl border-l border-outline-variant/60 flex flex-col justify-between p-4 overflow-y-auto z-20">
+      <!-- 3. Right-Side Parameters & Live Telemetry Drawer (Slide-Over Sheet on Mobile · Docked 320px on Desktop) -->
+      <aside id="right-drawer" class="hidden fixed inset-y-0 right-0 z-40 w-[min(20rem,90vw)] shadow-2xl lg:static lg:inset-auto lg:z-20 lg:w-80 lg:shadow-none shrink-0 h-full bg-surface-container-low/98 backdrop-blur-xl border-l border-outline-variant/70 flex-col justify-between p-4 overflow-y-auto">
         <div class="flex flex-col gap-5">
           <div class="flex items-center justify-between pb-3 border-b border-outline-variant/50">
             <div class="flex items-center gap-2">
@@ -1859,26 +1866,65 @@
     }
     composerThinkBtn.addEventListener('click', () => setThink(!thinkEnabled));
 
-    // ---------- Sidebar & Right Drawer ----------
-    collapseSidebarBtn.addEventListener('click', () => {
+    // ---------- Sidebar (Desktop Collapse + Mobile Drawer) & Right Drawer ----------
+    const mobileMenuBtn = document.getElementById('mobile-menu-btn');
+    const mobileSidebarBackdrop = document.getElementById('mobile-sidebar-backdrop');
+    const isMobileView = () => window.innerWidth < 768;
+
+    function openMobileSidebar() {
+      sidebar.classList.remove('hidden');
+      sidebar.classList.add('flex');
+      if (mobileSidebarBackdrop) mobileSidebarBackdrop.classList.remove('hidden');
+    }
+    function closeMobileSidebar() {
+      if (!isMobileView()) return;
       sidebar.classList.add('hidden');
-      expandSidebarBtn.classList.remove('hidden');
+      sidebar.classList.remove('flex');
+      if (mobileSidebarBackdrop) mobileSidebarBackdrop.classList.add('hidden');
+    }
+
+    if (mobileMenuBtn) {
+      mobileMenuBtn.addEventListener('click', openMobileSidebar);
+    }
+    if (mobileSidebarBackdrop) {
+      mobileSidebarBackdrop.addEventListener('click', closeMobileSidebar);
+    }
+
+    collapseSidebarBtn.addEventListener('click', () => {
+      if (isMobileView()) {
+        closeMobileSidebar();
+      } else {
+        sidebar.classList.add('hidden');
+        sidebar.classList.remove('md:flex');
+        expandSidebarBtn.classList.remove('hidden');
+      }
     });
     expandSidebarBtn.addEventListener('click', () => {
       sidebar.classList.remove('hidden');
+      sidebar.classList.add('md:flex');
       expandSidebarBtn.classList.add('hidden');
+    });
+
+    // Fecha drawer mobile automaticamente ao clicar em qualquer ação da sidebar
+    sidebar.addEventListener('click', (e) => {
+      if (!isMobileView()) return;
+      if (e.target.closest('button') && !e.target.closest('#collapse-sidebar-btn')) {
+        closeMobileSidebar();
+      }
     });
 
     function setDrawer(open) {
       if (open) {
         rightDrawer.classList.remove('hidden');
-        toggleDrawerBtn.classList.add('bg-primary-container/20', 'border-primary/40', 'text-primary');
-        toggleDrawerBtn.classList.remove('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        rightDrawer.classList.add('flex');
+        toggleDrawerBtn.classList.add('bg-primary/15', 'border-primary/45', 'text-primary');
+        toggleDrawerBtn.classList.remove('bg-surface-container', 'border-outline-variant/75', 'text-on-surface-variant');
         pollTelemetry();
       } else {
         rightDrawer.classList.add('hidden');
-        toggleDrawerBtn.classList.remove('bg-primary-container/20', 'border-primary/40', 'text-primary');
-        toggleDrawerBtn.classList.add('bg-surface-container-low/80', 'border-outline-variant/60', 'text-on-surface-variant');
+        rightDrawer.classList.remove('flex');
+        toggleDrawerBtn.classList.remove('bg-primary/15', 'border-primary/45', 'text-primary');
+        toggleDrawerBtn.classList.add('bg-surface-container', 'border-outline-variant/75', 'text-on-surface-variant');
       }
     }
     toggleDrawerBtn.addEventListener('click', () => setDrawer(rightDrawer.classList.contains('hidden')));
