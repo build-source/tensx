@@ -812,6 +812,437 @@ pub fn build_active_rules_prompt() -> String {
 }
 
 // ============================================================================
+// 2B. Skills Descobertas em SKILL.md (Global · Projeto · Conversa)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DiscoveredSkill {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    pub trigger: String,
+    pub scope: String,
+    pub source_path: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkillTemplate {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub trigger: String,
+    pub category: String,
+    pub content: String,
+}
+
+pub fn default_global_skills_dir() -> PathBuf {
+    config_file_path("skills")
+}
+
+fn sanitize_skill_slug(raw: &str) -> String {
+    let mut out = String::new();
+    let mut prev_sep = false;
+    for ch in raw.trim().to_ascii_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_sep = false;
+        } else if (ch == '-' || ch == '_' || ch == ' ') && !out.is_empty() && !prev_sep {
+            out.push('-');
+            prev_sep = true;
+        }
+        if out.len() >= 64 {
+            break;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+pub fn parse_skill_md(raw: &str, fallback_id: &str) -> (String, String, String, String) {
+    let trimmed = raw.trim();
+    let mut name = fallback_id.to_string();
+    let mut description = String::new();
+    let mut trigger = String::new();
+    let mut body = trimmed.to_string();
+
+    let norm = trimmed.replace("\r\n", "\n");
+    if let Some(after_open) = norm.strip_prefix("---\n") {
+        if let Some(end_idx) = after_open.find("\n---") {
+            let fm = &after_open[..end_idx];
+            let rest = &after_open[end_idx + 4..];
+            body = rest.trim().to_string();
+            for line in fm.lines() {
+                if let Some((k, v)) = line.split_once(':') {
+                    let key = k.trim().to_ascii_lowercase();
+                    let val = v.trim().trim_matches('"').trim_matches('\'').trim().to_string();
+                    match key.as_str() {
+                        "name" if !val.is_empty() => name = val,
+                        "description" => description = val,
+                        "trigger" => {
+                            if !val.is_empty() {
+                                trigger = if val.starts_with('/') {
+                                    val
+                                } else {
+                                    format!("/{}", val)
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    (name, description, trigger, body)
+}
+
+fn scan_skills_dir(dir: &Path, scope: &str) -> Vec<DiscoveredSkill> {
+    let mut out = Vec::new();
+    if !dir.is_dir() {
+        return out;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let skill_file = p.join("SKILL.md");
+            if skill_file.is_file() {
+                if let Ok(raw) = fs::read_to_string(&skill_file) {
+                    let folder_name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let slug = sanitize_skill_slug(&folder_name);
+                    if is_valid_slug(&slug) {
+                        let (name, description, trigger, content) = parse_skill_md(&raw, &slug);
+                        if !content.is_empty() {
+                            out.push(DiscoveredSkill {
+                                id: slug,
+                                name,
+                                description,
+                                content,
+                                trigger,
+                                scope: scope.to_string(),
+                                source_path: skill_file.to_string_lossy().to_string(),
+                                enabled: true,
+                            });
+                        }
+                    }
+                }
+            }
+        } else if p.is_file()
+            && p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                let stem = p
+                    .file_stem()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let slug = sanitize_skill_slug(&stem);
+                if is_valid_slug(&slug) {
+                    let (name, description, trigger, content) = parse_skill_md(&raw, &slug);
+                    if !content.is_empty() {
+                        out.push(DiscoveredSkill {
+                            id: slug,
+                            name,
+                            description,
+                            content,
+                            trigger,
+                            scope: scope.to_string(),
+                            source_path: p.to_string_lossy().to_string(),
+                            enabled: true,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn list_all_skills_with_paths(
+    rules_path: &Path,
+    global_skills_dir: &Path,
+    cwd: Option<&str>,
+) -> Vec<DiscoveredSkill> {
+    let mut by_id: std::collections::HashMap<String, DiscoveredSkill> =
+        std::collections::HashMap::new();
+
+    // 1. Skills globais legadas em rules.json (menor prioridade)
+    if let Ok((_, entries)) = list_rules_at(rules_path) {
+        for e in entries {
+            if e.kind == "skill" && e.enabled && !e.content.trim().is_empty() {
+                by_id.insert(
+                    e.id.clone(),
+                    DiscoveredSkill {
+                        id: e.id,
+                        name: e.name,
+                        description: e.description,
+                        content: e.content,
+                        trigger: e.trigger,
+                        scope: "global".to_string(),
+                        source_path: rules_path.to_string_lossy().to_string(),
+                        enabled: e.enabled,
+                    },
+                );
+            }
+        }
+    }
+
+    // 2. Global ~/.config/wmap/skills/*/SKILL.md
+    for s in scan_skills_dir(global_skills_dir, "global") {
+        by_id.insert(s.id.clone(), s);
+    }
+
+    // 3. Do Projeto (.claude/skills -> .agents/skills -> .wmap/skills, maior prioridade)
+    if let Some(raw_cwd) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let root = PathBuf::from(raw_cwd);
+        if root.is_dir() {
+            for rel in [
+                root.join(".claude").join("skills"),
+                root.join(".agents").join("skills"),
+                root.join(".wmap").join("skills"),
+            ] {
+                for s in scan_skills_dir(&rel, "project") {
+                    by_id.insert(s.id.clone(), s);
+                }
+            }
+        }
+    }
+
+    let mut list: Vec<DiscoveredSkill> = by_id.into_values().collect();
+    list.sort_by(|a, b| {
+        let sa = if a.scope == "project" { 0 } else { 1 };
+        let sb = if b.scope == "project" { 0 } else { 1 };
+        sa.cmp(&sb)
+            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+    });
+    list
+}
+
+pub fn list_all_skills(cwd: Option<&str>) -> Vec<DiscoveredSkill> {
+    list_all_skills_with_paths(&default_rules_path(), &default_global_skills_dir(), cwd)
+}
+
+pub fn save_skill_md_at(
+    global_skills_dir: &Path,
+    scope: &str,
+    cwd: Option<&str>,
+    id: &str,
+    name: &str,
+    description: &str,
+    trigger: &str,
+    content: &str,
+) -> Result<DiscoveredSkill> {
+    let scope_norm = scope.trim().to_ascii_lowercase();
+    let slug = sanitize_skill_slug(if id.trim().is_empty() { name } else { id });
+    if !is_valid_slug(&slug) {
+        bail!("ID de skill inválido '{}': use letras, dígitos, '-' ou '_'.", id);
+    }
+    let clean_name = if name.trim().is_empty() {
+        slug.clone()
+    } else {
+        name.trim().to_string()
+    };
+    let clean_desc = description.trim().to_string();
+    let clean_trigger = {
+        let t = trigger.trim();
+        if t.is_empty() {
+            String::new()
+        } else if t.starts_with('/') {
+            t.to_string()
+        } else {
+            format!("/{}", t)
+        }
+    };
+    let clean_content = content.trim().to_string();
+    if clean_content.is_empty() {
+        bail!("O conteúdo da skill não pode ficar vazio.");
+    }
+
+    let (base_dir, final_scope) = if scope_norm == "project" {
+        let raw_cwd = cwd
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("Selecione um projeto/pasta antes de salvar skill de projeto."))?;
+        let root = PathBuf::from(raw_cwd);
+        if !root.is_dir() {
+            bail!("Pasta do projeto inexistente: '{}'", raw_cwd);
+        }
+        (root.join(".wmap").join("skills"), "project")
+    } else {
+        (global_skills_dir.to_path_buf(), "global")
+    };
+
+    let skill_dir = base_dir.join(&slug);
+    fs::create_dir_all(&skill_dir)
+        .with_context(|| format!("Falha ao criar diretório da skill '{}'", skill_dir.display()))?;
+    let skill_file = skill_dir.join("SKILL.md");
+
+    let mut md = String::from("---\n");
+    md.push_str(&format!("name: \"{}\"\n", clean_name.replace('"', "'")));
+    if !clean_desc.is_empty() {
+        md.push_str(&format!("description: \"{}\"\n", clean_desc.replace('"', "'")));
+    }
+    if !clean_trigger.is_empty() {
+        md.push_str(&format!("trigger: \"{}\"\n", clean_trigger.replace('"', "'")));
+    }
+    md.push_str("---\n\n");
+    md.push_str(&clean_content);
+    md.push('\n');
+
+    atomic_write_string(&skill_file, &md)?;
+
+    Ok(DiscoveredSkill {
+        id: slug,
+        name: clean_name,
+        description: clean_desc,
+        content: clean_content,
+        trigger: clean_trigger,
+        scope: final_scope.to_string(),
+        source_path: skill_file.to_string_lossy().to_string(),
+        enabled: true,
+    })
+}
+
+pub fn save_skill_md(
+    scope: &str,
+    cwd: Option<&str>,
+    id: &str,
+    name: &str,
+    description: &str,
+    trigger: &str,
+    content: &str,
+) -> Result<DiscoveredSkill> {
+    save_skill_md_at(
+        &default_global_skills_dir(),
+        scope,
+        cwd,
+        id,
+        name,
+        description,
+        trigger,
+        content,
+    )
+}
+
+pub fn delete_skill_by_id_at(
+    rules_path: &Path,
+    global_skills_dir: &Path,
+    scope: &str,
+    cwd: Option<&str>,
+    id: &str,
+) -> Result<bool> {
+    let slug = sanitize_skill_slug(id);
+    if !is_valid_slug(&slug) {
+        bail!("ID de skill inválido: '{}'", id);
+    }
+    let mut removed = false;
+    let scope_norm = scope.trim().to_ascii_lowercase();
+    if scope_norm == "project" {
+        if let Some(raw_cwd) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            let p = PathBuf::from(raw_cwd).join(".wmap").join("skills").join(&slug);
+            if p.is_dir() {
+                fs::remove_dir_all(&p)?;
+                removed = true;
+            }
+            let p_file = PathBuf::from(raw_cwd)
+                .join(".wmap")
+                .join("skills")
+                .join(format!("{}.md", slug));
+            if p_file.is_file() {
+                fs::remove_file(&p_file)?;
+                removed = true;
+            }
+        }
+    } else {
+        let g = global_skills_dir.join(&slug);
+        if g.is_dir() {
+            fs::remove_dir_all(&g)?;
+            removed = true;
+        }
+        let g_file = global_skills_dir.join(format!("{}.md", slug));
+        if g_file.is_file() {
+            fs::remove_file(&g_file)?;
+            removed = true;
+        }
+        if delete_rule_at(rules_path, &slug).is_ok() {
+            removed = true;
+        }
+    }
+    Ok(removed)
+}
+
+pub fn delete_skill_by_id(scope: &str, cwd: Option<&str>, id: &str) -> Result<bool> {
+    delete_skill_by_id_at(
+        &default_rules_path(),
+        &default_global_skills_dir(),
+        scope,
+        cwd,
+        id,
+    )
+}
+
+pub fn curated_skill_templates() -> Vec<SkillTemplate> {
+    vec![
+        SkillTemplate {
+            id: "rust-systems".into(),
+            name: "Engenheiro Rust & Performance".into(),
+            description: "Foco em Rust idiomático, zero-copy, async seguro e testes unitários completos.".into(),
+            trigger: "/rust".into(),
+            category: "Código".into(),
+            content: "## Diretrizes Rust & Performance\n- Priorize ownership limpo, zero-copy e tipagem forte; evite `unwrap()` fora de testes.\n- Extraia helpers compartilhados em vez de duplicar lógica.\n- Sempre valide mudanças compilando e rodando `cargo test`.".into(),
+        },
+        SkillTemplate {
+            id: "code-review-pro".into(),
+            name: "Code Review Rigoroso".into(),
+            description: "Checklist de auditoria para bugs, segurança, edge cases e regressões.".into(),
+            trigger: "/code-review".into(),
+            category: "Qualidade".into(),
+            content: "## Code Review Rigoroso\n1. Verifique edge cases (nulos, vazios, concorrência, limites).\n2. Procure vulnerabilidades (injeção, traversal de caminho, XSS).\n3. Liste achados por severidade (Crítico / Alto / Médio) com sugestão objetiva de correção.".into(),
+        },
+        SkillTemplate {
+            id: "sql-api-architect".into(),
+            name: "Arquiteto SQL & APIs".into(),
+            description: "Modelagem relacional, índices, migrações idempotentes e contratos REST claros.".into(),
+            trigger: "/api-sql".into(),
+            category: "Backend".into(),
+            content: "## Arquitetura SQL & APIs\n- Garanta migrações idempotentes, índices adequados e queries parametrizadas.\n- Valide entrada na borda da API e retorne códigos HTTP e JSON consistentes.\n- Preserve retrocompatibilidade de payloads existentes.".into(),
+        },
+        SkillTemplate {
+            id: "ui-tailwind-pro".into(),
+            name: "UI/UX Tailwind & Responsivo".into(),
+            description: "Interfaces responsivas mobile-first sem overflow horizontal e acessíveis.".into(),
+            trigger: "/ui-pro".into(),
+            category: "Frontend".into(),
+            content: "## UI/UX & Responsividade\n- Garanta 0px de overflow horizontal em mobile (390px) e desktop usando `min-w-0`, `truncate` e grids adaptáveis.\n- Mantenha hierarquia visual clara, feedback de loading/erro e atalhos intuitivos.".into(),
+        },
+        SkillTemplate {
+            id: "systematic-debug".into(),
+            name: "Debug Sistemático".into(),
+            description: "Diagnóstico baseado em evidências e causa raiz antes de aplicar correções.".into(),
+            trigger: "/debug".into(),
+            category: "Qualidade".into(),
+            content: "## Debug Sistemático\n1. Reproduza o erro e leia os logs/stacktrace completos antes de editar.\n2. Formule hipótese testável da causa raiz — evite remendos no sintoma.\n3. Corrija e adicione um teste de regressão que garanta que não voltará a falhar.".into(),
+        },
+        SkillTemplate {
+            id: "technical-writer".into(),
+            name: "Documentação & Specs".into(),
+            description: "Especificações técnicas, READMEs e guias objetivos em Português ou Inglês.".into(),
+            trigger: "/docs".into(),
+            category: "Docs".into(),
+            content: "## Documentação Técnica\n- Escreva de forma clara e acionável: pré-requisitos, comandos reais testados e exemplos completos.\n- Use tabelas, listas e diagramas Mermaid quando esclarecerem o fluxo.".into(),
+        },
+    ]
+}
+
+// ============================================================================
 // 3. File Edit Checkpoints / 1-Click Undo (~/.local/share/wmap/checkpoints.json)
 // ============================================================================
 
@@ -3474,5 +3905,69 @@ mod tests {
 
         assert!(delete_workflow_at(&wf_path, "ci_check").unwrap());
         assert!(list_workflows_at(&wf_path, Some(&cwd)).is_empty());
+    }
+
+    #[test]
+    fn test_skills_md_discovery_priority_save_and_delete() {
+        let tmp = TempDir::new("skills_md");
+        let rules_path = tmp.path.join("rules.json");
+        let global_skills = tmp.path.join("global_skills");
+        let proj = tmp.path.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+
+        let g_saved = save_skill_md_at(
+            &global_skills,
+            "global",
+            None,
+            "rust-pro",
+            "Rust Global",
+            "Guia global",
+            "rust",
+            "Use zero-copy sempre.",
+        )
+        .expect("save global skill");
+        assert_eq!(g_saved.id, "rust-pro");
+        assert_eq!(g_saved.scope, "global");
+        assert_eq!(g_saved.trigger, "/rust");
+
+        // Skill de projeto com o mesmo ID deve sobrescrever a global quando o projeto está aberto
+        let p_saved = save_skill_md_at(
+            &global_skills,
+            "project",
+            Some(&proj.to_string_lossy()),
+            "rust-pro",
+            "Rust do Projeto",
+            "Override local",
+            "/rust-local",
+            "No projeto use async tokio.",
+        )
+        .expect("save project skill");
+        assert_eq!(p_saved.scope, "project");
+        assert_eq!(p_saved.trigger, "/rust-local");
+
+        let only_global = list_all_skills_with_paths(&rules_path, &global_skills, None);
+        assert_eq!(only_global.len(), 1);
+        assert_eq!(only_global[0].name, "Rust Global");
+
+        let with_proj =
+            list_all_skills_with_paths(&rules_path, &global_skills, Some(&proj.to_string_lossy()));
+        assert_eq!(with_proj.len(), 1);
+        assert_eq!(with_proj[0].name, "Rust do Projeto");
+        assert_eq!(with_proj[0].scope, "project");
+
+        assert!(delete_skill_by_id_at(
+            &rules_path,
+            &global_skills,
+            "project",
+            Some(&proj.to_string_lossy()),
+            "rust-pro",
+        )
+        .unwrap());
+        let after_proj_del =
+            list_all_skills_with_paths(&rules_path, &global_skills, Some(&proj.to_string_lossy()));
+        assert_eq!(after_proj_del.len(), 1);
+        assert_eq!(after_proj_del[0].scope, "global");
+
+        assert!(curated_skill_templates().len() >= 6);
     }
 }

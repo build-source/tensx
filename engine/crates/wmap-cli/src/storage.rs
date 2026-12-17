@@ -94,6 +94,10 @@ pub struct ConversationSummary {
     pub tags: Vec<String>,
     #[serde(default)]
     pub folder: String,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub active_skills: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,6 +115,10 @@ pub struct ConversationDetail {
     pub tags: Vec<String>,
     #[serde(default)]
     pub folder: String,
+    #[serde(default)]
+    pub system_prompt: String,
+    #[serde(default)]
+    pub active_skills: Vec<String>,
     pub messages: Vec<StoredMessage>,
 }
 
@@ -121,6 +129,8 @@ pub struct ConversationMetaUpdate {
     pub starred: Option<bool>,
     pub tags: Option<Vec<String>>,
     pub folder: Option<String>,
+    pub system_prompt: Option<String>,
+    pub active_skills: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,6 +189,10 @@ pub struct UpsertConversationInput {
     pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub folder: Option<String>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub active_skills: Option<Vec<String>>,
     #[serde(default)]
     pub messages: Vec<UpsertMessageInput>,
 }
@@ -445,7 +459,7 @@ impl StudioDb {
             }
         }
 
-        let migrations: [(&str, &str); 4] = [
+        let migrations: [(&str, &str); 6] = [
             (
                 "pinned",
                 "ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
@@ -461,6 +475,14 @@ impl StudioDb {
             (
                 "folder",
                 "ALTER TABLE conversations ADD COLUMN folder TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "system_prompt",
+                "ALTER TABLE conversations ADD COLUMN system_prompt TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "active_skills_json",
+                "ALTER TABLE conversations ADD COLUMN active_skills_json TEXT NOT NULL DEFAULT '[]'",
             ),
         ];
 
@@ -534,7 +556,9 @@ impl StudioDb {
                 pinned INTEGER NOT NULL DEFAULT 0,
                 starred INTEGER NOT NULL DEFAULT 0,
                 tags_json TEXT NOT NULL DEFAULT '[]',
-                folder TEXT NOT NULL DEFAULT ''
+                folder TEXT NOT NULL DEFAULT '',
+                system_prompt TEXT NOT NULL DEFAULT '',
+                active_skills_json TEXT NOT NULL DEFAULT '[]'
             );
             CREATE INDEX IF NOT EXISTS idx_conversations_updated
                 ON conversations(updated_at DESC);
@@ -626,12 +650,13 @@ impl StudioDb {
         let mut stmt = conn.prepare(
             "SELECT c.id, c.title, c.model, c.created_at, c.updated_at,
                     (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS msg_cnt,
-                    c.pinned, c.starred, c.tags_json, c.folder
+                    c.pinned, c.starred, c.tags_json, c.folder, c.system_prompt, c.active_skills_json
              FROM conversations c
              ORDER BY c.pinned DESC, c.updated_at DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             let tags_json: String = r.get(8)?;
+            let skills_json: String = r.get(11)?;
             Ok(ConversationSummary {
                 id: r.get(0)?,
                 title: r.get(1)?,
@@ -643,6 +668,8 @@ impl StudioDb {
                 starred: r.get::<_, i64>(7)? != 0,
                 tags: parse_tags_json(&tags_json),
                 folder: r.get(9)?,
+                system_prompt: r.get(10)?,
+                active_skills: parse_tags_json(&skills_json),
             })
         })?;
         let mut out = Vec::new();
@@ -653,9 +680,9 @@ impl StudioDb {
     }
 
     fn load_conversation_locked(conn: &Connection, id: &str) -> Result<Option<ConversationDetail>> {
-        let header: Option<(String, String, String, i64, i64, i64, i64, String, String)> = conn
+        let header: Option<(String, String, String, i64, i64, i64, i64, String, String, String, String)> = conn
             .query_row(
-                "SELECT id, title, model, created_at, updated_at, pinned, starred, tags_json, folder
+                "SELECT id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, active_skills_json
                  FROM conversations WHERE id = ?1",
                 params![id],
                 |r| {
@@ -669,11 +696,13 @@ impl StudioDb {
                         r.get(6)?,
                         r.get(7)?,
                         r.get(8)?,
+                        r.get(9)?,
+                        r.get(10)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, title, model, created_at, updated_at, pinned, starred, tags_json, folder)) =
+        let Some((id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, skills_json)) =
             header
         else {
             return Ok(None);
@@ -744,6 +773,8 @@ impl StudioDb {
             starred: starred != 0,
             tags: parse_tags_json(&tags_json),
             folder,
+            system_prompt,
+            active_skills: parse_tags_json(&skills_json),
             messages,
         }))
     }
@@ -762,17 +793,17 @@ impl StudioDb {
         let tx = conn.transaction()?;
 
         let now = now_ms();
-        let existing_row: Option<(i64, i64, i64, String, String)> = tx
+        let existing_row: Option<(i64, i64, i64, String, String, String, String)> = tx
             .query_row(
-                "SELECT created_at, pinned, starred, tags_json, folder FROM conversations WHERE id = ?1",
+                "SELECT created_at, pinned, starred, tags_json, folder, system_prompt, active_skills_json FROM conversations WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
             .optional()?;
-        let (existing_created, existing_pinned, existing_starred, existing_tags_json, existing_folder) =
+        let (existing_created, existing_pinned, existing_starred, existing_tags_json, existing_folder, existing_system_prompt, existing_skills_json) =
             match existing_row {
-                Some((c, p, s, t, f)) => (Some(c), p, s, t, f),
-                None => (None, 0i64, 0i64, "[]".to_string(), String::new()),
+                Some((c, p, s, t, f, sp, sk)) => (Some(c), p, s, t, f, sp, sk),
+                None => (None, 0i64, 0i64, "[]".to_string(), String::new(), String::new(), "[]".to_string()),
             };
         let created_at = existing_created.or(input.created_at).unwrap_or(now);
         let updated_at = input.updated_at.unwrap_or(now);
@@ -797,10 +828,18 @@ impl StudioDb {
             Some(f) => f.trim().to_string(),
             None => existing_folder,
         };
+        let system_prompt = match input.system_prompt {
+            Some(sp) => sp.trim().to_string(),
+            None => existing_system_prompt,
+        };
+        let active_skills_json = match input.active_skills {
+            Some(sk) => serde_json::to_string(&normalize_tags(sk))?,
+            None => existing_skills_json,
+        };
 
         tx.execute(
-            "INSERT INTO conversations (id, title, model, created_at, updated_at, pinned, starred, tags_json, folder)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            "INSERT INTO conversations (id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, active_skills_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 model = excluded.model,
@@ -808,7 +847,9 @@ impl StudioDb {
                 pinned = excluded.pinned,
                 starred = excluded.starred,
                 tags_json = excluded.tags_json,
-                folder = excluded.folder",
+                folder = excluded.folder,
+                system_prompt = excluded.system_prompt,
+                active_skills_json = excluded.active_skills_json",
             params![
                 id,
                 &title,
@@ -818,7 +859,9 @@ impl StudioDb {
                 pinned,
                 starred,
                 &tags_json,
-                &folder
+                &folder,
+                &system_prompt,
+                &active_skills_json
             ],
         )?;
 
@@ -938,16 +981,16 @@ impl StudioDb {
         patch: ConversationMetaUpdate,
     ) -> std::result::Result<bool, String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let existing: Option<(String, i64, i64, String, String)> = conn
+        let existing: Option<(String, i64, i64, String, String, String, String)> = conn
             .query_row(
-                "SELECT title, pinned, starred, tags_json, folder FROM conversations WHERE id = ?1",
+                "SELECT title, pinned, starred, tags_json, folder, system_prompt, active_skills_json FROM conversations WHERE id = ?1",
                 params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
             .optional()
             .map_err(|e| format!("Falha ao buscar metadados da conversa: {}", e))?;
 
-        let Some((mut title, mut pinned, mut starred, mut tags_json, mut folder)) = existing else {
+        let Some((mut title, mut pinned, mut starred, mut tags_json, mut folder, mut system_prompt, mut active_skills_json)) = existing else {
             return Ok(false);
         };
 
@@ -972,13 +1015,20 @@ impl StudioDb {
         if let Some(f) = patch.folder {
             folder = f.trim().to_string();
         }
+        if let Some(sp) = patch.system_prompt {
+            system_prompt = sp.trim().to_string();
+        }
+        if let Some(sk) = patch.active_skills {
+            active_skills_json = serde_json::to_string(&normalize_tags(sk))
+                .map_err(|e| format!("Falha ao serializar skills da conversa: {}", e))?;
+        }
 
         let rows = conn
             .execute(
                 "UPDATE conversations
-                 SET title = ?1, pinned = ?2, starred = ?3, tags_json = ?4, folder = ?5
-                 WHERE id = ?6",
-                params![&title, pinned, starred, &tags_json, &folder, id],
+                 SET title = ?1, pinned = ?2, starred = ?3, tags_json = ?4, folder = ?5, system_prompt = ?6, active_skills_json = ?7
+                 WHERE id = ?8",
+                params![&title, pinned, starred, &tags_json, &folder, &system_prompt, &active_skills_json, id],
             )
             .map_err(|e| format!("Falha ao atualizar metadados da conversa: {}", e))?;
 
@@ -1322,6 +1372,8 @@ mod tests {
             starred: None,
             tags: None,
             folder: None,
+            system_prompt: None,
+            active_skills: None,
             messages: vec![UpsertMessageInput {
                 role: "user".to_string(),
                 content: content.to_string(),
@@ -1353,6 +1405,8 @@ mod tests {
                     starred: None,
                     tags: None,
                     folder: None,
+                    system_prompt: None,
+                    active_skills: None,
                     messages: vec![
                         UpsertMessageInput {
                             role: "user".to_string(),
@@ -1407,6 +1461,8 @@ mod tests {
                     starred: None,
                     tags: None,
                     folder: None,
+                    system_prompt: None,
+                    active_skills: None,
                     messages: vec![
                         UpsertMessageInput {
                             role: "user".to_string(),
@@ -1561,10 +1617,15 @@ mod tests {
                         "   ".to_string(),
                     ]),
                     folder: Some("  Engine  ".to_string()),
+                    system_prompt: Some("  Seja um engenheiro Rust conciso.  ".to_string()),
+                    active_skills: Some(vec!["rust-systems".to_string(), "rust-systems".to_string()]),
                 },
             )
             .expect("update meta");
         assert!(updated);
+        let detail_a = db.get_conversation("conv_a").expect("get conv_a").expect("exists");
+        assert_eq!(detail_a.system_prompt, "Seja um engenheiro Rust conciso.");
+        assert_eq!(detail_a.active_skills, vec!["rust-systems".to_string()]);
 
         // ID inexistente retorna Ok(false)
         let missing = db
@@ -1606,6 +1667,8 @@ mod tests {
         assert!(preserved.starred);
         assert_eq!(preserved.tags, vec!["Rust".to_string(), "CUDA".to_string()]);
         assert_eq!(preserved.folder, "Engine");
+        assert_eq!(preserved.system_prompt, "Seja um engenheiro Rust conciso.");
+        assert_eq!(preserved.active_skills, vec!["rust-systems".to_string()]);
 
         // Desafixar conv_a retorna à ordem cronológica (updated_at DESC)
         assert!(db
@@ -1640,6 +1703,8 @@ mod tests {
                 starred: Some(true),
                 tags: Some(vec!["gpu".to_string()]),
                 folder: Some("Kernels".to_string()),
+                system_prompt: None,
+                active_skills: None,
                 messages: vec![
                     UpsertMessageInput {
                         role: "user".to_string(),
@@ -1747,6 +1812,8 @@ mod tests {
                 starred: Some(true),
                 tags: Some(vec!["cuda".to_string(), "fp8".to_string()]),
                 folder: Some("Pesquisa".to_string()),
+                system_prompt: None,
+                active_skills: None,
                 messages: vec![
                     UpsertMessageInput {
                         role: "user".to_string(),

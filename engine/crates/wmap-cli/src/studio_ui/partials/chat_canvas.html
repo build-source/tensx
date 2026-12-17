@@ -134,7 +134,7 @@
           <!-- Welcome Empty State -->
           <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-2 sm:py-4">
             <div class="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border border-primary/25 bg-black mt-2 sm:mt-0 mb-3 sm:mb-5 shadow-[0_0_40px_rgba(254,200,3,0.22)]">
-              <img src="/icon-512.png?v=2.3.0" alt="WMap Studio" class="w-full h-full object-cover block" />
+              <img src="/icon-512.png?v=2.4.0" alt="WMap Studio" class="w-full h-full object-cover block" />
             </div>
             <h1 class="text-[21px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-1.5 sm:mb-2">
               Como posso ajudar hoje?
@@ -247,6 +247,20 @@
             <!-- Attached Documents & Audio Chips Bar -->
             <div id="doc-chips-bar" class="hidden flex flex-wrap items-center gap-1.5 px-3 pt-2"></div>
 
+            <!-- Context Window Usage Meter -->
+            <div id="context-meter-bar" class="hidden items-center justify-between gap-2 px-1 pb-1.5 border-b border-outline-variant/35 text-[11px] min-w-0">
+              <span class="inline-flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-[13px] text-outline shrink-0">data_usage</span>
+                <span id="context-meter-text" class="font-mono text-outline truncate">0 / 16k tok (0%)</span>
+              </span>
+              <div class="flex items-center gap-2 shrink-0">
+                <div class="w-16 sm:w-24 h-1.5 rounded-full bg-surface-container-lowest overflow-hidden border border-outline-variant/40">
+                  <div id="context-meter-fill" class="h-full rounded-full bg-tertiary transition-all duration-200" style="width:0%"></div>
+                </div>
+                <button type="button" id="context-meter-compact-btn" class="hidden px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40 text-primary font-mono text-[10px] hover:bg-primary/25 transition-colors shrink-0" title="Compactar conversa para liberar janela de contexto">Compactar</button>
+              </div>
+            </div>
+
             <!-- Auto-expanding Textarea -->
             <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[15px] sm:text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-40 sm:max-h-48" placeholder="Envie uma mensagem, use /comandos ou @arquivos, cole uma imagem... (Enter envia)"></textarea>
 
@@ -274,6 +288,15 @@
                 <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Alternar raciocínio interno (<think>)">
                   <span class="material-symbols-outlined text-[14px]">psychology</span>
                   <span class="hidden xs:inline sm:inline">&lt;think&gt;</span>
+                </button>
+                <button type="button" id="composer-web-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Acesso à Internet no Chat (pesquisa web em tempo real + leitura de links)">
+                  <span class="material-symbols-outlined text-[14px]">language</span>
+                  <span class="hidden sm:inline">Web</span>
+                </button>
+                <button type="button" id="composer-skills-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Ativar/desativar Skills nesta conversa (/skills)">
+                  <span class="material-symbols-outlined text-[14px]">auto_fix_high</span>
+                  <span class="hidden sm:inline">Skills</span>
+                  <span id="composer-skills-badge" class="hidden px-1 rounded bg-primary/25 text-primary text-[10px]">0</span>
                 </button>
                 <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2 truncate">16k · BF16</span>
               </div>

@@ -14,6 +14,27 @@
     }
     composerThinkBtn.addEventListener('click', () => setThink(!thinkEnabled));
 
+    // ---------- Web Search Toggle Sync ----------
+    function setWebSearch(val, notify = false) {
+      webSearchEnabled = !!val;
+      try { localStorage.setItem(WEB_SEARCH_KEY, webSearchEnabled ? '1' : '0'); } catch {}
+      if (!composerWebBtn) return;
+      if (webSearchEnabled) {
+        composerWebBtn.classList.add('bg-primary/15', 'border-primary/40', 'text-primary');
+        composerWebBtn.classList.remove('bg-surface-container-low/80', 'bg-surface-container-low', 'border-outline-variant/60', 'text-on-surface-variant');
+      } else {
+        composerWebBtn.classList.remove('bg-primary/15', 'border-primary/40', 'text-primary');
+        composerWebBtn.classList.add('bg-surface-container-low', 'border-outline-variant/60', 'text-on-surface-variant');
+      }
+      if (notify && typeof showToast === 'function') {
+        showToast(webSearchEnabled ? 'Acesso à internet ativado no Chat.' : 'Acesso à internet desativado no Chat.');
+      }
+    }
+    if (composerWebBtn) {
+      setWebSearch(webSearchEnabled, false);
+      composerWebBtn.addEventListener('click', () => setWebSearch(!webSearchEnabled, true));
+    }
+
     // ---------- Sidebar (Desktop Collapse + Mobile Drawer) & Right Drawer ----------
     const mobileMenuBtn = document.getElementById('mobile-menu-btn');
     const mobileSidebarBackdrop = document.getElementById('mobile-sidebar-backdrop');

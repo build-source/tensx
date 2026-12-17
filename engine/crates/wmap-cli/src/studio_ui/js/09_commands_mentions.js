@@ -11,6 +11,9 @@
     let customSlashSkills = [];
 
     const BUILTIN_SLASH_CMDS = [
+      { cmd: '/skills', hint: '', desc: 'Abre o Gerenciador de Skills (Conversa, Projeto e Global)' },
+      { cmd: '/project', hint: '', desc: 'Abre o Seletor de Projetos e Pastas do PC' },
+      { cmd: '/web', hint: '[consulta]', desc: 'Pesquisa imediatamente na internet no Chat (ou alterna Web)' },
       { cmd: '/compact', hint: '[foco opcional]', desc: 'Compacta o contexto (cria o foco automaticamente se vazio)' },
       { cmd: '/goal', hint: '<objetivo>', desc: 'Modo Autônomo estendido com verificação (--verify <cmd>)' },
       { cmd: '/grill-me', hint: '<ideia>', desc: 'Entrevista interativa para alinhar requisitos antes de codar' },
@@ -199,6 +202,23 @@
       const cmd = parts[0].toLowerCase();
       const arg = raw.trim().slice(cmd.length).trim();
 
+      if (cmd === '/skills') {
+        if (typeof window.openSkillsModal === 'function') window.openSkillsModal('conversation');
+        return true;
+      }
+      if (cmd === '/project' || cmd === '/projects') {
+        if (typeof window.openProjectsModal === 'function') window.openProjectsModal();
+        return true;
+      }
+      if (cmd === '/web') {
+        if (!arg) {
+          if (typeof setWebSearch === 'function') setWebSearch(!webSearchEnabled, true);
+          return true;
+        }
+        window._forceWebNextSend = true;
+        promptInput.value = arg;
+        return false;
+      }
       if (cmd === '/compact') {
         const conv = getActiveConv();
         if (!conv || !conv.messages || conv.messages.length < 2) { showToast('Envie pelo menos 2 mensagens antes de usar /compact.'); return true; }

@@ -1,6 +1,7 @@
     // ---------- State ----------
     const STORAGE_KEY = 'wmap_studio_conversations_v1';
     const SELECTED_MODEL_KEY = 'wmap_selected_model';
+    const WEB_SEARCH_KEY = 'wmap_studio_web_search_v1';
     let conversations = [];
     let activeConvId = null;
     let availableModels = [];
@@ -15,6 +16,25 @@
       }
     }
     let thinkEnabled = false;
+    let webSearchEnabled = true;
+    try {
+      webSearchEnabled = localStorage.getItem(WEB_SEARCH_KEY) !== '0';
+    } catch {}
+    function formatLocalDateTimeForPrompt() {
+      try {
+        return new Intl.DateTimeFormat('pt-BR', {
+          weekday: 'long',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZoneName: 'short',
+        }).format(new Date());
+      } catch {
+        return new Date().toISOString();
+      }
+    }
     let stopSequences = [];
     let pendingImg = null; // { dataUrl, base64, name, size }
     let activeAbort = null;
@@ -39,6 +59,7 @@
     const selectedModelTagEl = document.getElementById('selected-model-tag');
 
     const composerThinkBtn = document.getElementById('composer-think-btn');
+    const composerWebBtn = document.getElementById('composer-web-btn');
     const toggleDrawerBtn = document.getElementById('toggle-drawer-btn');
     const closeDrawerBtn = document.getElementById('close-drawer-btn');
     const rightDrawer = document.getElementById('right-drawer');
@@ -127,7 +148,28 @@
       return { tag: 'BF16 · Texto', color: 'text-tertiary', vision: false };
     }
 
-    // Safe lightweight Markdown + Code Block renderer (zero external deps!)
+    function renderTexExpr(tex, displayMode) {
+      const clean = (tex || '').trim();
+      if (!clean) return '';
+      if (window.katex && typeof window.katex.renderToString === 'function') {
+        try {
+          const html = window.katex.renderToString(clean, {
+            displayMode: !!displayMode,
+            throwOnError: false,
+            strict: false,
+          });
+          return displayMode
+            ? `<div class="wmap-math-display my-2.5 overflow-x-auto text-center" data-rendered="1">${html}</div>`
+            : `<span class="wmap-math-inline" data-rendered="1">${html}</span>`;
+        } catch {}
+      }
+      const fallback = escHtml(displayMode ? `$$${clean}$$` : `$${clean}$`);
+      return displayMode
+        ? `<div class="wmap-math-display my-2.5 overflow-x-auto text-center font-mono text-[12.5px] text-primary" data-tex="${encodeURIComponent(clean)}">${fallback}</div>`
+        : `<span class="wmap-math-inline font-mono text-[12.5px] text-primary" data-tex="${encodeURIComponent(clean)}">${fallback}</span>`;
+    }
+
+    // Safe lightweight Markdown + Code Block + HTML/SVG Preview + KaTeX renderer
     function renderMarkdown(md) {
       if (!md) return '';
       const blocks = [];
@@ -163,15 +205,35 @@
           );
           return `\uE000CODEBLK_${idx}\uE001`;
         }
+        const canPreview = rawLang === 'html' || rawLang === 'htm' || rawLang === 'svg';
+        const previewBtnHtml = canPreview
+          ? `<button type="button" class="preview-code-btn flex items-center gap-1 px-2 py-0.5 rounded bg-primary/12 border border-primary/35 text-primary hover:bg-primary/20 text-[11px] font-medium transition-colors" data-preview-lang="${rawLang}" data-code="${encodeURIComponent(trimmedCode)}"><span class="material-symbols-outlined text-[14px]">visibility</span><span>Visualizar</span></button>`
+          : '';
         blocks.push(
-          `<div class="rounded-xl bg-surface-container-lowest border border-outline-variant/75 overflow-hidden my-3">` +
-          `<div class="flex items-center justify-between px-3.5 py-1.5 bg-surface-container-low border-b border-outline-variant/50">` +
+          `<div class="wmap-code-card rounded-xl bg-surface-container-lowest border border-outline-variant/75 overflow-hidden my-3">` +
+          `<div class="flex items-center justify-between px-3.5 py-1.5 bg-surface-container-low border-b border-outline-variant/50 gap-2">` +
           `<span class="font-mono text-[11.5px] text-secondary">${cleanLang}</span>` +
+          `<div class="flex items-center gap-1.5">` +
+          previewBtnHtml +
           `<button type="button" class="copy-code-btn flex items-center gap-1 px-2 py-0.5 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[11px] font-medium transition-colors" data-code="${encodeURIComponent(trimmedCode)}">` +
-          `<span class="material-symbols-outlined text-[14px]">content_copy</span><span>Copiar</span></button></div>` +
-          `<pre class="p-3.5 overflow-x-auto font-mono text-[12.5px] leading-relaxed text-on-surface"><code>${escapedCode}</code></pre></div>`
+          `<span class="material-symbols-outlined text-[14px]">content_copy</span><span>Copiar</span></button></div></div>` +
+          `<pre class="wmap-code-pre p-3.5 overflow-x-auto font-mono text-[12.5px] leading-relaxed text-on-surface"><code>${escapedCode}</code></pre>` +
+          (canPreview ? `<div class="wmap-code-preview-wrap hidden border-t border-outline-variant/50 bg-[#0b0e14]"></div>` : '') +
+          `</div>`
         );
         return `\uE000CODEBLK_${idx}\uE001`;
+      });
+
+      // Extrai blocos matemáticos display (`$$...$$` e `\[...\]`) fora de code blocks
+      text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => {
+        const idx = blocks.length;
+        blocks.push(renderTexExpr(tex, true));
+        return `\n\uE000CODEBLK_${idx}\uE001\n`;
+      });
+      text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, tex) => {
+        const idx = blocks.length;
+        blocks.push(renderTexExpr(tex, true));
+        return `\n\uE000CODEBLK_${idx}\uE001\n`;
       });
 
       const lines = text.split('\n');
@@ -183,11 +245,35 @@
       };
 
       const inlineFmt = (str) => {
-        let s = escHtml(str);
-        s = s.replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
-        s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-        s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-        return s;
+        const codeParts = String(str || '').split(/(`[^`]+`)/g);
+        return codeParts.map((part) => {
+          if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+            return `<code class="inline-code">${escHtml(part.slice(1, -1))}</code>`;
+          }
+          const inlineSlots = [];
+          let working = part.replace(/\\\((.+?)\\\)/g, (_, tex) => {
+            const idx = inlineSlots.length;
+            inlineSlots.push(renderTexExpr(tex, false));
+            return `\uE002ISLOT_${idx}\uE003`;
+          });
+          working = working.replace(/(^|[^\\$])\$([^\s$](?:[^$\n]*?[^\s$])?)\$(?!\$)/g, (full, lead, tex) => {
+            // Evita falsos positivos com moeda (ex: "$100 ... $200")
+            if (/^\d+(?:[.,]\d+)?$/.test(tex.trim())) return full;
+            const idx = inlineSlots.length;
+            inlineSlots.push(renderTexExpr(tex, false));
+            return `${lead}\uE002ISLOT_${idx}\uE003`;
+          });
+          working = working.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+            const idx = inlineSlots.length;
+            inlineSlots.push(`<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" class="text-primary underline decoration-primary/40 hover:decoration-primary">${escHtml(label)}</a>`);
+            return `\uE002ISLOT_${idx}\uE003`;
+          });
+          let s = escHtml(working);
+          s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+          s = s.replace(/\uE002ISLOT_(\d+)\uE003/g, (_, idx) => inlineSlots[Number(idx)] || '');
+          return s;
+        }).join('');
       };
 
       for (const rawLine of lines) {

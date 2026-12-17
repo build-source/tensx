@@ -580,3 +580,516 @@
       }
     });
 
+    // ---------- 6. Projetos, Navegador Visual de Pastas & Gerenciador de Skills (3 Níveis) ----------
+    const projectsModal = document.getElementById('projects-modal');
+    const folderPickerModal = document.getElementById('folder-picker-modal');
+    const skillsModal = document.getElementById('skills-modal');
+
+    let cachedWorkspaces = [];
+    let fpCurrentPath = '';
+    let fpParentPath = null;
+    let fpCallback = null;
+
+    function projectBaseName(p) {
+      if (!p) return 'Global (Sem projeto)';
+      const parts = String(p).replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+      return parts.length ? parts[parts.length - 1] : p;
+    }
+
+    window.refreshProjectsUi = function (explicitName) {
+      const nameEl = document.getElementById('active-project-name');
+      const pathEl = document.getElementById('active-project-path');
+      const pmLabel = document.getElementById('pm-active-label');
+      const pmPath = document.getElementById('pm-active-path');
+      const found = cachedWorkspaces.find(w => w.cwd === agentCwd);
+      const label = agentCwd ? (explicitName || (found && found.name) || projectBaseName(agentCwd)) : 'Global (Sem projeto)';
+      const sub = agentCwd || 'Escolha uma pasta do PC';
+      if (nameEl) nameEl.textContent = label;
+      if (pathEl) pathEl.textContent = sub;
+      if (pmLabel) pmLabel.textContent = label;
+      if (pmPath) pmPath.textContent = agentCwd || 'Modo global — nenhuma pasta fixa';
+    };
+
+    async function loadFolderPickerDir(targetPath) {
+      const filter = (document.getElementById('fp-filter-input')?.value || '').trim();
+      const hidden = !!document.getElementById('fp-hidden-toggle')?.checked;
+      const qs = new URLSearchParams();
+      if (targetPath) qs.set('path', targetPath);
+      if (filter) qs.set('q', filter);
+      if (hidden) qs.set('hidden', '1');
+      const list = document.getElementById('fp-dir-list');
+      if (list) list.innerHTML = '<div class="py-8 text-center text-[12px] text-outline">Lendo pastas do sistema...</div>';
+      try {
+        const res = await fetch('/api/studio/fs/browse?' + qs.toString());
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        fpCurrentPath = data.current_path || '';
+        fpParentPath = data.parent_path || null;
+        const pathInput = document.getElementById('fp-path-input');
+        const previewEl = document.getElementById('fp-selected-preview');
+        if (pathInput) pathInput.value = fpCurrentPath;
+        if (previewEl) previewEl.textContent = fpCurrentPath;
+        const upBtn = document.getElementById('fp-up-btn');
+        if (upBtn) upBtn.disabled = !fpParentPath;
+
+        const rootsWrap = document.getElementById('fp-quick-roots');
+        if (rootsWrap) {
+          rootsWrap.innerHTML = '';
+          (data.quick_roots || []).forEach((r) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 text-[11px] text-on-surface-variant hover:text-primary transition-colors';
+            b.innerHTML = `<span class="material-symbols-outlined text-[13px] text-secondary">folder</span><span>${escHtml(r.name)}</span>`;
+            b.addEventListener('click', () => loadFolderPickerDir(r.path));
+            rootsWrap.appendChild(b);
+          });
+        }
+
+        if (list) {
+          const dirs = data.directories || [];
+          if (!dirs.length) {
+            list.innerHTML = '<div class="py-8 text-center text-[12px] text-outline">Nenhuma subpasta visível aqui. Você pode selecionar esta pasta ou criar uma nova.</div>';
+          } else {
+            list.innerHTML = '';
+            dirs.forEach((d) => {
+              const row = document.createElement('div');
+              row.className = 'flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl hover:bg-surface-container-high border border-transparent hover:border-outline-variant/60 cursor-pointer group transition-colors';
+              const badges = [
+                d.is_git ? '<span class="px-1.5 py-0.2 rounded bg-tertiary/15 text-tertiary font-mono text-[10px]">Git</span>' : '',
+                d.has_skills ? '<span class="px-1.5 py-0.2 rounded bg-primary/15 text-primary font-mono text-[10px]">Skills</span>' : '',
+              ].filter(Boolean).join('');
+              row.innerHTML = `
+                <div class="flex items-center gap-2 min-w-0 flex-1">
+                  <span class="material-symbols-outlined text-[18px] text-secondary shrink-0">folder</span>
+                  <span class="text-[12.5px] font-medium text-on-surface truncate">${escHtml(d.name)}</span>
+                  ${badges}
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" class="fp-pick-row-btn opacity-90 sm:opacity-0 sm:group-hover:opacity-100 px-2 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[11px] font-semibold transition-all">Abrir</button>
+                  <span class="material-symbols-outlined text-[16px] text-outline">chevron_right</span>
+                </div>
+              `;
+              row.addEventListener('click', (e) => {
+                if (e.target.closest('.fp-pick-row-btn')) return;
+                loadFolderPickerDir(d.path);
+              });
+              row.querySelector('.fp-pick-row-btn').addEventListener('click', (e) => {
+                e.stopPropagation();
+                finishFolderPicker(d.path);
+              });
+              list.appendChild(row);
+            });
+          }
+        }
+      } catch (e) {
+        if (list) list.innerHTML = `<div class="py-8 text-center text-[12px] text-error">Erro ao listar pasta: ${escHtml(e.message)}</div>`;
+      }
+    }
+
+    async function saveAndActivateProject(selectedPath) {
+      const clean = (selectedPath || '').trim();
+      if (!clean) return;
+      const name = projectBaseName(clean);
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || ('proj_' + Date.now());
+      if (!cachedWorkspaces.some(w => w.cwd === clean)) {
+        try {
+          const res = await fetch('/api/studio/workspaces', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id, name, cwd: clean, model: selectedModel || null, approval_mode: agentApprovalMode || 'workspace', description: '' }),
+          });
+          if (res.ok) {
+            const d = await res.json();
+            cachedWorkspaces = d.workspaces || cachedWorkspaces;
+          }
+        } catch {}
+      }
+      if (typeof window.activateStudioProject === 'function') {
+        await window.activateStudioProject(clean, name);
+      }
+      if (projectsModal && !projectsModal.classList.contains('hidden')) {
+        renderProjectsModalList();
+      }
+    }
+
+    function finishFolderPicker(chosenPath) {
+      folderPickerModal?.classList.add('hidden');
+      if (typeof fpCallback === 'function') {
+        fpCallback(chosenPath);
+      } else {
+        saveAndActivateProject(chosenPath);
+      }
+    }
+
+    window.openFolderPicker = function (opts = {}) {
+      if (!folderPickerModal) return;
+      fpCallback = typeof opts.onSelect === 'function' ? opts.onSelect : null;
+      const filterEl = document.getElementById('fp-filter-input');
+      if (filterEl) filterEl.value = '';
+      folderPickerModal.classList.remove('hidden');
+      loadFolderPickerDir(opts.initialPath || agentCwd || '');
+    };
+
+    document.getElementById('close-folder-picker-btn')?.addEventListener('click', () => folderPickerModal?.classList.add('hidden'));
+    document.getElementById('fp-cancel-btn')?.addEventListener('click', () => folderPickerModal?.classList.add('hidden'));
+    folderPickerModal?.addEventListener('click', (e) => { if (e.target === folderPickerModal) folderPickerModal.classList.add('hidden'); });
+    document.getElementById('fp-up-btn')?.addEventListener('click', () => { if (fpParentPath) loadFolderPickerDir(fpParentPath); });
+    document.getElementById('fp-go-btn')?.addEventListener('click', () => {
+      const p = document.getElementById('fp-path-input')?.value.trim();
+      if (p) loadFolderPickerDir(p);
+    });
+    document.getElementById('fp-path-input')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); loadFolderPickerDir(e.target.value.trim()); }
+    });
+    document.getElementById('fp-filter-input')?.addEventListener('input', () => loadFolderPickerDir(fpCurrentPath));
+    document.getElementById('fp-hidden-toggle')?.addEventListener('change', () => loadFolderPickerDir(fpCurrentPath));
+    document.getElementById('fp-select-current-btn')?.addEventListener('click', () => {
+      if (fpCurrentPath) finishFolderPicker(fpCurrentPath);
+    });
+    document.getElementById('fp-mkdir-btn')?.addEventListener('click', async () => {
+      if (!fpCurrentPath) return;
+      const name = prompt('Nome da nova pasta em ' + fpCurrentPath + ':');
+      if (!name || !name.trim()) return;
+      try {
+        const res = await fetch('/api/studio/fs/mkdir', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ parent: fpCurrentPath, name: name.trim() }),
+        });
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+        await loadFolderPickerDir(d.path || fpCurrentPath);
+        showToast('Pasta criada!');
+      } catch (e) { showToast('Erro ao criar pasta: ' + e.message); }
+    });
+
+    async function renderProjectsModalList() {
+      const listEl = document.getElementById('pm-projects-list');
+      if (!listEl) return;
+      try {
+        const res = await fetch('/api/studio/workspaces');
+        if (res.ok) {
+          const data = await res.json();
+          cachedWorkspaces = data.workspaces || [];
+        }
+      } catch {}
+      window.refreshProjectsUi();
+      if (!cachedWorkspaces.length) {
+        listEl.innerHTML = '<div class="py-8 text-center text-[12px] text-outline">Nenhum projeto salvo ainda. Clique em <b>Procurar Pasta no PC...</b> para abrir seu projeto!</div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      cachedWorkspaces.forEach((w) => {
+        const isActive = agentCwd === w.cwd;
+        const row = document.createElement('div');
+        row.className = `p-3 rounded-xl bg-surface-container-low border ${isActive ? 'border-secondary/60 bg-secondary/5' : 'border-outline-variant/60'} flex items-center justify-between gap-3`;
+        row.innerHTML = `
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px] ${isActive ? 'text-secondary' : 'text-outline'}">folder_special</span>
+              <span class="text-[13px] font-semibold text-on-surface truncate">${escHtml(w.name)}</span>
+              ${isActive ? '<span class="px-1.5 py-0.2 rounded bg-secondary/20 text-secondary font-mono text-[10px]">Ativo</span>' : ''}
+            </div>
+            <div class="font-mono text-[11px] text-outline truncate mt-0.5">${escHtml(w.cwd)}</div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" class="pm-use-btn px-2.5 py-1 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/35 text-secondary text-[11.5px] font-semibold">Abrir</button>
+            <button type="button" class="pm-del-btn px-2 py-1 rounded-lg bg-surface-container hover:text-error text-[11px] text-outline">Remover</button>
+          </div>
+        `;
+        row.querySelector('.pm-use-btn').addEventListener('click', async () => {
+          await window.activateStudioProject(w.cwd, w.name);
+          renderProjectsModalList();
+          projectsModal?.classList.add('hidden');
+        });
+        row.querySelector('.pm-del-btn').addEventListener('click', async () => {
+          await fetch(`/api/studio/workspaces/${encodeURIComponent(w.id)}`, { method: 'DELETE' });
+          renderProjectsModalList();
+        });
+        listEl.appendChild(row);
+      });
+    }
+
+    window.openProjectsModal = async function () {
+      projectsModal?.classList.remove('hidden');
+      await renderProjectsModalList();
+    };
+
+    document.getElementById('project-switcher-btn')?.addEventListener('click', () => window.openProjectsModal());
+    document.getElementById('quick-browse-project-btn')?.addEventListener('click', () => window.openFolderPicker());
+    document.getElementById('close-projects-modal')?.addEventListener('click', () => projectsModal?.classList.add('hidden'));
+    projectsModal?.addEventListener('click', (e) => { if (e.target === projectsModal) projectsModal.classList.add('hidden'); });
+    document.getElementById('pm-browse-btn')?.addEventListener('click', () => window.openFolderPicker());
+    document.getElementById('pm-global-btn')?.addEventListener('click', async () => {
+      await window.activateStudioProject('', 'Global (Sem projeto)');
+      renderProjectsModalList();
+      projectsModal?.classList.add('hidden');
+    });
+    document.getElementById('ws-browse-btn')?.addEventListener('click', () => {
+      window.openFolderPicker({
+        onSelect: (chosen) => {
+          const inp = document.getElementById('ws-cwd');
+          const nameInp = document.getElementById('ws-name');
+          if (inp) inp.value = chosen;
+          if (nameInp && !nameInp.value.trim()) nameInp.value = projectBaseName(chosen);
+        },
+      });
+    });
+    document.getElementById('agent-cwd-browse-btn')?.addEventListener('click', () => {
+      window.openFolderPicker();
+    });
+
+    // ---------- Skills Manager (Conversa · Projeto · Global · Templates) ----------
+    window.studioAllSkills = [];
+    let studioSkillTemplates = [];
+    let activeSkillsTab = 'conversation';
+
+    window.syncComposerSkillsBadge = function () {
+      const conv = typeof getActiveConv === 'function' ? getActiveConv() : null;
+      const count = (conv && Array.isArray(conv.activeSkills)) ? conv.activeSkills.length : 0;
+      const cBtn = document.getElementById('composer-skills-btn');
+      const cBadge = document.getElementById('composer-skills-badge');
+      const sBadge = document.getElementById('skills-count-badge');
+      const total = Array.isArray(window.studioAllSkills) ? window.studioAllSkills.length : 0;
+      if (sBadge) {
+        sBadge.textContent = String(total);
+        sBadge.classList.toggle('hidden', total === 0);
+      }
+      if (cBadge) {
+        cBadge.textContent = String(count);
+        cBadge.classList.toggle('hidden', count === 0);
+      }
+      if (cBtn) {
+        cBtn.classList.toggle('bg-primary/15', count > 0);
+        cBtn.classList.toggle('border-primary/40', count > 0);
+        cBtn.classList.toggle('text-primary', count > 0);
+        cBtn.classList.toggle('bg-surface-container-low', count === 0);
+        cBtn.classList.toggle('border-outline-variant/60', count === 0);
+        cBtn.classList.toggle('text-on-surface-variant', count === 0);
+      }
+    };
+
+    window.loadAllSkills = async function (cwdPath = agentCwd) {
+      try {
+        const qs = cwdPath ? `?cwd=${encodeURIComponent(cwdPath)}` : '';
+        const res = await fetch('/api/studio/skills' + qs);
+        if (!res.ok) return;
+        const data = await res.json();
+        window.studioAllSkills = Array.isArray(data.skills) ? data.skills : [];
+        studioSkillTemplates = Array.isArray(data.templates) ? data.templates : [];
+        customSlashSkills = window.studioAllSkills.filter(s => s.enabled !== false && s.trigger);
+        const hintEl = document.getElementById('skill-scope-hint');
+        if (hintEl) {
+          hintEl.textContent = data.project_dir ? `Projeto: ${data.project_dir}` : `Global: ${data.global_dir || ''}`;
+        }
+        window.syncComposerSkillsBadge();
+        if (skillsModal && !skillsModal.classList.contains('hidden')) {
+          renderSkillsModalContent();
+        }
+      } catch {}
+    };
+
+    async function toggleSkillInActiveConv(skillId) {
+      const conv = typeof getActiveConv === 'function' ? getActiveConv() : null;
+      if (!conv) return;
+      const cur = new Set(Array.isArray(conv.activeSkills) ? conv.activeSkills : []);
+      if (cur.has(skillId)) cur.delete(skillId);
+      else cur.add(skillId);
+      conv.activeSkills = Array.from(cur);
+      window.syncComposerSkillsBadge();
+      renderSkillsModalContent();
+      await patchConversationMeta(conv.id, { active_skills: conv.activeSkills });
+    }
+
+    function renderSkillsModalContent() {
+      const convList = document.getElementById('skills-conv-list');
+      const libList = document.getElementById('skills-library-list');
+      const tplList = document.getElementById('skills-view-templates');
+      const conv = typeof getActiveConv === 'function' ? getActiveConv() : null;
+      const activeIds = new Set((conv && Array.isArray(conv.activeSkills)) ? conv.activeSkills : []);
+      const skills = window.studioAllSkills || [];
+
+      if (convList) {
+        if (!skills.length) {
+          convList.innerHTML = '<div class="py-8 text-center text-[12px] text-outline">Nenhuma skill criada ainda. Veja a aba <b>Templates Prontos</b> ou crie em <b>Minhas Skills</b>!</div>';
+        } else {
+          convList.innerHTML = '';
+          skills.forEach((sk) => {
+            const on = activeIds.has(sk.id);
+            const row = document.createElement('div');
+            row.className = `p-3 rounded-xl bg-surface-container-low border ${on ? 'border-primary/50 bg-primary/5' : 'border-outline-variant/60'} flex items-start justify-between gap-3`;
+            const scopeBadge = sk.scope === 'project'
+              ? '<span class="px-1.5 py-0.2 rounded bg-tertiary/15 text-tertiary font-mono text-[10px]">Projeto</span>'
+              : '<span class="px-1.5 py-0.2 rounded bg-secondary/15 text-secondary font-mono text-[10px]">Global</span>';
+            row.innerHTML = `
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${scopeBadge}
+                  <span class="text-[12.5px] font-semibold text-on-surface">${escHtml(sk.name)}</span>
+                  ${sk.trigger ? `<span class="font-mono text-[11px] text-primary">${escHtml(sk.trigger)}</span>` : ''}
+                </div>
+                ${sk.description ? `<p class="text-[11.5px] text-on-surface-variant mt-0.5">${escHtml(sk.description)}</p>` : ''}
+              </div>
+              <button type="button" class="conv-sk-toggle px-3 py-1 rounded-lg border text-[11.5px] font-semibold shrink-0 transition-colors ${on ? 'bg-primary text-[#070709] border-primary' : 'bg-surface-container hover:bg-surface-container-high border-outline-variant/60 text-on-surface-variant'}">${on ? 'Ativa ✓' : 'Ativar'}</button>
+            `;
+            row.querySelector('.conv-sk-toggle').addEventListener('click', () => toggleSkillInActiveConv(sk.id));
+            convList.appendChild(row);
+          });
+        }
+      }
+
+      if (libList) {
+        if (!skills.length) {
+          libList.innerHTML = '<div class="py-6 text-center text-[12px] text-outline">Nenhuma skill salva em SKILL.md ainda.</div>';
+        } else {
+          libList.innerHTML = '';
+          skills.forEach((sk) => {
+            const row = document.createElement('div');
+            row.className = 'p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex items-start justify-between gap-3';
+            row.innerHTML = `
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-1.5 py-0.2 rounded ${sk.scope === 'project' ? 'bg-tertiary/15 text-tertiary' : 'bg-secondary/15 text-secondary'} font-mono text-[10px]">${escHtml(sk.scope)}</span>
+                  <span class="text-[12.5px] font-semibold text-on-surface">${escHtml(sk.name)}</span>
+                  ${sk.trigger ? `<span class="font-mono text-[11px] text-primary">${escHtml(sk.trigger)}</span>` : ''}
+                </div>
+                ${sk.description ? `<div class="text-[11px] text-on-surface-variant mt-0.5">${escHtml(sk.description)}</div>` : ''}
+                <div class="font-mono text-[10px] text-outline truncate mt-1">${escHtml(sk.source_path || '')}</div>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" class="lib-sk-edit px-2 py-1 rounded bg-surface-container hover:text-primary text-[11px]">Editar</button>
+                <button type="button" class="lib-sk-del px-2 py-1 rounded bg-surface-container hover:text-error text-[11px]">Excluir</button>
+              </div>
+            `;
+            row.querySelector('.lib-sk-edit').addEventListener('click', () => {
+              document.getElementById('sk-name').value = sk.name || '';
+              document.getElementById('sk-trigger').value = sk.trigger || '';
+              document.getElementById('sk-scope').value = sk.scope === 'project' ? 'project' : 'global';
+              document.getElementById('sk-desc').value = sk.description || '';
+              document.getElementById('sk-content').value = sk.content || '';
+              document.getElementById('sk-name').focus();
+            });
+            row.querySelector('.lib-sk-del').addEventListener('click', async () => {
+              const qs = new URLSearchParams({ scope: sk.scope || 'global' });
+              if (agentCwd) qs.set('cwd', agentCwd);
+              await fetch(`/api/studio/skills/${encodeURIComponent(sk.id)}?` + qs.toString(), { method: 'DELETE' });
+              await window.loadAllSkills(agentCwd);
+              showToast('Skill removida.');
+            });
+            libList.appendChild(row);
+          });
+        }
+      }
+
+      if (tplList) {
+        tplList.innerHTML = '';
+        (studioSkillTemplates || []).forEach((tpl) => {
+          const installed = skills.some(s => s.id === tpl.id);
+          const card = document.createElement('div');
+          card.className = 'p-3 rounded-xl bg-surface-container-low border border-outline-variant/65 flex flex-col justify-between gap-2.5';
+          card.innerHTML = `
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[12.5px] font-semibold text-on-surface">${escHtml(tpl.name)}</span>
+                <span class="px-1.5 py-0.2 rounded bg-surface-container-high font-mono text-[10px] text-primary">${escHtml(tpl.trigger)}</span>
+              </div>
+              <p class="text-[11.5px] text-on-surface-variant mt-1 leading-relaxed">${escHtml(tpl.description)}</p>
+            </div>
+            <div class="flex items-center justify-between gap-1.5 pt-2 border-t border-outline-variant/40">
+              <span class="text-[10.5px] font-mono text-outline">${escHtml(tpl.category)}</span>
+              <div class="flex items-center gap-1">
+                <button type="button" class="tpl-inst-global px-2 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[11px] font-semibold">${installed ? 'Reinstalar Global' : 'Instalar Global'}</button>
+                ${agentCwd ? `<button type="button" class="tpl-inst-proj px-2 py-1 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 border border-tertiary/40 text-tertiary text-[11px] font-semibold">No Projeto</button>` : ''}
+              </div>
+            </div>
+          `;
+          const installTpl = async (scope) => {
+            const res = await fetch('/api/studio/skills', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: tpl.id,
+                name: tpl.name,
+                description: tpl.description,
+                trigger: tpl.trigger,
+                content: tpl.content,
+                scope,
+                cwd: agentCwd || null,
+              }),
+            });
+            if (res.ok) {
+              await window.loadAllSkills(agentCwd);
+              showToast(`Skill "${tpl.name}" instalada (${scope})!`);
+            } else {
+              const d = await res.json().catch(() => ({}));
+              showToast(d.error || 'Erro ao instalar skill');
+            }
+          };
+          card.querySelector('.tpl-inst-global').addEventListener('click', () => installTpl('global'));
+          card.querySelector('.tpl-inst-proj')?.addEventListener('click', () => installTpl('project'));
+          tplList.appendChild(card);
+        });
+      }
+    }
+
+    function switchSkillsTab(tab = 'conversation') {
+      activeSkillsTab = tab;
+      document.getElementById('skills-view-conversation')?.classList.toggle('hidden', tab !== 'conversation');
+      document.getElementById('skills-view-library')?.classList.toggle('hidden', tab !== 'library');
+      document.getElementById('skills-view-templates')?.classList.toggle('hidden', tab !== 'templates');
+      document.querySelectorAll('.skilltab-btn').forEach((btn) => {
+        const on = btn.dataset.skilltab === tab;
+        btn.classList.toggle('bg-primary/20', on);
+        btn.classList.toggle('text-primary', on);
+        btn.classList.toggle('border-primary/40', on);
+        btn.classList.toggle('bg-surface-container-low', !on);
+        btn.classList.toggle('border-outline-variant/50', !on);
+        btn.classList.toggle('text-on-surface-variant', !on);
+      });
+      renderSkillsModalContent();
+    }
+
+    window.openSkillsModal = async function (tab = 'conversation') {
+      skillsModal?.classList.remove('hidden');
+      await window.loadAllSkills(agentCwd);
+      switchSkillsTab(tab);
+    };
+
+    document.querySelectorAll('.skilltab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchSkillsTab(btn.dataset.skilltab));
+    });
+    document.getElementById('open-skills-btn')?.addEventListener('click', () => window.openSkillsModal('conversation'));
+    document.getElementById('composer-skills-btn')?.addEventListener('click', () => window.openSkillsModal('conversation'));
+    document.getElementById('close-skills-modal')?.addEventListener('click', () => skillsModal?.classList.add('hidden'));
+    skillsModal?.addEventListener('click', (e) => { if (e.target === skillsModal) skillsModal.classList.add('hidden'); });
+
+    document.getElementById('skill-save-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('sk-name').value.trim();
+      const trigger = document.getElementById('sk-trigger').value.trim();
+      const scope = document.getElementById('sk-scope').value;
+      const description = document.getElementById('sk-desc').value.trim();
+      const content = document.getElementById('sk-content').value.trim();
+      if (!name || !content) { showToast('Informe nome e instruções da skill.'); return; }
+      const res = await fetch('/api/studio/skills', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: '', name, description, trigger, content, scope, cwd: agentCwd || null }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(d.error || 'Erro ao salvar SKILL.md');
+        return;
+      }
+      document.getElementById('sk-name').value = '';
+      document.getElementById('sk-trigger').value = '';
+      document.getElementById('sk-desc').value = '';
+      document.getElementById('sk-content').value = '';
+      await window.loadAllSkills(agentCwd);
+      showToast('SKILL.md salvo!');
+    });
+
+    // Inicializa lista de workspaces + skills + projeto ativo no carregamento
+    fetch('/api/studio/workspaces').then(r => r.ok ? r.json() : null).then(d => {
+      if (d && Array.isArray(d.workspaces)) cachedWorkspaces = d.workspaces;
+      window.refreshProjectsUi();
+    }).catch(() => { window.refreshProjectsUi(); });
+    window.loadAllSkills(agentCwd);
+
+

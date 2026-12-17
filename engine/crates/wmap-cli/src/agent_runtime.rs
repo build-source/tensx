@@ -1423,6 +1423,10 @@ pub struct StartAgentRunReq {
     pub verification_command: Option<String>,
     #[serde(default)]
     pub grill_mode: bool,
+    #[serde(default)]
+    pub client_datetime: Option<String>,
+    #[serde(default)]
+    pub active_skills: Vec<String>,
 }
 
 /// Alias compatível para `StartAgentRunReq`.
@@ -2194,6 +2198,29 @@ pub(crate) fn select_agent_tool_schemas(
     selected
 }
 
+fn current_utc_datetime_fallback() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    // Algoritmo civil de Howard Hinnant
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", year, m, d, hour, min)
+}
+
 fn build_agent_system_prompt(
     cwd: &Path,
     approval_mode: ApprovalMode,
@@ -2202,6 +2229,7 @@ fn build_agent_system_prompt(
     goal_mode: bool,
     verification_command: Option<&str>,
     grill_mode: bool,
+    current_datetime: &str,
 ) -> String {
     let os_info = format!("{} ({})", std::env::consts::OS, std::env::consts::ARCH);
     let browser_line = if enable_browser {
@@ -2220,19 +2248,20 @@ fn build_agent_system_prompt(
 
     let mut prompt = format!(
         "Você é o WMap Studio Agent (engenheiro de software local).\n\
-         Workspace: `{}` | OS: {} | Aprovação: `{}`\n\
+         Workspace: `{}` | OS: {} | Aprovação: `{}` | Data/hora atual: {}\n\
          {}\n\
          {}\n\
          Regras:\n\
          1. Use `list_dir`, `search_code` e `read_file` para inspecionar antes de editar.\n\
          2. Prefira `edit_file` a sobrescrever arquivos inteiros; valide mudanças com `run_command` quando útil.\n\
          3. Em tarefas multi-etapas, mantenha o usuário informado com `update_steps` e `update_focus`. Use `create_artifact` para planos/relatórios (`request_feedback: true` quando precisar de aprovação) e `ask_question` para alinhar decisões ambíguas.\n\
-         4. Use `search_web` para pesquisas rápidas na web e `invoke_subagent` / `send_message` / `list_subagents` para paralelizar subtarefas independentes.\n\
+         4. Você tem acesso à internet em tempo real: use `search_web` para pesquisas na web e `web_fetch` para ler URLs; use `invoke_subagent` / `send_message` / `list_subagents` para paralelizar subtarefas independentes.\n\
          5. Se o usuário negar uma aprovação, respeite e proponha alternativa segura.\n\
          6. Responda em pt-BR de forma objetiva (ou no idioma do usuário).",
         cwd.display(),
         os_info,
         approval_mode,
+        current_datetime,
         browser_line,
         mcp_line
     );
@@ -3181,6 +3210,14 @@ async fn run_agent_loop(
         }),
     );
 
+    let datetime_str = req
+        .client_datetime
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(80).collect::<String>())
+        .unwrap_or_else(current_utc_datetime_fallback);
+
     // Mantém `system_prompt` estático (sem memórias dinâmicas por turno) para preservar 100% do Prefix Cache VRAM/RAM!
     let mut system_prompt = build_agent_system_prompt(
         &cwd,
@@ -3190,12 +3227,49 @@ async fn run_agent_loop(
         req.goal_mode,
         verification_cmd.as_deref(),
         req.grill_mode,
+        &datetime_str,
     );
     let cwd_str_for_rules = cwd.display().to_string();
     let active_rules = crate::studio_features::build_system_rules_prompt_for_cwd(&cwd_str_for_rules);
     if !active_rules.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&active_rules);
+    }
+
+    let discovered_skills = crate::studio_features::list_all_skills(Some(&cwd_str_for_rules));
+    if !discovered_skills.is_empty() {
+        let selected_set: std::collections::HashSet<&str> =
+            req.active_skills.iter().map(String::as_str).collect();
+        let active_list: Vec<&crate::studio_features::DiscoveredSkill> = discovered_skills
+            .iter()
+            .filter(|s| selected_set.contains(s.id.as_str()))
+            .collect();
+        if !active_list.is_empty() {
+            system_prompt.push_str("\n\n## Skills Ativas da Conversa\n");
+            for sk in active_list {
+                system_prompt.push_str(&format!(
+                    "\n### {} ({})\n{}\n",
+                    sk.name, sk.scope, sk.content
+                ));
+            }
+        }
+        let other_names: Vec<String> = discovered_skills
+            .iter()
+            .filter(|s| !selected_set.contains(s.id.as_str()))
+            .take(12)
+            .map(|s| {
+                if s.description.is_empty() {
+                    format!("{} ({})", s.name, s.scope)
+                } else {
+                    format!("{} [{}]: {}", s.name, s.scope, s.description)
+                }
+            })
+            .collect();
+        if !other_names.is_empty() {
+            system_prompt.push_str("\n\n[Skills disponíveis no projeto/global: ");
+            system_prompt.push_str(&other_names.join(" | "));
+            system_prompt.push(']');
+        }
     }
 
     let mut recalled_prefix = String::new();

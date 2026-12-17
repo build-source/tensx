@@ -306,13 +306,17 @@
         const row = document.createElement('div');
         row.className = `p-3 rounded-xl bg-surface-container-low border ${isCur ? 'border-secondary/60' : 'border-outline-variant/60'} flex items-center justify-between gap-3`;
         row.innerHTML = `<div class="min-w-0 flex-1"><div class="text-[12.5px] font-semibold text-on-surface">${escHtml(w.name)} ${isCur ? '<span class="text-[10px] text-secondary font-mono">(ativo)</span>' : ''}</div><div class="font-mono text-[11px] text-outline truncate">${escHtml(w.cwd)}</div></div><div class="flex gap-1.5 shrink-0"><button type="button" class="use-ws-btn px-2.5 py-1 rounded-lg bg-secondary/15 hover:bg-secondary/25 text-secondary text-[11.5px] font-semibold">Usar</button><button type="button" class="del-ws-btn px-2 py-1 rounded-lg bg-surface-container hover:text-error text-[11px]">Excluir</button></div>`;
-        row.querySelector('.use-ws-btn').addEventListener('click', () => {
-          agentCwd = w.cwd;
-          agentCwdInput.value = w.cwd;
-          localStorage.setItem(AGENT_PREF_CWD, w.cwd);
-          showToast(`Workspace ativo: ${w.name}`);
+        row.querySelector('.use-ws-btn').addEventListener('click', async () => {
+          if (typeof window.activateStudioProject === 'function') {
+            await window.activateStudioProject(w.cwd, w.name);
+          } else {
+            agentCwd = w.cwd;
+            agentCwdInput.value = w.cwd;
+            localStorage.setItem(AGENT_PREF_CWD, w.cwd);
+            showToast(`Workspace ativo: ${w.name}`);
+            if (activeSideTab === 'files') loadExplorerTree('');
+          }
           loadWorkspacesHub();
-          if (activeSideTab === 'files') loadExplorerTree('');
         });
         row.querySelector('.del-ws-btn').addEventListener('click', async () => {
           await fetch(`/api/studio/workspaces/${encodeURIComponent(w.id)}`, { method: 'DELETE' });
@@ -333,7 +337,9 @@
       });
       document.getElementById('ws-name').value = '';
       document.getElementById('ws-cwd').value = '';
-      loadWorkspacesHub(); showToast('Workspace salvo!');
+      loadWorkspacesHub();
+      if (typeof window.refreshProjectsUi === 'function') window.refreshProjectsUi();
+      showToast('Workspace salvo!');
     });
 
     // ---------- 6. Mobile Zoom Lock + PWA Service Worker & Native Install Prompt ----------

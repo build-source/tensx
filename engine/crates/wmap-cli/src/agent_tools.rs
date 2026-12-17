@@ -121,6 +121,34 @@ pub struct WebSearchResult {
     pub snippet: String,
 }
 
+/// Resposta estruturada de uma busca web multi-provedor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSearchPayload {
+    pub query: String,
+    pub provider: String,
+    pub results: Vec<WebSearchResult>,
+}
+
+/// Página extraída diretamente durante o grounding web do Chat.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchedWebPage {
+    pub url: String,
+    pub title: String,
+    pub excerpt: String,
+    pub status: u16,
+}
+
+/// Resposta completa de acesso à internet em tempo real para o Chat (`/api/studio/web/search`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatWebGroundingResponse {
+    pub query: String,
+    pub provider: String,
+    pub results: Vec<WebSearchResult>,
+    pub fetched_pages: Vec<FetchedWebPage>,
+    pub context_block: String,
+    pub elapsed_ms: u64,
+}
+
 /// Resultado estruturado da execução de uma ferramenta do agente.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolExecResult {
@@ -550,7 +578,7 @@ pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "search_web",
-                "description": "Pesquisa na web em Rust puro (SearXNG se WMAP_SEARCH_URL estiver definido, ou DuckDuckGo HTML sem chave de API).",
+                "description": "Pesquisa na web em tempo real em Rust puro (SearXNG/Brave/Tavily se configurados, ou Bing RSS / Wikipedia / DuckDuckGo sem chave de API).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1761,87 +1789,578 @@ pub(crate) fn parse_duckduckgo_html_results(html: &str, limit: usize) -> Vec<Web
     results
 }
 
-fn tool_search_web(args: &Value) -> Result<ToolExecResult> {
-    let query = required_str(args, "query")?;
-    let limit = parse_bounded_usize(args.get("limit"), 6, 1, 15);
-    let encoded_q = percent_encode_query(query.trim());
-    let searx_base = std::env::var("WMAP_SEARCH_URL")
-        .ok()
-        .map(|s| s.trim().trim_end_matches('/').to_string())
-        .filter(|s| !s.is_empty());
+fn extract_xml_tag_value(block: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}>", tag);
+    let close = format!("</{}>", tag);
+    let start = block.find(&open)? + open.len();
+    let end_rel = block[start..].find(&close)?;
+    let mut inner = block[start..start + end_rel].trim().to_string();
+    if let Some(rest) = inner.strip_prefix("<![CDATA[") {
+        if let Some(cdata_end) = rest.rfind("]]>") {
+            inner = rest[..cdata_end].trim().to_string();
+        }
+    }
+    Some(inner)
+}
 
-    let query_owned = query.trim().to_string();
-    let fetch_fut = async move {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(20))
-            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-            .build()?;
+/// Faz parsing em Rust puro do feed RSS do Bing Search (`format=rss`).
+pub(crate) fn parse_bing_rss_results(xml: &str, limit: usize) -> Vec<WebSearchResult> {
+    let cap = limit.clamp(1, 15);
+    let mut results = Vec::new();
+    let mut seen_urls = HashSet::new();
+    let mut search_from = 0usize;
 
-        if let Some(base) = searx_base {
-            let url = format!("{}/search?q={}&format=json", base, encoded_q);
-            let resp = client.get(&url).send().await?;
-            let status = resp.status();
-            if !status.is_success() {
-                bail!("SearXNG retornou HTTP {} para {}", status.as_u16(), url);
+    while results.len() < cap {
+        let Some(rel_start) = xml[search_from..].find("<item>") else {
+            break;
+        };
+        let item_start = search_from + rel_start + "<item>".len();
+        let Some(rel_end) = xml[item_start..].find("</item>") else {
+            break;
+        };
+        let item_end = item_start + rel_end;
+        search_from = item_end + "</item>".len();
+        let block = &xml[item_start..item_end];
+
+        let raw_title = extract_xml_tag_value(block, "title").unwrap_or_default();
+        let raw_link = extract_xml_tag_value(block, "link").unwrap_or_default();
+        let raw_desc = extract_xml_tag_value(block, "description").unwrap_or_default();
+        let raw_pub = extract_xml_tag_value(block, "pubDate").unwrap_or_default();
+
+        let title = clean_inline_html(&raw_title);
+        let url = decode_html_entities(raw_link.trim()).trim().to_string();
+        if title.is_empty() || (!url.starts_with("http://") && !url.starts_with("https://")) {
+            continue;
+        }
+        if !seen_urls.insert(url.clone()) {
+            continue;
+        }
+        let desc_clean = clean_inline_html(&raw_desc);
+        let pub_clean = clean_inline_html(&raw_pub);
+        let snippet = if !pub_clean.is_empty() && !desc_clean.is_empty() {
+            format!("({}) {}", pub_clean, desc_clean)
+        } else if !desc_clean.is_empty() {
+            desc_clean
+        } else {
+            pub_clean
+        };
+
+        results.push(WebSearchResult {
+            title,
+            url,
+            snippet,
+        });
+    }
+
+    results
+}
+
+/// Extrai URLs `http://` e `https://` de um texto removendo pontuação final comum.
+pub(crate) fn extract_urls_from_text(text: &str, max_urls: usize) -> Vec<String> {
+    if max_urls == 0 {
+        return Vec::new();
+    }
+    let mut urls = Vec::new();
+    let mut seen = HashSet::new();
+    for raw_tok in text.split_whitespace() {
+        let trimmed_lead = raw_tok.trim_start_matches(|c: char| matches!(c, '(' | '[' | '{' | '<' | '"' | '\''));
+        if !trimmed_lead.starts_with("http://") && !trimmed_lead.starts_with("https://") {
+            continue;
+        }
+        let cleaned = trimmed_lead
+            .trim_end_matches(|c: char| {
+                matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '>' | '"' | '\'')
+            })
+            .to_string();
+        if (cleaned.starts_with("http://") || cleaned.starts_with("https://"))
+            && cleaned.len() > 10
+            && seen.insert(cleaned.clone())
+        {
+            urls.push(cleaned);
+            if urls.len() >= max_urls {
+                break;
             }
-            let payload: Value = resp.json().await?;
-            let mut results = Vec::new();
-            if let Some(arr) = payload.get("results").and_then(Value::as_array) {
-                for item in arr.iter().take(limit) {
-                    let title = item
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    let link = item
-                        .get("url")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    let snippet = item
-                        .get("content")
-                        .or_else(|| item.get("snippet"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if !title.is_empty() && !link.is_empty() {
-                        results.push(WebSearchResult {
-                            title,
-                            url: link,
-                            snippet,
+        }
+    }
+    urls
+}
+
+fn is_private_or_loopback_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let after_scheme = if let Some(s) = lower.strip_prefix("https://") {
+        s
+    } else if let Some(s) = lower.strip_prefix("http://") {
+        s
+    } else {
+        return true;
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_only = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if host_only.starts_with('[') {
+        host_only
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+    } else {
+        host_only.split(':').next().unwrap_or("")
+    };
+    if host.is_empty()
+        || host == "localhost"
+        || host == "::1"
+        || host == "0.0.0.0"
+        || host.ends_with(".local")
+    {
+        return true;
+    }
+    if host.starts_with("127.") || host.starts_with("10.") || host.starts_with("192.168.") || host.starts_with("169.254.") {
+        return true;
+    }
+    if let Some(rest) = host.strip_prefix("172.") {
+        if let Some(second) = rest.split('.').next() {
+            if let Ok(octet) = second.parse::<u8>() {
+                if (16..=31).contains(&octet) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Busca e extrai texto limpo de uma URL pública/HTTP com limite de caracteres e timeout configurável.
+pub(crate) async fn fetch_url_clean(
+    url: &str,
+    max_chars: usize,
+    timeout_secs: u64,
+) -> Result<(u16, String)> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        bail!("URL inválida '{}': use http:// ou https://", url);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs.max(2)))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        .build()?;
+    let resp = client.get(url).send().await?;
+    let status = resp.status().as_u16();
+    let ctype = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let raw_body = resp.text().await?;
+    let text = if ctype.contains("html") || raw_body.trim_start().starts_with('<') {
+        strip_html_to_text(&raw_body)
+    } else {
+        raw_body
+    };
+    let (capped, truncated) = truncate_chars(&text, max_chars.max(200));
+    let final_text = if truncated {
+        format!("{}\n... [truncado em {} caracteres]", capped, max_chars)
+    } else {
+        capped
+    };
+    Ok((status, final_text))
+}
+
+fn non_empty_env(keys: &[&str]) -> Option<String> {
+    for k in keys {
+        if let Ok(val) = std::env::var(k) {
+            let t = val.trim().to_string();
+            if !t.is_empty() {
+                return Some(t);
+            }
+        }
+    }
+    None
+}
+
+/// Executa pesquisa web multi-provedor com fallback automático:
+/// SearXNG (WMAP_SEARCH_URL) -> Brave API -> Tavily API -> Bing RSS -> Wikipedia API -> DuckDuckGo HTML.
+pub(crate) async fn execute_web_search(query: &str, limit: usize) -> Result<WebSearchPayload> {
+    let q_trimmed = query.trim();
+    if q_trimmed.is_empty() {
+        bail!("Consulta de pesquisa vazia");
+    }
+    let cap = limit.clamp(1, 15);
+    let encoded_q = percent_encode_query(q_trimmed);
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        .build()?;
+
+    let mut errors: Vec<String> = Vec::new();
+
+    // 1. SearXNG local/remoto (se configurado)
+    if let Some(base) = non_empty_env(&["WMAP_SEARCH_URL"]) {
+        let base_clean = base.trim_end_matches('/');
+        let url = format!("{}/search?q={}&format=json", base_clean, encoded_q);
+        match client.get(&url).send().await {
+            Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    let mut results = Vec::new();
+                    if let Some(arr) = payload.get("results").and_then(Value::as_array) {
+                        for item in arr.iter().take(cap) {
+                            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let link = item.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let snippet = item
+                                .get("content")
+                                .or_else(|| item.get("snippet"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            if !title.is_empty() && !link.is_empty() {
+                                results.push(WebSearchResult { title, url: link, snippet });
+                            }
+                        }
+                    }
+                    if !results.is_empty() {
+                        return Ok(WebSearchPayload {
+                            query: q_trimmed.to_string(),
+                            provider: "searxng".to_string(),
+                            results,
                         });
                     }
                 }
             }
-            return Ok::<(&'static str, Vec<WebSearchResult>), anyhow::Error>(("searxng", results));
+            Ok(resp) => errors.push(format!("searxng: HTTP {}", resp.status().as_u16())),
+            Err(e) => errors.push(format!("searxng: {}", e)),
         }
+    }
 
-        let ddg_url = format!("https://html.duckduckgo.com/html/?q={}", encoded_q);
-        let resp = client.get(&ddg_url).send().await?;
-        let status = resp.status();
-        if !status.is_success() {
-            bail!("DuckDuckGo retornou HTTP {} para '{}'", status.as_u16(), query_owned);
+    // 2. Brave Search API (se chave estiver configurada)
+    if let Some(api_key) = non_empty_env(&["WMAP_BRAVE_API_KEY", "BRAVE_API_KEY"]) {
+        let url = format!(
+            "https://api.search.brave.com/res/v1/web/search?q={}&count={}",
+            encoded_q, cap
+        );
+        match client
+            .get(&url)
+            .header("X-Subscription-Token", api_key)
+            .header("Accept", "application/json")
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    let mut results = Vec::new();
+                    if let Some(arr) = payload
+                        .get("web")
+                        .and_then(|w| w.get("results"))
+                        .and_then(Value::as_array)
+                    {
+                        for item in arr.iter().take(cap) {
+                            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let link = item.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let snippet = item.get("description").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            if !title.is_empty() && !link.is_empty() {
+                                results.push(WebSearchResult { title, url: link, snippet });
+                            }
+                        }
+                    }
+                    if !results.is_empty() {
+                        return Ok(WebSearchPayload {
+                            query: q_trimmed.to_string(),
+                            provider: "brave".to_string(),
+                            results,
+                        });
+                    }
+                }
+            }
+            Ok(resp) => errors.push(format!("brave: HTTP {}", resp.status().as_u16())),
+            Err(e) => errors.push(format!("brave: {}", e)),
         }
-        let html = resp.text().await?;
-        let results = parse_duckduckgo_html_results(&html, limit);
-        Ok(("duckduckgo", results))
+    }
+
+    // 3. Tavily API (se chave estiver configurada)
+    if let Some(api_key) = non_empty_env(&["WMAP_TAVILY_API_KEY", "TAVILY_API_KEY"]) {
+        match client
+            .post("https://api.tavily.com/search")
+            .json(&json!({
+                "api_key": api_key,
+                "query": q_trimmed,
+                "max_results": cap
+            }))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    let mut results = Vec::new();
+                    if let Some(arr) = payload.get("results").and_then(Value::as_array) {
+                        for item in arr.iter().take(cap) {
+                            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let link = item.get("url").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let snippet = item.get("content").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            if !title.is_empty() && !link.is_empty() {
+                                results.push(WebSearchResult { title, url: link, snippet });
+                            }
+                        }
+                    }
+                    if !results.is_empty() {
+                        return Ok(WebSearchPayload {
+                            query: q_trimmed.to_string(),
+                            provider: "tavily".to_string(),
+                            results,
+                        });
+                    }
+                }
+            }
+            Ok(resp) => errors.push(format!("tavily: HTTP {}", resp.status().as_u16())),
+            Err(e) => errors.push(format!("tavily: {}", e)),
+        }
+    }
+
+    // 4. Bing RSS (padrão sem chave de API)
+    let bing_url = format!("https://www.bing.com/search?q={}&format=rss&setlang=pt-BR", encoded_q);
+    match client.get(&bing_url).send().await {
+        Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+            if let Ok(xml) = resp.text().await {
+                let results = parse_bing_rss_results(&xml, cap);
+                if !results.is_empty() {
+                    return Ok(WebSearchPayload {
+                        query: q_trimmed.to_string(),
+                        provider: "bing-rss".to_string(),
+                        results,
+                    });
+                }
+            }
+        }
+        Ok(resp) => errors.push(format!("bing-rss: HTTP {}", resp.status().as_u16())),
+        Err(e) => errors.push(format!("bing-rss: {}", e)),
+    }
+
+    // 5. Wikipedia Query API (fallback sem chave de API: pt -> en)
+    for lang in ["pt", "en"] {
+        let wiki_url = format!(
+            "https://{}.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&format=json&srlimit={}",
+            lang, encoded_q, cap
+        );
+        match client
+            .get(&wiki_url)
+            .header("User-Agent", "WMapStudio/2.3 (https://github.com/build-source/wmap)")
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    let mut results = Vec::new();
+                    if let Some(arr) = payload
+                        .get("query")
+                        .and_then(|q| q.get("search"))
+                        .and_then(Value::as_array)
+                    {
+                        for item in arr.iter().take(cap) {
+                            let title = item.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                            let raw_snip = item.get("snippet").and_then(Value::as_str).unwrap_or("");
+                            let snippet = clean_inline_html(raw_snip);
+                            if !title.is_empty() {
+                                let slug = percent_encode_query(&title.replace(' ', "_"));
+                                let url = format!("https://{}.wikipedia.org/wiki/{}", lang, slug);
+                                results.push(WebSearchResult { title, url, snippet });
+                            }
+                        }
+                    }
+                    if !results.is_empty() {
+                        return Ok(WebSearchPayload {
+                            query: q_trimmed.to_string(),
+                            provider: format!("wikipedia-{}", lang),
+                            results,
+                        });
+                    }
+                }
+            }
+            Ok(resp) => errors.push(format!("wikipedia-{}: HTTP {}", lang, resp.status().as_u16())),
+            Err(e) => errors.push(format!("wikipedia-{}: {}", lang, e)),
+        }
+    }
+
+    // 6. DuckDuckGo HTML (apenas se HTTP 200 OK — ignora 202 anti-bot)
+    let ddg_url = format!("https://html.duckduckgo.com/html/?q={}", encoded_q);
+    match client.get(&ddg_url).send().await {
+        Ok(resp) if resp.status() == reqwest::StatusCode::OK => {
+            if let Ok(html) = resp.text().await {
+                let results = parse_duckduckgo_html_results(&html, cap);
+                if !results.is_empty() {
+                    return Ok(WebSearchPayload {
+                        query: q_trimmed.to_string(),
+                        provider: "duckduckgo".to_string(),
+                        results,
+                    });
+                }
+            }
+        }
+        Ok(resp) => errors.push(format!("duckduckgo: HTTP {}", resp.status().as_u16())),
+        Err(e) => errors.push(format!("duckduckgo: {}", e)),
+    }
+
+    if errors.len() >= 3 && errors.iter().all(|e| !e.contains("HTTP 200")) {
+        // Se todas as tentativas falharam por erro de rede/HTTP não-200, ainda devolve vazio sem abortar se ao menos algum provedor respondeu, ou erro se nenhum alcançou a rede
+        let all_network_fail = errors.iter().all(|e| !e.contains(": HTTP "));
+        if all_network_fail {
+            bail!("Falha de rede na busca web: {}", errors.join(" | "));
+        }
+    }
+
+    Ok(WebSearchPayload {
+        query: q_trimmed.to_string(),
+        provider: "none".to_string(),
+        results: Vec::new(),
+    })
+}
+
+fn should_auto_fetch_result_url(url: &str) -> bool {
+    if is_private_or_loopback_url(url) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.contains("youtube.com/") || lower.contains("youtu.be/") {
+        return false;
+    }
+    let path_only = lower.split(['?', '#']).next().unwrap_or(&lower);
+    !path_only.ends_with(".pdf")
+        && !path_only.ends_with(".zip")
+        && !path_only.ends_with(".tar.gz")
+        && !path_only.ends_with(".mp4")
+        && !path_only.ends_with(".mp3")
+        && !path_only.ends_with(".png")
+        && !path_only.ends_with(".jpg")
+        && !path_only.ends_with(".jpeg")
+        && !path_only.ends_with(".webp")
+}
+
+/// Executa pesquisa web + extração automática de links/página líder para grounded RAG em tempo real no Chat.
+pub(crate) async fn execute_chat_web_grounding(
+    raw_query: &str,
+    limit: usize,
+    fetch_top_page: bool,
+) -> Result<ChatWebGroundingResponse> {
+    let t0 = Instant::now();
+    let trimmed = raw_query.trim();
+    let cap = limit.clamp(1, 8);
+
+    let explicit_urls = extract_urls_from_text(trimmed, 2);
+    let mut fetched_pages: Vec<FetchedWebPage> = Vec::new();
+    for url in &explicit_urls {
+        if is_private_or_loopback_url(url) {
+            continue;
+        }
+        if let Ok((status, text)) = fetch_url_clean(url, 3_200, 8).await {
+            if (200..400).contains(&status) && !text.trim().is_empty() {
+                fetched_pages.push(FetchedWebPage {
+                    url: url.clone(),
+                    title: url.clone(),
+                    excerpt: text,
+                    status,
+                });
+            }
+        }
+    }
+
+    let mut clean_query = trimmed.to_string();
+    for u in &explicit_urls {
+        clean_query = clean_query.replace(u, " ");
+    }
+    clean_query = clean_query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (clean_capped, _) = truncate_chars(&clean_query, 220);
+    let search_query = clean_capped.trim().to_string();
+
+    let mut provider = if fetched_pages.is_empty() {
+        "none".to_string()
+    } else {
+        "url-fetch".to_string()
     };
+    let mut results: Vec<WebSearchResult> = Vec::new();
 
-    let (provider, results) = match tokio::runtime::Handle::try_current() {
-        Ok(handle) => handle.block_on(fetch_fut)?,
+    if search_query.chars().filter(|c| !c.is_whitespace()).count() >= 2 {
+        if let Ok(payload) = execute_web_search(&search_query, cap).await {
+            if !payload.results.is_empty() {
+                provider = payload.provider;
+                results = payload.results;
+            }
+        }
+    }
+
+    if fetch_top_page && fetched_pages.is_empty() && !results.is_empty() {
+        for r in results.iter().take(2) {
+            if !should_auto_fetch_result_url(&r.url) {
+                continue;
+            }
+            if let Ok((status, text)) = fetch_url_clean(&r.url, 2_200, 4).await {
+                if (200..400).contains(&status) && text.trim().len() >= 80 {
+                    fetched_pages.push(FetchedWebPage {
+                        url: r.url.clone(),
+                        title: r.title.clone(),
+                        excerpt: text,
+                        status,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut context_block = String::new();
+    if !results.is_empty() || !fetched_pages.is_empty() {
+        context_block.push_str(&format!(
+            "[ACESSO À INTERNET EM TEMPO REAL — WMap Studio Web Search ({})]\n",
+            provider
+        ));
+        for (idx, r) in results.iter().enumerate() {
+            context_block.push_str(&format!("[{}] {} — {}\n", idx + 1, r.title, r.url));
+            if !r.snippet.is_empty() {
+                context_block.push_str(&format!("    {}\n", r.snippet));
+            }
+        }
+        for page in &fetched_pages {
+            context_block.push_str(&format!(
+                "\n[CONTEÚDO EXTRAÍDO DA PÁGINA: {} (HTTP {})]\n{}\n",
+                page.url, page.status, page.excerpt
+            ));
+        }
+        context_block.push_str(
+            "\nUse estas informações atualizadas da web para responder ao usuário com precisão. \
+             Cite as fontes relevantes com links Markdown quando útil. \
+             Nunca diga que não tem acesso à internet quando resultados forem fornecidos acima.",
+        );
+    }
+
+    Ok(ChatWebGroundingResponse {
+        query: if search_query.is_empty() {
+            trimmed.to_string()
+        } else {
+            search_query
+        },
+        provider,
+        results,
+        fetched_pages,
+        context_block,
+        elapsed_ms: t0.elapsed().as_millis() as u64,
+    })
+}
+
+fn tool_search_web(args: &Value) -> Result<ToolExecResult> {
+    let query = required_str(args, "query")?.trim().to_string();
+    let limit = parse_bounded_usize(args.get("limit"), 6, 1, 15);
+    let q_clone = query.clone();
+    let payload = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(execute_web_search(&q_clone, limit))?,
         Err(_) => tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?
-            .block_on(fetch_fut)?,
+            .block_on(execute_web_search(&q_clone, limit))?,
     };
 
     let out = json!({
-        "query": query.trim(),
-        "provider": provider,
-        "results": results,
+        "query": payload.query,
+        "provider": payload.provider,
+        "results": payload.results,
     });
     let raw = serde_json::to_string_pretty(&out).unwrap_or_else(|_| out.to_string());
     let (capped, truncated) = truncate_chars(&raw, MAX_TOOL_TEXT_CHARS);
@@ -4707,5 +5226,68 @@ mod tests {
 
         let limited = parse_duckduckgo_html_results(sample_html, 1);
         assert_eq!(limited.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_bing_rss_results_cdata_and_pubdate() {
+        let sample_xml = r###"<?xml version="1.0" encoding="utf-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title><![CDATA[Cotação do Dólar Hoje &amp; Câmbio]]></title>
+            <link>https://economia.uol.com.br/cotacoes/cambio/</link>
+            <description><![CDATA[Veja o valor do <b>dólar</b> comercial atualizado.]]></description>
+            <pubDate>Thu, 17 Dec 2026 10:00:00 GMT</pubDate>
+          </item>
+          <item>
+            <title>Duplicate URL</title>
+            <link>https://economia.uol.com.br/cotacoes/cambio/</link>
+            <description>Should be deduplicated</description>
+          </item>
+          <item>
+            <title>Rust Language</title>
+            <link>https://www.rust-lang.org/</link>
+            <description>Systems programming &amp; safety.</description>
+          </item>
+        </channel></rss>"###;
+
+        let parsed = parse_bing_rss_results(sample_xml, 5);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].title, "Cotação do Dólar Hoje & Câmbio");
+        assert_eq!(parsed[0].url, "https://economia.uol.com.br/cotacoes/cambio/");
+        assert!(parsed[0].snippet.contains("Thu, 17 Dec 2026 10:00:00 GMT"));
+        assert!(parsed[0].snippet.contains("Veja o valor do dólar comercial atualizado."));
+        assert_eq!(parsed[1].title, "Rust Language");
+        assert_eq!(parsed[1].url, "https://www.rust-lang.org/");
+        assert_eq!(parsed[1].snippet, "Systems programming & safety.");
+    }
+
+    #[test]
+    fn test_extract_urls_from_text_trims_punctuation() {
+        let text = "Leia https://www.rust-lang.org/learn, e veja também (https://docs.rs/lopdf/latest/lopdf/). Ignorar http://curto e duplicata https://www.rust-lang.org/learn!";
+        let urls = extract_urls_from_text(text, 5);
+        assert_eq!(
+            urls,
+            vec![
+                "https://www.rust-lang.org/learn".to_string(),
+                "https://docs.rs/lopdf/latest/lopdf/".to_string(),
+                "http://curto".to_string(),
+            ]
+        );
+        let capped = extract_urls_from_text(text, 1);
+        assert_eq!(capped.len(), 1);
+    }
+
+    #[test]
+    fn test_is_private_or_loopback_url() {
+        assert!(is_private_or_loopback_url("http://127.0.0.1:11434/health"));
+        assert!(is_private_or_loopback_url("http://localhost:8080/api"));
+        assert!(is_private_or_loopback_url("http://192.168.1.10/"));
+        assert!(is_private_or_loopback_url("http://10.0.0.1/status"));
+        assert!(is_private_or_loopback_url("http://172.20.5.1/"));
+        assert!(is_private_or_loopback_url("http://169.254.169.254/latest"));
+        assert!(is_private_or_loopback_url("http://printer.local/"));
+        assert!(is_private_or_loopback_url("file:///etc/passwd"));
+        assert!(!is_private_or_loopback_url("https://www.rust-lang.org/"));
+        assert!(!is_private_or_loopback_url("https://172.32.0.1/ok"));
     }
 }

@@ -14,7 +14,7 @@ use futures_util::future::join_all;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -801,6 +801,194 @@ pub fn delete_workspace_at(path: &Path, id: &str) -> Result<Vec<WorkspaceProfile
 
 pub fn delete_workspace(id: &str) -> Result<Vec<WorkspaceProfile>> {
     delete_workspace_at(&default_workspaces_path(), id)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FsDirectoryEntry {
+    pub name: String,
+    pub path: String,
+    pub is_git: bool,
+    pub has_skills: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FsBrowseResponse {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub home_path: String,
+    pub quick_roots: Vec<FsDirectoryEntry>,
+    pub directories: Vec<FsDirectoryEntry>,
+}
+
+pub fn user_home_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(p) = std::env::var("USERPROFILE") {
+            let t = p.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Ok(p) = std::env::var("HOME") {
+            let t = p.trim();
+            if !t.is_empty() {
+                return PathBuf::from(t);
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn dir_entry_flags(path: &Path) -> (bool, bool) {
+    let is_git = path.join(".git").exists();
+    let has_skills = path.join(".wmap").join("skills").is_dir()
+        || path.join(".agents").join("skills").is_dir()
+        || path.join(".claude").join("skills").is_dir();
+    (is_git, has_skills)
+}
+
+pub fn browse_directories(
+    requested: Option<&str>,
+    filter: Option<&str>,
+    show_hidden: bool,
+) -> Result<FsBrowseResponse> {
+    let home_raw = user_home_dir();
+    let home_path_buf = std::fs::canonicalize(&home_raw).unwrap_or(home_raw);
+
+    let resolved_req: Option<PathBuf> = requested
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| {
+            if raw == "~" {
+                home_path_buf.clone()
+            } else if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+                home_path_buf.join(rest)
+            } else {
+                PathBuf::from(raw)
+            }
+        });
+
+    let mut target = match resolved_req {
+        Some(p) if p.is_dir() => p,
+        _ => home_path_buf.clone(),
+    };
+    if let Ok(canon) = std::fs::canonicalize(&target) {
+        target = canon;
+    }
+
+    let parent_path = target.parent().map(|p| p.to_string_lossy().to_string());
+    let filter_lower = filter
+        .map(|f| f.trim().to_ascii_lowercase())
+        .filter(|f| !f.is_empty());
+
+    let mut dirs: Vec<FsDirectoryEntry> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&target) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !show_hidden && name.starts_with('.') {
+                continue;
+            }
+            if let Some(ref f) = filter_lower {
+                if !name.to_ascii_lowercase().contains(f) {
+                    continue;
+                }
+            }
+            let (is_git, has_skills) = dir_entry_flags(&path);
+            dirs.push(FsDirectoryEntry {
+                name,
+                path: path.to_string_lossy().to_string(),
+                is_git,
+                has_skills,
+            });
+        }
+    }
+    dirs.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    dirs.truncate(200);
+
+    let mut quick_roots: Vec<FsDirectoryEntry> = Vec::new();
+    let mut seen_roots: HashSet<String> = HashSet::new();
+    let mut push_root = |label: String, p: PathBuf| {
+        if !p.is_dir() {
+            return;
+        }
+        let canon = std::fs::canonicalize(&p).unwrap_or(p);
+        let key = canon.to_string_lossy().to_string();
+        if seen_roots.insert(key.clone()) {
+            let (is_git, has_skills) = dir_entry_flags(&canon);
+            quick_roots.push(FsDirectoryEntry {
+                name: label,
+                path: key,
+                is_git,
+                has_skills,
+            });
+        }
+    };
+
+    push_root("Home".to_string(), home_path_buf.clone());
+    if let Ok(cwd_now) = std::env::current_dir() {
+        let lbl = cwd_now
+            .file_name()
+            .map(|n| format!("Atual ({})", n.to_string_lossy()))
+            .unwrap_or_else(|| "Workspace Atual".to_string());
+        push_root(lbl, cwd_now);
+    }
+    for sub in [
+        "Desktop",
+        "Documents",
+        "Documentos",
+        "Projects",
+        "Projetos",
+        "Computadores",
+        "dev",
+        "workspace",
+    ] {
+        let p = home_path_buf.join(sub);
+        if p.is_dir() {
+            push_root(sub.to_string(), p);
+        }
+    }
+    if let Ok(saved) = list_workspaces() {
+        for ws in saved {
+            push_root(ws.name, PathBuf::from(ws.cwd));
+        }
+    }
+
+    Ok(FsBrowseResponse {
+        current_path: target.to_string_lossy().to_string(),
+        parent_path,
+        home_path: home_path_buf.to_string_lossy().to_string(),
+        quick_roots,
+        directories: dirs,
+    })
+}
+
+pub fn create_directory_at(parent: &str, name: &str) -> Result<PathBuf> {
+    let parent_path = PathBuf::from(parent.trim());
+    if !parent_path.is_dir() {
+        bail!("Diretório pai inválido: '{}'", parent);
+    }
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 120
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        bail!("Nome de pasta inválido: '{}'", name);
+    }
+    let dest = parent_path.join(trimmed);
+    std::fs::create_dir_all(&dest)
+        .with_context(|| format!("Falha ao criar pasta '{}'", dest.display()))?;
+    Ok(dest)
 }
 
 // ============================================================================
@@ -2791,5 +2979,44 @@ index 1111111..2222222 100644
 
         assert!(mgr.kill_session(&info.id).unwrap());
         assert!(!mgr.list_sessions().iter().any(|s| s.id == info.id));
+    }
+
+    #[test]
+    fn test_browse_directories_and_mkdir() {
+        let tmp = std::env::temp_dir().join(format!("wmap_fs_browse_{}", now_ms()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let proj = tmp.join("meu-projeto");
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        std::fs::create_dir_all(proj.join(".wmap").join("skills")).unwrap();
+        std::fs::create_dir_all(tmp.join(".oculta")).unwrap();
+        std::fs::write(tmp.join("arquivo.txt"), "ignorar").unwrap();
+
+        let resp = browse_directories(
+            Some(&tmp.to_string_lossy()),
+            None,
+            false,
+        )
+        .expect("browse");
+        assert_eq!(resp.directories.len(), 1);
+        assert_eq!(resp.directories[0].name, "meu-projeto");
+        assert!(resp.directories[0].is_git);
+        assert!(resp.directories[0].has_skills);
+
+        let hidden_resp = browse_directories(
+            Some(&tmp.to_string_lossy()),
+            Some("ocul"),
+            true,
+        )
+        .expect("browse hidden");
+        assert_eq!(hidden_resp.directories.len(), 1);
+        assert_eq!(hidden_resp.directories[0].name, ".oculta");
+
+        let created = create_directory_at(&tmp.to_string_lossy(), "nova_pasta").expect("mkdir");
+        assert!(created.is_dir());
+        assert!(create_directory_at(&tmp.to_string_lossy(), "../ruim").is_err());
+        assert!(create_directory_at(&tmp.to_string_lossy(), "a/b").is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

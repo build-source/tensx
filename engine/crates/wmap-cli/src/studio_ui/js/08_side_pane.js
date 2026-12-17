@@ -22,6 +22,23 @@
           btn.textContent = showCode ? 'Ver Preview' : 'Ver Código';
         });
       });
+      if (window.katex && typeof window.katex.renderToString === 'function') {
+        container.querySelectorAll('.wmap-math-display:not([data-rendered="1"]), .wmap-math-inline:not([data-rendered="1"])').forEach(el => {
+          const tex = decodeURIComponent(el.dataset.tex || '');
+          const isDisplay = el.classList.contains('wmap-math-display');
+          if (!tex) return;
+          try {
+            el.innerHTML = window.katex.renderToString(tex, {
+              displayMode: isDisplay,
+              throwOnError: false,
+              strict: false,
+            });
+            el.dataset.rendered = '1';
+          } catch {}
+        });
+      } else if (container.querySelector('.wmap-math-display:not([data-rendered="1"]), .wmap-math-inline:not([data-rendered="1"])')) {
+        window.addEventListener('load', () => { hydrateRichBlocks(container); }, { once: true });
+      }
       if (window.mermaid) {
         if (!mermaidInited) {
           try {

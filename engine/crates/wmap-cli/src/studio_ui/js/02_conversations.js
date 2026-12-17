@@ -44,6 +44,9 @@
         closeUpdateModal();
         if (typeof closeMcpsModal === 'function') closeMcpsModal();
         if (typeof closeAuditModal === 'function') closeAuditModal();
+        document.getElementById('folder-picker-modal')?.classList.add('hidden');
+        document.getElementById('projects-modal')?.classList.add('hidden');
+        document.getElementById('skills-modal')?.classList.add('hidden');
       }
     });
 
@@ -68,6 +71,8 @@
         starred: !!c.starred,
         tags: Array.isArray(c.tags) ? c.tags : [],
         folder: c.folder || '',
+        systemPrompt: c.system_prompt || '',
+        activeSkills: Array.isArray(c.active_skills) ? c.active_skills : [],
         messageCount: typeof c.message_count === 'number' ? c.message_count : (Array.isArray(c.messages) ? c.messages.length : 0),
         messages: Array.isArray(c.messages) ? c.messages.map(normalizeMessageFromServer) : null,
       };
@@ -130,6 +135,8 @@
         starred: typeof conv.starred === 'boolean' ? conv.starred : undefined,
         tags: Array.isArray(conv.tags) ? conv.tags : undefined,
         folder: typeof conv.folder === 'string' ? conv.folder : undefined,
+        system_prompt: typeof conv.systemPrompt === 'string' ? conv.systemPrompt : undefined,
+        active_skills: Array.isArray(conv.activeSkills) ? conv.activeSkills : undefined,
         messages: (conv.messages || []).map(m => ({
           role: m.role,
           content: m.content || '',
@@ -399,6 +406,8 @@
         starred: false,
         tags: [],
         folder: '',
+        systemPrompt: '',
+        activeSkills: [],
         messageCount: 0,
         messages: [],
       };
@@ -507,9 +516,13 @@
           if (Array.isArray(patch.tags)) c.tags = patch.tags;
           if (typeof patch.folder === 'string') c.folder = patch.folder;
           if (typeof patch.title === 'string') c.title = patch.title;
+          if (typeof patch.system_prompt === 'string') c.systemPrompt = patch.system_prompt;
+          if (Array.isArray(patch.active_skills)) c.activeSkills = patch.active_skills;
         }
         sortConversationsList();
         renderSidebar();
+        if (id === activeConvId && typeof syncSystemPromptUi === 'function') syncSystemPromptUi();
+        if (id === activeConvId && typeof window.syncComposerSkillsBadge === 'function') window.syncComposerSkillsBadge();
         return true;
       } catch {
         return false;
@@ -672,10 +685,274 @@
       });
     }
 
+    // ---------- Context Window Meter, Personas, TTS & Fork/Edit ----------
+    const PERSONA_PRESETS = [
+      { label: 'Padrão', prompt: '' },
+      { label: 'Engenheiro Rust', prompt: 'Você é um engenheiro sênior de Rust e sistemas de alta performance. Seja direto, priorize segurança de memória, zero-copy, concorrência limpa e exemplos compiláveis.' },
+      { label: 'Revisor', prompt: 'Você é um revisor técnico rigoroso. Analise bugs, edge cases, segurança, complexidade e clareza antes de sugerir mudanças concisas.' },
+      { label: 'Tradutor PT/EN', prompt: 'Você é um tradutor técnico bilíngue (Português-BR e Inglês). Traduza preservando termos técnicos, formatação Markdown e fluidez natural.' },
+      { label: 'Professor', prompt: 'Explique passo a passo com clareza didática, analogias práticas e exemplos graduais do básico ao avançado.' },
+      { label: 'Executivo', prompt: 'Responda em formato executivo: resumo em 2 linhas, pontos-chave em bullet points objetivos e recomendação prática.' },
+    ];
+
+    function formatShortTokens(n) {
+      if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+      return String(n);
+    }
+
+    function getActiveModelContextLimit() {
+      const m = (availableModels || []).find(x => x.name === selectedModel);
+      const raw = Number(m && (m.context_length || m.num_ctx || m.max_context)) || 0;
+      return raw > 0 ? raw : 16384;
+    }
+
+    function updateContextMeter() {
+      const bar = document.getElementById('context-meter-bar');
+      const txt = document.getElementById('context-meter-text');
+      const fill = document.getElementById('context-meter-fill');
+      const compactSuggestionBtn = document.getElementById('context-meter-compact-btn');
+      if (!bar || !txt || !fill) return;
+      const conv = getActiveConv();
+      const msgs = (conv && Array.isArray(conv.messages)) ? conv.messages : [];
+      const sysLen = conv && conv.systemPrompt ? conv.systemPrompt.length : 0;
+      if (!conv || (msgs.length === 0 && sysLen === 0)) {
+        bar.classList.add('hidden');
+        bar.classList.remove('flex');
+        return;
+      }
+      let totalChars = sysLen;
+      for (const m of msgs) {
+        totalChars += (m.content ? m.content.length : 0) + (m.thinking ? m.thinking.length : 0) + 24;
+      }
+      const estTokens = Math.max(1, Math.ceil(totalChars / 3.6));
+      const maxCtx = getActiveModelContextLimit();
+      const pct = Math.min(100, Math.round((estTokens / maxCtx) * 100));
+      bar.classList.remove('hidden');
+      bar.classList.add('flex');
+      txt.textContent = `~${formatShortTokens(estTokens)} / ${formatShortTokens(maxCtx)} tok (${pct}%)`;
+      fill.style.width = `${Math.max(2, pct)}%`;
+      fill.classList.remove('bg-tertiary', 'bg-primary', 'bg-error');
+      if (pct >= 80) {
+        fill.classList.add('bg-error');
+      } else if (pct >= 60) {
+        fill.classList.add('bg-primary');
+      } else {
+        fill.classList.add('bg-tertiary');
+      }
+      if (compactSuggestionBtn) {
+        compactSuggestionBtn.classList.toggle('hidden', pct < 70 || msgs.length < 2);
+      }
+    }
+
+    (function initContextMeterCompactBtn() {
+      const btn = document.getElementById('context-meter-compact-btn');
+      if (!btn) return;
+      btn.addEventListener('click', () => {
+        if (typeof tryHandleSlashCommand === 'function') {
+          tryHandleSlashCommand('/compact');
+        }
+      });
+    })();
+
+    let sysPromptSaveTimer = null;
+    function syncSystemPromptUi() {
+      const textarea = document.getElementById('conv-system-prompt');
+      const presetsWrap = document.getElementById('persona-presets-wrap');
+      const clearBtnEl = document.getElementById('clear-system-prompt-btn');
+      const conv = getActiveConv();
+      const curPrompt = (conv && conv.systemPrompt) ? conv.systemPrompt : '';
+      if (textarea && document.activeElement !== textarea) {
+        textarea.value = curPrompt;
+      }
+      if (presetsWrap) {
+        if (!presetsWrap.dataset.built) {
+          presetsWrap.dataset.built = '1';
+          presetsWrap.innerHTML = '';
+          PERSONA_PRESETS.forEach((p) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'persona-preset-btn px-2 py-0.5 rounded-md border border-outline-variant/60 bg-surface-container text-[10.5px] text-on-surface-variant hover:text-primary hover:border-primary/45 transition-colors';
+            b.dataset.presetPrompt = p.prompt;
+            b.textContent = p.label;
+            b.addEventListener('click', async () => {
+              const c = getActiveConv();
+              if (!c) return;
+              c.systemPrompt = p.prompt;
+              if (textarea) textarea.value = p.prompt;
+              syncSystemPromptUi();
+              updateContextMeter();
+              await patchConversationMeta(c.id, { system_prompt: p.prompt });
+              showToast(p.prompt ? `Persona "${p.label}" aplicada à conversa.` : 'Persona restaurada para o padrão.');
+            });
+            presetsWrap.appendChild(b);
+          });
+        }
+        presetsWrap.querySelectorAll('.persona-preset-btn').forEach((b) => {
+          const isMatch = (b.dataset.presetPrompt || '').trim() === curPrompt.trim();
+          b.classList.toggle('bg-primary/15', isMatch);
+          b.classList.toggle('border-primary/45', isMatch);
+          b.classList.toggle('text-primary', isMatch);
+        });
+      }
+      if (textarea && !textarea.dataset.bound) {
+        textarea.dataset.bound = '1';
+        textarea.addEventListener('input', () => {
+          const c = getActiveConv();
+          if (!c) return;
+          c.systemPrompt = textarea.value;
+          updateContextMeter();
+          clearTimeout(sysPromptSaveTimer);
+          sysPromptSaveTimer = setTimeout(() => {
+            patchConversationMeta(c.id, { system_prompt: textarea.value.trim() });
+          }, 450);
+        });
+      }
+      if (clearBtnEl && !clearBtnEl.dataset.bound) {
+        clearBtnEl.dataset.bound = '1';
+        clearBtnEl.addEventListener('click', async () => {
+          const c = getActiveConv();
+          if (!c) return;
+          c.systemPrompt = '';
+          if (textarea) textarea.value = '';
+          syncSystemPromptUi();
+          updateContextMeter();
+          await patchConversationMeta(c.id, { system_prompt: '' });
+          showToast('System prompt da conversa limpo.');
+        });
+      }
+      if (toggleDrawerBtn) {
+        toggleDrawerBtn.classList.toggle('ring-1', !!curPrompt.trim());
+        toggleDrawerBtn.classList.toggle('ring-primary/50', !!curPrompt.trim());
+      }
+    }
+
+    let activeTtsBtn = null;
+    function stopStudioTts() {
+      if (window.speechSynthesis) {
+        try { window.speechSynthesis.cancel(); } catch {}
+      }
+      if (activeTtsBtn) {
+        const ic = activeTtsBtn.querySelector('.material-symbols-outlined');
+        if (ic) ic.textContent = 'volume_up';
+        activeTtsBtn.classList.remove('text-primary', 'bg-primary/15');
+        activeTtsBtn.title = 'Ouvir resposta';
+        activeTtsBtn = null;
+      }
+    }
+    window.addEventListener('pagehide', stopStudioTts);
+
+    function cleanTextForTts(md) {
+      return String(md || '')
+        .replace(/```[\s\S]*?```/g, ' Bloco de código. ')
+        .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+        .replace(/[#>*_`~$]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 6000);
+    }
+
+    function toggleStudioTts(markdownText, btn) {
+      if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+        showToast('Seu navegador não suporta leitura em voz alta (TTS).');
+        return;
+      }
+      const wasSameActive = activeTtsBtn === btn && window.speechSynthesis.speaking;
+      stopStudioTts();
+      if (wasSameActive) return;
+
+      const clean = cleanTextForTts(markdownText);
+      if (!clean) return;
+      const utt = new SpeechSynthesisUtterance(clean);
+      utt.lang = 'pt-BR';
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const ptVoice = voices.find(v => (v.lang || '').toLowerCase().startsWith('pt-br'))
+        || voices.find(v => (v.lang || '').toLowerCase().startsWith('pt'));
+      if (ptVoice) utt.voice = ptVoice;
+      utt.onend = () => stopStudioTts();
+      utt.onerror = () => stopStudioTts();
+      activeTtsBtn = btn;
+      const ic = btn.querySelector('.material-symbols-outlined');
+      if (ic) ic.textContent = 'stop_circle';
+      btn.classList.add('text-primary', 'bg-primary/15');
+      btn.title = 'Parar leitura';
+      window.speechSynthesis.speak(utt);
+    }
+
+    async function forkConversationAt(msgIdx) {
+      const src = getActiveConv();
+      if (!src || !Array.isArray(src.messages) || msgIdx < 0 || msgIdx >= src.messages.length) return;
+      const now = Date.now();
+      const baseTitle = (src.title || 'Nova conversa').replace(/^↳\s*/, '').trim();
+      const clonedMsgs = src.messages.slice(0, msgIdx + 1).map(m => ({
+        role: m.role,
+        content: m.content || '',
+        thinking: m.thinking || '',
+        meta: m.meta || '',
+        webSources: Array.isArray(m.webSources) ? m.webSources : undefined,
+        webProvider: m.webProvider || undefined,
+        attachments: Array.isArray(m.attachments)
+          ? m.attachments.map(a => ({ ...a }))
+          : [],
+        images: Array.isArray(m.images) ? [...m.images] : undefined,
+      }));
+      const forked = {
+        id: 'c_' + now + '_' + Math.random().toString(36).slice(2, 6),
+        title: `↳ ${baseTitle}`.slice(0, 46),
+        model: src.model || selectedModel || '',
+        createdAt: now,
+        updatedAt: now,
+        pinned: false,
+        starred: false,
+        tags: Array.isArray(src.tags) ? [...src.tags] : [],
+        folder: src.folder || '',
+        systemPrompt: src.systemPrompt || '',
+        activeSkills: Array.isArray(src.activeSkills) ? [...src.activeSkills] : [],
+        messageCount: clonedMsgs.length,
+        messages: clonedMsgs,
+      };
+      conversations.unshift(forked);
+      sortConversationsList();
+      activeConvId = forked.id;
+      renderSidebar();
+      renderActiveConversation();
+      syncComposerState();
+      await persistConversation(forked);
+      showToast(`Conversa ramificada (${clonedMsgs.length} msg${clonedMsgs.length > 1 ? 's' : ''}).`);
+    }
+
+    async function editAndResendUserMessage(msgIdx, newText) {
+      const conv = getActiveConv();
+      if (!conv || !Array.isArray(conv.messages) || msgIdx < 0 || msgIdx >= conv.messages.length) return;
+      if (isConvGenerating(conv.id)) {
+        showToast('Aguarde a resposta atual terminar ou clique Parar antes de editar.');
+        return;
+      }
+      const trimmed = (newText || '').trim();
+      if (!trimmed) {
+        showToast('A mensagem não pode ficar vazia.');
+        return;
+      }
+      conv.messages[msgIdx].content = trimmed;
+      conv.messages = conv.messages.slice(0, msgIdx + 1);
+      conv.messageCount = conv.messages.length;
+      conv.updatedAt = Date.now();
+      await persistConversation(conv);
+      renderSidebar();
+      renderActiveConversation();
+      if (agentModeEnabled && typeof runAgentTurn === 'function') {
+        await runAgentTurn(conv, trimmed);
+      } else if (typeof runAssistantTurn === 'function') {
+        await runAssistantTurn(conv);
+      }
+    }
+
     function renderActiveConversation() {
       remoteStreamUi = null;
       const conv = getActiveConv();
       messagesFeed.innerHTML = '';
+      if (typeof syncSystemPromptUi === 'function') syncSystemPromptUi();
+      if (typeof window.syncComposerSkillsBadge === 'function') window.syncComposerSkillsBadge();
+      if (typeof updateContextMeter === 'function') updateContextMeter();
       if (!conv || !conv.messages || conv.messages.length === 0) {
         welcomeView.classList.remove('hidden');
         messagesFeed.classList.add('hidden');
@@ -686,10 +963,10 @@
       const liveRun = activeRuns.get(conv.id);
       conv.messages.forEach((m, idx) => {
         if (m.role === 'user') {
-          messagesFeed.appendChild(buildUserBubble(m));
+          messagesFeed.appendChild(buildUserBubble(m, idx));
         } else {
           const isLast = idx === conv.messages.length - 1;
-          const block = buildAssistantBlock(m, isLast);
+          const block = buildAssistantBlock(m, isLast, idx);
           if (liveRun && m === liveRun.assistantMsg) {
             liveRun.ui = block;
             if (!m.content && !m.thinking) {
@@ -703,14 +980,15 @@
           messagesFeed.appendChild(block.root);
         }
       });
+      if (typeof hydrateRichBlocks === 'function') hydrateRichBlocks(messagesFeed);
       chatScroll.scrollTop = chatScroll.scrollHeight;
     }
 
-    function buildUserBubble(m) {
+    function buildUserBubble(m, msgIdx = -1) {
       const row = document.createElement('div');
-      row.className = 'chat-msg-item flex justify-end w-full min-w-0';
+      row.className = 'chat-msg-item group flex justify-end w-full min-w-0';
       const inner = document.createElement('div');
-      inner.className = 'max-w-[90%] sm:max-w-[82%] min-w-0 overflow-hidden p-3 sm:p-3.5 rounded-2xl rounded-tr-sm bg-primary/14 border border-primary/28 shadow-sm flex flex-col gap-2.5';
+      inner.className = 'max-w-[90%] sm:max-w-[82%] min-w-0 overflow-hidden p-3 sm:p-3.5 rounded-2xl rounded-tr-sm bg-primary/14 border border-primary/28 shadow-sm flex flex-col gap-2';
       const atts = Array.isArray(m.attachments) ? m.attachments : [];
       if (atts.length > 0) {
         const gallery = document.createElement('div');
@@ -759,11 +1037,80 @@
       p.className = 'text-[14px] text-on-surface leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]';
       p.textContent = m.content;
       inner.appendChild(p);
+
+      if (msgIdx >= 0) {
+        const actions = document.createElement('div');
+        actions.className = 'flex items-center justify-end gap-1 pt-0.5 text-outline opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity';
+        actions.innerHTML = `
+          <button type="button" class="edit-user-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-surface-container-high/80 text-on-surface-variant hover:text-primary text-[11px] transition-colors" title="Editar mensagem e reenviar a partir daqui">
+            <span class="material-symbols-outlined text-[13px]">edit</span><span>Editar</span>
+          </button>
+          <button type="button" class="fork-msg-btn inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-surface-container-high/80 text-on-surface-variant hover:text-primary text-[11px] transition-colors" title="Ramificar nova conversa a partir desta mensagem">
+            <span class="material-symbols-outlined text-[13px]">call_split</span><span>Ramificar</span>
+          </button>
+        `;
+        const editBtn = actions.querySelector('.edit-user-btn');
+        const forkBtn = actions.querySelector('.fork-msg-btn');
+        if (forkBtn) {
+          forkBtn.addEventListener('click', () => forkConversationAt(msgIdx));
+        }
+        if (editBtn) {
+          editBtn.addEventListener('click', () => {
+            if (isConvGenerating(activeConvId)) {
+              showToast('Aguarde a resposta terminar ou clique Parar antes de editar.');
+              return;
+            }
+            if (inner.querySelector('.user-edit-box')) return;
+            p.classList.add('hidden');
+            actions.classList.add('hidden');
+            const box = document.createElement('div');
+            box.className = 'user-edit-box flex flex-col gap-2 w-full min-w-[220px] sm:min-w-[340px]';
+            const ta = document.createElement('textarea');
+            ta.rows = Math.min(8, Math.max(2, (m.content || '').split('\n').length + 1));
+            ta.value = m.content || '';
+            ta.className = 'w-full px-2.5 py-2 rounded-xl bg-surface-container-lowest/95 border border-primary/45 focus:border-primary focus:ring-0 text-[13.5px] text-on-surface leading-relaxed resize-y';
+            const bar = document.createElement('div');
+            bar.className = 'flex items-center justify-end gap-1.5';
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'px-2.5 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant text-[11.5px] transition-colors';
+            cancelBtn.textContent = 'Cancelar';
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'px-2.5 py-1 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[11.5px] font-semibold transition-colors';
+            saveBtn.textContent = 'Salvar e Reenviar';
+            cancelBtn.addEventListener('click', () => {
+              box.remove();
+              p.classList.remove('hidden');
+              actions.classList.remove('hidden');
+            });
+            saveBtn.addEventListener('click', () => editAndResendUserMessage(msgIdx, ta.value));
+            ta.addEventListener('keydown', (ev) => {
+              if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+                ev.preventDefault();
+                editAndResendUserMessage(msgIdx, ta.value);
+              } else if (ev.key === 'Escape') {
+                ev.preventDefault();
+                cancelBtn.click();
+              }
+            });
+            bar.appendChild(cancelBtn);
+            bar.appendChild(saveBtn);
+            box.appendChild(ta);
+            box.appendChild(bar);
+            inner.appendChild(box);
+            ta.focus();
+            ta.setSelectionRange(ta.value.length, ta.value.length);
+          });
+        }
+        inner.appendChild(actions);
+      }
+
       row.appendChild(inner);
       return row;
     }
 
-    function buildAssistantBlock(m, allowRegen) {
+    function buildAssistantBlock(m, allowRegen, msgIdx = -1) {
       const root = document.createElement('div');
       root.className = 'chat-msg-item flex items-start gap-2.5 sm:gap-3.5 w-full min-w-0 max-w-full';
 
@@ -791,6 +1138,16 @@
             </button>
             <div class="think-body hidden px-3.5 pb-3 pt-2 border-t border-outline-variant/40 text-on-surface-variant text-[12.5px] italic whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"></div>
           </div>
+          <div class="web-sources-box hidden rounded-xl bg-surface-container-low/80 border border-outline-variant/60 overflow-hidden">
+            <button type="button" class="web-sources-toggle w-full flex items-center justify-between px-3 py-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/50 transition-colors">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-primary text-[15px] shrink-0">language</span>
+                <span class="web-sources-label text-[11.5px] font-medium truncate">Fontes Web</span>
+              </div>
+              <span class="web-sources-chev material-symbols-outlined text-[17px] transition-transform duration-150 shrink-0">expand_more</span>
+            </button>
+            <div class="web-sources-list hidden px-3 pb-2.5 pt-2 border-t border-outline-variant/40 flex flex-wrap gap-1.5"></div>
+          </div>
           <div class="md-body text-[14px] text-on-surface leading-relaxed break-words min-w-0 max-w-full"></div>
           <div class="flex items-center justify-between pt-1 text-outline gap-2 min-w-0">
             <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
@@ -798,9 +1155,13 @@
               <span class="meta-strip font-mono text-[11.5px] truncate"></span>
             </div>
             <div class="flex items-center gap-1 shrink-0">
+              <button type="button" class="tts-msg-btn p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary transition-colors" title="Ouvir resposta">
+                <span class="material-symbols-outlined text-[15px]">volume_up</span>
+              </button>
               <button type="button" class="copy-msg-btn p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors" title="Copiar resposta">
                 <span class="material-symbols-outlined text-[15px]">content_copy</span>
               </button>
+              ${msgIdx >= 0 ? '<button type="button" class="fork-msg-btn p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary transition-colors" title="Ramificar conversa a partir daqui"><span class="material-symbols-outlined text-[15px]">call_split</span></button>' : ''}
               ${allowRegen ? '<button type="button" class="regen-btn p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface transition-colors" title="Regenerar resposta"><span class="material-symbols-outlined text-[15px]">refresh</span></button>' : ''}
             </div>
           </div>
@@ -816,20 +1177,36 @@
       const thinkLabel = root.querySelector('.think-label');
       const thinkChev = root.querySelector('.think-chev');
       const thinkBody = root.querySelector('.think-body');
+      const webSourcesBox = root.querySelector('.web-sources-box');
+      const webSourcesToggle = root.querySelector('.web-sources-toggle');
+      const webSourcesLabel = root.querySelector('.web-sources-label');
+      const webSourcesChev = root.querySelector('.web-sources-chev');
+      const webSourcesList = root.querySelector('.web-sources-list');
       const mdBody = root.querySelector('.md-body');
       const prefixCacheBadge = root.querySelector('.prefix-cache-badge');
       const metaStrip = root.querySelector('.meta-strip');
+      const ttsMsgBtn = root.querySelector('.tts-msg-btn');
       const copyMsgBtn = root.querySelector('.copy-msg-btn');
+      const forkMsgBtn = root.querySelector('.fork-msg-btn');
       const regenBtn = root.querySelector('.regen-btn');
 
       thinkToggle.addEventListener('click', () => {
         thinkBody.classList.toggle('hidden');
         thinkChev.classList.toggle('rotate-180');
       });
+      if (webSourcesToggle) {
+        webSourcesToggle.addEventListener('click', () => {
+          webSourcesList.classList.toggle('hidden');
+          webSourcesChev.classList.toggle('rotate-180');
+        });
+      }
 
       if (m.thinking) {
         thinkBox.classList.remove('hidden');
         thinkBody.textContent = m.thinking;
+      }
+      if (Array.isArray(m.webSources) && m.webSources.length) {
+        renderAssistantWebSources({ webSourcesBox, webSourcesLabel, webSourcesList }, m.webSources, m.webProvider || '');
       }
       if (m.prefixCached && m.prefixCached > 0) {
         prefixCacheBadge.textContent = `⚡ ${Number(m.prefixCached).toLocaleString('pt-BR')} tok em cache`;
@@ -838,6 +1215,10 @@
       mdBody.innerHTML = renderMarkdown(m.content || '');
       metaStrip.textContent = m.meta || '';
 
+      if (ttsMsgBtn) {
+        ttsMsgBtn.addEventListener('click', () => toggleStudioTts(m.content || '', ttsMsgBtn));
+      }
+
       copyMsgBtn.addEventListener('click', () => {
         navigator.clipboard?.writeText(m.content || '');
         const ic = copyMsgBtn.querySelector('.material-symbols-outlined');
@@ -845,11 +1226,39 @@
         setTimeout(() => { ic.textContent = 'content_copy'; }, 1500);
       });
 
+      if (forkMsgBtn && msgIdx >= 0) {
+        forkMsgBtn.addEventListener('click', () => forkConversationAt(msgIdx));
+      }
+
       if (regenBtn) {
         regenBtn.addEventListener('click', () => regenerateLast());
       }
 
-      return { root, prefillBox, prefillLabel, prefillPct, prefillBar, thinkBox, thinkLabel, thinkBody, mdBody, prefixCacheBadge, metaStrip };
+      return { root, prefillBox, prefillLabel, prefillPct, prefillBar, thinkBox, thinkLabel, thinkBody, webSourcesBox, webSourcesLabel, webSourcesList, mdBody, prefixCacheBadge, metaStrip };
+    }
+
+    function renderAssistantWebSources(ui, sources, provider) {
+      if (!ui || !ui.webSourcesBox || !ui.webSourcesList || !Array.isArray(sources) || !sources.length) return;
+      const valid = sources.filter(s => s && typeof s.url === 'string' && (s.url.startsWith('http://') || s.url.startsWith('https://')));
+      if (!valid.length) return;
+      ui.webSourcesBox.classList.remove('hidden');
+      if (ui.webSourcesLabel) {
+        const provLabel = provider && provider !== 'none' ? ` · ${provider}` : '';
+        ui.webSourcesLabel.textContent = `Fontes Web (${valid.length}${provLabel})`;
+      }
+      ui.webSourcesList.innerHTML = '';
+      valid.forEach((s) => {
+        let host = '';
+        try { host = new URL(s.url).hostname.replace(/^www\./, ''); } catch { host = 'web'; }
+        const a = document.createElement('a');
+        a.href = s.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.className = 'inline-flex items-center gap-1 max-w-full px-2 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/45 text-[11px] text-on-surface-variant hover:text-primary transition-colors';
+        a.title = s.title ? `${s.title} (${s.url})` : s.url;
+        a.innerHTML = `<span class="font-mono text-primary shrink-0">${escHtml(host)}</span><span class="truncate max-w-[200px]">${escHtml(s.title || s.url)}</span>`;
+        ui.webSourcesList.appendChild(a);
+      });
     }
 
     function formatPrefillLabel(done, total, cached) {
@@ -892,8 +1301,65 @@
       }
     }
 
-    // Event delegation for code block Copy buttons
+    // Event delegation for code block Copy & HTML/SVG Visualizar buttons
     messagesFeed.addEventListener('click', (e) => {
+      const previewBtn = e.target.closest('.preview-code-btn');
+      if (previewBtn) {
+        const card = previewBtn.closest('.wmap-code-card');
+        if (!card) return;
+        const pre = card.querySelector('.wmap-code-pre');
+        const wrap = card.querySelector('.wmap-code-preview-wrap');
+        if (!pre || !wrap) return;
+        const showingPreview = !wrap.classList.contains('hidden');
+        if (showingPreview) {
+          wrap.classList.add('hidden');
+          pre.classList.remove('hidden');
+          const sp = previewBtn.querySelector('span:last-child');
+          const ic = previewBtn.querySelector('.material-symbols-outlined');
+          if (sp) sp.textContent = 'Visualizar';
+          if (ic) ic.textContent = 'visibility';
+        } else {
+          if (!wrap.dataset.built) {
+            const rawCode = decodeURIComponent(previewBtn.dataset.code || '');
+            const lang = previewBtn.dataset.previewLang || 'html';
+            const srcDoc = lang === 'svg'
+              ? `<!DOCTYPE html><html><body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0e14;color:#f5f5f7;padding:16px;box-sizing:border-box;">${rawCode}</body></html>`
+              : rawCode;
+            wrap.innerHTML = '';
+            const bar = document.createElement('div');
+            bar.className = 'flex items-center justify-between px-3 py-1 bg-surface-container-low/80 border-b border-outline-variant/40 text-[10.5px] font-mono text-outline';
+            bar.innerHTML = `<span>Sandbox Isolado (${escHtml(lang.toUpperCase())})</span><button type="button" class="expand-preview-btn hover:text-primary transition-colors">Expandir</button>`;
+            const frame = document.createElement('iframe');
+            frame.className = 'wmap-code-preview-frame w-full h-72 bg-[#0b0e14] border-0';
+            frame.setAttribute('sandbox', 'allow-scripts');
+            frame.srcdoc = srcDoc;
+            wrap.appendChild(bar);
+            wrap.appendChild(frame);
+            wrap.dataset.built = '1';
+          }
+          wrap.classList.remove('hidden');
+          pre.classList.add('hidden');
+          const sp = previewBtn.querySelector('span:last-child');
+          const ic = previewBtn.querySelector('.material-symbols-outlined');
+          if (sp) sp.textContent = 'Código';
+          if (ic) ic.textContent = 'code';
+        }
+        return;
+      }
+
+      const expandBtn = e.target.closest('.expand-preview-btn');
+      if (expandBtn) {
+        const wrap = expandBtn.closest('.wmap-code-preview-wrap');
+        const frame = wrap && wrap.querySelector('.wmap-code-preview-frame');
+        if (frame) {
+          const expanded = frame.classList.contains('h-[520px]');
+          frame.classList.toggle('h-72', expanded);
+          frame.classList.toggle('h-[520px]', !expanded);
+          expandBtn.textContent = expanded ? 'Expandir' : 'Reduzir';
+        }
+        return;
+      }
+
       const btn = e.target.closest('.copy-code-btn');
       if (!btn) return;
       const code = decodeURIComponent(btn.dataset.code || '');

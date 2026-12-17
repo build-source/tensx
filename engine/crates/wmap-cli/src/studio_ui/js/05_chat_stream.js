@@ -73,9 +73,30 @@
       });
     }
 
+    function shouldRunChatWebSearch(text, hasLocalAttachments, forceWeb, isWebEnabled) {
+      if (forceWeb) return true;
+      if (!isWebEnabled) return false;
+      const trimmed = (text || '').trim();
+      if (!trimmed) return false;
+      if (/https?:\/\//i.test(trimmed)) return true;
+      const lower = trimmed.toLowerCase();
+      if (/^(oi|ol[aá]|bom dia|boa tarde|boa noite|tudo bem|obrigad[oa]|valeu|ok|beleza|sim|n[aã]o|thanks|hi|hello)[\s!?.]*$/i.test(lower)) {
+        return false;
+      }
+      if (lower.length < 75 && /^(oi\s+)?(quero saber\s+)?(que dia|qual (a |é a )?data|que horas|qual o dia|dia de hoje|hora atual)[\s\w,?]*$/i.test(lower)) {
+        return false;
+      }
+      if (hasLocalAttachments && !/(pesquis|busqu|internet|web|site|google|not[ií]cia|hoje|atual|vers[aã]o|cot[aã]|pre[cç]o)/i.test(lower)) {
+        return false;
+      }
+      return true;
+    }
+
     async function runAssistantTurn(conv, turnOpts = {}) {
       const runAbort = new AbortController();
       const useThink = typeof turnOpts.thinkEnabled === 'boolean' ? turnOpts.thinkEnabled : thinkEnabled;
+      const useWeb = typeof turnOpts.webEnabled === 'boolean' ? turnOpts.webEnabled : webSearchEnabled;
+      const forceWeb = !!turnOpts.forceWeb;
       const runModel = turnOpts.model || selectedModel;
 
       const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Gerando...', attachments: [] };
@@ -84,7 +105,7 @@
       let ui = null;
       if (conv.id === activeConvId) {
         messagesFeed.querySelectorAll('.regen-btn').forEach(b => b.remove());
-        ui = buildAssistantBlock(assistantMsg, true);
+        ui = buildAssistantBlock(assistantMsg, true, conv.messages.length - 1);
         messagesFeed.appendChild(ui.root);
         ui.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na ${escHtml(detectedGpuName)}...</span>`;
         chatScroll.scrollTop = chatScroll.scrollHeight;
@@ -132,12 +153,18 @@
 
       // Monta payload limpo para /api/chat:
       // - Regras persistentes (estáticas) vão em messages[0] para preservar 100% do Prefix Cache VRAM/RAM!
-      // - Memórias FTS5 dinâmicas (compactas, até 280 tokens) são anexadas apenas ao ÚLTIMO turno do usuário,
-      //   evitando invalidar o Prefix Cache e mantendo TTFT ultrabaixo.
+      // - Memórias FTS5 dinâmicas (compactas, até 280 tokens), data/hora local e Web Grounding são anexados
+      //   apenas ao ÚLTIMO turno do usuário, evitando invalidar o Prefix Cache e mantendo TTFT ultrabaixo.
       const apiMessages = [];
+      let staticRulesBlock = '';
       let dynamicRecallBlock = '';
+      let webContextBlock = '';
+      const qText = (lastUserMsg && lastUserMsg.content) ? lastUserMsg.content : '';
+      const localDateTimeLine = `[Data e hora local atual: ${formatLocalDateTimeForPrompt()}]`;
+      const hasLocalAttachFlag = typeof turnOpts.hasLocalAttachments === 'boolean'
+        ? turnOpts.hasLocalAttachments
+        : !!(lastUserMsg && ((lastUserMsg.images && lastUserMsg.images.length > 0) || (Array.isArray(lastUserMsg.attachments) && lastUserMsg.attachments.length > 0)));
       try {
-        const qText = (lastUserMsg && lastUserMsg.content) ? lastUserMsg.content : '';
         const shouldRecall = qText.length >= 24 && !qText.startsWith('```');
         const rResp = await fetch('/api/studio/cache/recall', {
           method: 'POST',
@@ -152,21 +179,81 @@
         if (rResp.ok) {
           const rData = await rResp.json();
           if (rData.rules_block && rData.rules_block.trim()) {
-            apiMessages.push({ role: 'system', content: rData.rules_block.trim() });
+            staticRulesBlock = rData.rules_block.trim();
           }
           if (shouldRecall && rData.recalled_block && rData.recalled_block.trim()) {
             dynamicRecallBlock = rData.recalled_block.trim();
           }
         }
       } catch {}
+      const sysParts = [];
+      if (conv.systemPrompt && conv.systemPrompt.trim()) {
+        sysParts.push(conv.systemPrompt.trim());
+      }
+      if (Array.isArray(conv.activeSkills) && conv.activeSkills.length > 0 && Array.isArray(window.studioAllSkills)) {
+        const activeIds = new Set(conv.activeSkills);
+        const activeSkillDocs = window.studioAllSkills.filter(s => activeIds.has(s.id) && s.content);
+        if (activeSkillDocs.length > 0) {
+          sysParts.push('## Skills Ativas da Conversa\n' + activeSkillDocs.map(s => `\n### ${s.name}\n${s.content}`).join('\n'));
+        }
+      }
+      if (staticRulesBlock) {
+        sysParts.push(staticRulesBlock);
+      }
+      if (sysParts.length > 0) {
+        apiMessages.push({ role: 'system', content: sysParts.join('\n\n') });
+      }
+
+      if (shouldRunChatWebSearch(qText, hasLocalAttachFlag, forceWeb, useWeb)) {
+        const waitUi = getLiveUi();
+        if (waitUi && waitUi.mdBody) {
+          waitUi.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-primary text-[13px]"><span class="material-symbols-outlined text-[16px] animate-spin">language</span>Pesquisando na web...</span>`;
+        }
+        try {
+          const wResp = await fetch('/api/studio/web/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: runAbort.signal,
+            body: JSON.stringify({
+              query: qText.slice(0, 400),
+              limit: 5,
+              fetch_top: true,
+            }),
+          });
+          if (wResp.ok) {
+            const wData = await wResp.json();
+            if (wData.context_block && wData.context_block.trim()) {
+              webContextBlock = wData.context_block.trim();
+              if (Array.isArray(wData.results) && wData.results.length) {
+                assistantMsg.webSources = wData.results;
+                assistantMsg.webProvider = wData.provider || '';
+                if (typeof renderAssistantWebSources === 'function') {
+                  renderAssistantWebSources(getLiveUi(), wData.results, wData.provider || '');
+                }
+              }
+            }
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') throw err;
+        } finally {
+          const afterWebUi = getLiveUi();
+          if (afterWebUi && afterWebUi.mdBody && !fullContent) {
+            afterWebUi.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na ${escHtml(detectedGpuName)}...</span>`;
+          }
+        }
+      }
+
       for (let hi = 0; hi < historyMsgs.length; hi++) {
         const m = historyMsgs[hi];
         let contentText = m.content || '';
         if (hi === historyMsgs.length - 1 && m.role === 'user' && m.steeredFromPartial) {
           contentText = `[O usuário interrompeu a resposta parcial acima e enviou esta nova instrução — reformule/continue a resposta levando em consideração o pedido anterior, o que já começou e este novo texto]:\n${contentText}`;
         }
-        if (hi === historyMsgs.length - 1 && m.role === 'user' && dynamicRecallBlock) {
-          contentText = `${dynamicRecallBlock}\n\n${contentText}`;
+        if (hi === historyMsgs.length - 1 && m.role === 'user') {
+          const prefixParts = [localDateTimeLine];
+          if (webContextBlock) prefixParts.push(webContextBlock);
+          if (dynamicRecallBlock) prefixParts.push(dynamicRecallBlock);
+          contentText = `${prefixParts.join('\n\n')}\n\n${contentText}`;
         }
         const o = { role: m.role, content: contentText };
         if (modelCanSee) {
@@ -414,6 +501,7 @@
         try { await persistConversation(conv); } catch {}
         syncComposerState();
         renderSidebar();
+        if (typeof updateContextMeter === 'function') updateContextMeter();
         pollTelemetry();
         const liveUi = getLiveUi();
         if (liveUi && typeof hydrateRichBlocks === 'function') hydrateRichBlocks(liveUi.mdBody);
@@ -463,8 +551,9 @@
       if (conv.id === activeConvId) {
         welcomeView.classList.add('hidden');
         messagesFeed.classList.remove('hidden');
-        messagesFeed.appendChild(buildUserBubble(userMsg));
+        messagesFeed.appendChild(buildUserBubble(userMsg, conv.messages.length - 1));
         chatScroll.scrollTop = chatScroll.scrollHeight;
+        if (typeof updateContextMeter === 'function') updateContextMeter();
       }
       renderSidebar();
       // Salva imediatamente a mensagem do usuário + imagem no SQLite (sem travar envio caso offline)
@@ -475,6 +564,9 @@
       } else {
         await runAssistantTurn(conv, {
           thinkEnabled: payload.thinkEnabled,
+          webEnabled: payload.webEnabled,
+          forceWeb: payload.forceWeb,
+          hasLocalAttachments: payload.hasLocalAttachments,
           model: payload.model || selectedModel,
         });
       }
@@ -554,7 +646,8 @@
         }
 
         // Expande chips @arquivo anexados diretamente no contexto da mensagem
-        if (attachedMentions.length > 0) {
+        const hadMentions = attachedMentions.length > 0;
+        if (hadMentions) {
           const ctxBlocks = attachedMentions.map(m => `\`\`\`\n// @${m.path}\n${m.content}\n\`\`\``).join('\n\n');
           text = `${ctxBlocks}\n\n${text || 'Analise os arquivos anexados acima.'}`.trim();
           attachedMentions = [];
@@ -569,6 +662,9 @@
           dataUrl: pendingImg.dataUrl,
           pendingDataBase64: pendingImg.dataUrl,
         }] : [];
+        const hasLocalAttachments = images.length > 0 || hadMentions || !!docsCtx;
+        const forceWeb = !!window._forceWebNextSend;
+        window._forceWebNextSend = false;
 
         // Limpa o compositor IMEDIATAMENTE (antes de qualquer await) para impedir envio duplicado!
         promptInput.value = '';
@@ -583,6 +679,9 @@
           attachments,
           agentMode: agentModeEnabled,
           thinkEnabled,
+          webEnabled: webSearchEnabled,
+          forceWeb,
+          hasLocalAttachments,
           model: selectedModel,
         };
 

@@ -160,7 +160,10 @@
             <div class="text-[12px] font-semibold text-on-surface">Salvar Perfil de Projeto (Workspace)</div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input id="ws-name" type="text" placeholder="Nome do projeto (ex: WMap Engine)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
-              <input id="ws-cwd" type="text" placeholder="Caminho da pasta (ex: /home/...)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+              <div class="flex items-center gap-1.5 min-w-0">
+                <input id="ws-cwd" type="text" placeholder="Caminho da pasta (ex: /home/...)" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+                <button type="button" id="ws-browse-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-primary/15 border border-outline-variant/70 hover:border-primary/45 text-on-surface-variant hover:text-primary text-[11.5px] font-medium shrink-0 transition-colors">Procurar...</button>
+              </div>
             </div>
             <div class="flex justify-end"><button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar Workspace</button></div>
           </form>
@@ -590,6 +593,139 @@
     <div class="flex flex-col items-center gap-2.5 max-w-[92vw] max-h-[92vh]" onclick="event.stopPropagation()">
       <img id="lightbox-img" src="" alt="Visualização da imagem" class="max-w-[90vw] max-h-[82vh] rounded-2xl border border-outline-variant/70 shadow-2xl object-contain bg-surface-container-lowest" />
       <span id="lightbox-caption" class="font-mono text-[12px] text-on-surface-variant"></span>
+    </div>
+  </div>
+
+  <!-- Projects Switcher Modal -->
+  <div id="projects-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="w-full max-w-2xl max-h-[86vh] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-outline-variant/60 bg-surface-container-low/90 gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">folder_special</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight truncate">Projetos &amp; Workspaces</h2>
+            <p class="text-[11px] text-outline truncate mt-0.5">Sincroniza @arquivos, Ctrl+Shift+F, Skills, Terminal, Explorer e Agente</p>
+          </div>
+        </div>
+        <button type="button" id="close-projects-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Fechar (Esc)">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-3 min-h-0">
+        <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60">
+          <div class="flex flex-col min-w-0">
+            <span class="text-[10.5px] font-mono uppercase text-outline">Projeto Ativo Agora</span>
+            <span id="pm-active-label" class="text-[13px] font-semibold text-on-surface truncate">Global (Sem projeto específico)</span>
+            <span id="pm-active-path" class="font-mono text-[11px] text-outline truncate"></span>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button type="button" id="pm-global-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[11.5px] transition-colors">Usar Global</button>
+            <button type="button" id="pm-browse-btn" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[12px] font-semibold transition-colors">
+              <span class="material-symbols-outlined text-[16px]">create_new_folder</span>
+              <span>Procurar Pasta no PC...</span>
+            </button>
+          </div>
+        </div>
+        <div id="pm-projects-list" class="flex flex-col gap-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Visual PC Folder Browser Modal (z-[60] sits above Projects & Hub) -->
+  <div id="folder-picker-modal" class="hidden fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="w-full max-w-2xl h-[82vh] max-h-[680px] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/85 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-outline-variant/60 bg-surface-container-low/95 gap-2 shrink-0">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="material-symbols-outlined text-[20px] text-primary shrink-0">folder_open</span>
+          <h2 class="text-[15px] font-semibold text-on-surface truncate">Escolher Pasta do Projeto no PC</h2>
+        </div>
+        <button type="button" id="close-folder-picker-btn" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Fechar (Esc)">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="p-3 border-b border-outline-variant/50 bg-surface-container-low/60 flex flex-col gap-2 shrink-0">
+        <div id="fp-quick-roots" class="flex flex-wrap gap-1.5"></div>
+        <div class="flex items-center gap-1.5 min-w-0">
+          <button type="button" id="fp-up-btn" class="px-2 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface text-[11.5px] font-mono shrink-0" title="Pasta acima (..)">↑ Subir</button>
+          <input id="fp-path-input" type="text" spellcheck="false" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/75 focus:border-primary focus:ring-0 font-mono text-[12px] text-on-surface" placeholder="/caminho/da/pasta" />
+          <button type="button" id="fp-go-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-primary/15 border border-outline-variant/70 text-[11.5px] text-on-surface font-medium shrink-0">Ir</button>
+          <button type="button" id="fp-mkdir-btn" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-primary text-[11.5px] shrink-0" title="Criar nova pasta aqui">
+            <span class="material-symbols-outlined text-[15px]">create_new_folder</span>
+            <span class="hidden sm:inline">Nova</span>
+          </button>
+        </div>
+        <div class="flex items-center justify-between gap-2">
+          <input id="fp-filter-input" type="text" placeholder="Filtrar subpastas..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 focus:border-primary focus:ring-0 text-[12px] text-on-surface placeholder:text-outline" />
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-on-surface-variant shrink-0 cursor-pointer">
+            <input id="fp-hidden-toggle" type="checkbox" class="rounded text-primary" />
+            <span>Ocultas</span>
+          </label>
+        </div>
+      </div>
+      <div id="fp-dir-list" class="flex-1 overflow-y-auto p-2.5 flex flex-col gap-1 min-h-0"></div>
+      <div class="flex items-center justify-between gap-2 px-4 py-3 border-t border-outline-variant/60 bg-surface-container-low/95 shrink-0">
+        <span id="fp-selected-preview" class="font-mono text-[11px] text-outline truncate min-w-0 flex-1"></span>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="fp-cancel-btn" class="px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant text-[12px]">Cancelar</button>
+          <button type="button" id="fp-select-current-btn" class="px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[12px] font-semibold">Abrir este Projeto</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Antigravity-Style Skills Manager Modal (Conversa · Projeto · Global · Templates) -->
+  <div id="skills-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+    <div class="w-full max-w-3xl h-[86vh] max-h-[720px] flex flex-col rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+      <div class="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-outline-variant/60 bg-surface-container-low/90 gap-3 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-primary/15 border border-primary/35 flex items-center justify-center text-primary shrink-0">
+            <span class="material-symbols-outlined text-[20px]">auto_fix_high</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight truncate">Skills (Conversa · Projeto · Global)</h2>
+            <p class="font-mono text-[10.5px] text-outline truncate mt-0.5">Compatível com SKILL.md (.wmap/skills · .agents/skills · ~/.config/wmap/skills)</p>
+          </div>
+        </div>
+        <button type="button" id="close-skills-modal" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Fechar (Esc)">
+          <span class="material-symbols-outlined text-[18px]">close</span>
+        </button>
+      </div>
+      <div class="flex items-center gap-1.5 px-4 py-2.5 border-b border-outline-variant/50 bg-surface-container-low/60 overflow-x-auto shrink-0">
+        <button type="button" data-skilltab="conversation" class="skilltab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-primary/20 text-primary border border-primary/40 shrink-0">Desta Conversa</button>
+        <button type="button" data-skilltab="library" class="skilltab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Minhas Skills (SKILL.md)</button>
+        <button type="button" data-skilltab="templates" class="skilltab-btn px-3 py-1 rounded-lg text-[12px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant shrink-0">Templates Prontos</button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 min-h-0">
+        <div id="skills-view-conversation" class="flex flex-col gap-3">
+          <div class="text-[12px] text-on-surface-variant">Ative apenas as skills necessárias para <b>esta conversa</b> (ou digite seu <code class="font-mono text-secondary">/comando</code> no chat). Zero desperdício de contexto!</div>
+          <div id="skills-conv-list" class="flex flex-col gap-2"></div>
+        </div>
+        <div id="skills-view-library" class="hidden flex flex-col gap-3">
+          <form id="skill-save-form" class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[12px] font-semibold text-on-surface">Criar / Atualizar Skill (SKILL.md)</span>
+              <span id="skill-scope-hint" class="font-mono text-[10px] text-outline truncate"></span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="sk-name" type="text" placeholder="Nome (ex: Arquiteto SQL)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+              <input id="sk-trigger" type="text" placeholder="Atalho /comando (opcional)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface" />
+              <select id="sk-scope" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface">
+                <option value="global">Global (~/.config/wmap/skills)</option>
+                <option value="project">Projeto atual (.wmap/skills)</option>
+              </select>
+            </div>
+            <input id="sk-desc" type="text" placeholder="Descrição curta (quando usar)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
+            <textarea id="sk-content" rows="4" placeholder="Instruções Markdown da skill..." class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface"></textarea>
+            <div class="flex justify-end">
+              <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar SKILL.md</button>
+            </div>
+          </form>
+          <div id="skills-library-list" class="flex flex-col gap-2"></div>
+        </div>
+        <div id="skills-view-templates" class="hidden grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+      </div>
     </div>
   </div>
 

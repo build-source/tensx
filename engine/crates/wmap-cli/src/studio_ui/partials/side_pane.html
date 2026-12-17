@@ -458,12 +458,31 @@
               </div>
             </div>
 
+            <!-- Per-Conversation System Prompt / Personas -->
+            <div class="flex flex-col gap-1.5 pt-2 border-t border-outline-variant/40">
+              <div class="flex items-center justify-between gap-2">
+                <label class="text-[12px] font-medium text-on-surface-variant flex items-center gap-1.5" for="conv-system-prompt">
+                  <span class="material-symbols-outlined text-[15px] text-primary">psychology_alt</span>
+                  <span>Persona / System Prompt</span>
+                </label>
+                <button type="button" id="clear-system-prompt-btn" class="text-[10.5px] font-mono text-outline hover:text-error transition-colors" title="Remover persona desta conversa">Limpar</button>
+              </div>
+              <div id="persona-presets-wrap" class="flex flex-wrap gap-1"></div>
+              <textarea id="conv-system-prompt" rows="3" placeholder="Instruções específicas para esta conversa..." class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 text-[12px] text-on-surface placeholder:text-outline leading-relaxed resize-y"></textarea>
+              <span class="text-[10.5px] text-outline">Aplicado apenas a esta conversa (preserva Prefix Cache).</span>
+            </div>
+
             <div class="flex flex-col gap-1.5 pt-2 border-t border-outline-variant/40">
               <label class="text-[12px] font-medium text-on-surface-variant flex items-center gap-1.5" for="agent-cwd-input">
                 <span class="material-symbols-outlined text-[15px] text-secondary">folder_open</span>
                 <span>Pasta do Agente Local</span>
               </label>
-              <input id="agent-cwd-input" type="text" placeholder="Diretório padrão do servidor" class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline" title="Pasta raiz usada pelo Modo Agente para ler/editar arquivos e executar comandos" />
+              <div class="flex items-center gap-1.5 min-w-0">
+                <input id="agent-cwd-input" type="text" placeholder="Diretório padrão do servidor" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline" title="Pasta raiz usada pelo Modo Agente para ler/editar arquivos e executar comandos" />
+                <button type="button" id="agent-cwd-browse-btn" class="p-1.5 rounded-lg bg-surface-container-high hover:bg-primary/15 border border-outline-variant/70 hover:border-primary/45 text-on-surface-variant hover:text-primary transition-colors shrink-0" title="Procurar pasta no PC">
+                  <span class="material-symbols-outlined text-[16px]">folder_open</span>
+                </button>
+              </div>
               <span class="text-[10.5px] text-outline">Usada no modo Projeto (workspace) e como diretório inicial de comandos.</span>
             </div>
           </div>

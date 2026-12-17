@@ -108,7 +108,34 @@
     agentCwdInput.addEventListener('input', () => {
       agentCwd = agentCwdInput.value.trim();
       localStorage.setItem(AGENT_PREF_CWD, agentCwd);
+      if (typeof window.refreshProjectsUi === 'function') window.refreshProjectsUi();
     });
+    agentCwdInput.addEventListener('change', () => {
+      if (typeof window.loadAllSkills === 'function') window.loadAllSkills(agentCwd);
+    });
+
+    window.activateStudioProject = async function (cwdPath, projName) {
+      const cleanCwd = (cwdPath || '').trim();
+      agentCwd = cleanCwd;
+      agentCwdInput.value = cleanCwd;
+      if (cleanCwd) {
+        localStorage.setItem(AGENT_PREF_CWD, cleanCwd);
+      } else {
+        localStorage.removeItem(AGENT_PREF_CWD);
+      }
+      if (typeof window.refreshProjectsUi === 'function') window.refreshProjectsUi(projName);
+      if (typeof window.loadAllSkills === 'function') await window.loadAllSkills(cleanCwd);
+      if (typeof activeSideTab !== 'undefined') {
+        if (activeSideTab === 'files' && typeof loadExplorerTree === 'function') loadExplorerTree('');
+        if (activeSideTab === 'review' && typeof loadGitReview === 'function') loadGitReview();
+      }
+      if (cleanCwd) {
+        const label = projName || cleanCwd.split(/[\\/]/).filter(Boolean).pop() || cleanCwd;
+        showToast(`Projeto ativo: ${label}`);
+      } else {
+        showToast('Modo Global ativo (sem projeto específico).');
+      }
+    };
 
     agentBrowserToggle.checked = agentBrowserEnabled;
     agentBrowserToggle.addEventListener('change', () => {
@@ -284,7 +311,7 @@
 
       const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Agente inicializando...', attachments: [] };
       conv.messages.push(assistantMsg);
-      const ui = buildAssistantBlock(assistantMsg, true);
+      const ui = buildAssistantBlock(assistantMsg, true, conv.messages.length - 1);
       if (conv.id === activeConvId) {
         messagesFeed.appendChild(ui.root);
       }
@@ -701,6 +728,8 @@
             goal_mode: !!agentOpts.goal_mode,
             verification_command: agentOpts.verification_command || null,
             grill_mode: !!agentOpts.grill_mode,
+            client_datetime: typeof formatLocalDateTimeForPrompt === 'function' ? formatLocalDateTimeForPrompt() : '',
+            active_skills: Array.isArray(conv.activeSkills) ? conv.activeSkills : [],
             history,
           }),
         });

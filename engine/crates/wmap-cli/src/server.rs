@@ -10,7 +10,7 @@ use crate::agent_runtime::{
     set_mcp_server_disabled, test_mcp_server, upsert_mcp_server, AgentRunManager,
     ApprovalDecisionReq, McpServerEntry, StartAgentRunReq,
 };
-use crate::agent_tools::extract_uploaded_document_text;
+use crate::agent_tools::{execute_chat_web_grounding, extract_uploaded_document_text};
 use crate::browser_ctrl::BrowserController;
 use crate::mcp_client::{default_mcp_config_path, McpPool};
 use crate::context_cache::{default_context_cache_path, estimate_tokens, hash_text, ContextCacheDb};
@@ -21,20 +21,22 @@ use crate::hub::{
 use crate::remote_access::RemoteAccessManager;
 use crate::storage::{default_db_path, ConversationMetaUpdate, StudioDb, UpsertConversationInput};
 use crate::studio_features::{
-    build_active_rules_prompt, collect_workspace_git_diff, delete_hook, delete_rule,
-    delete_schedule, delete_workflow, detect_project_rules, due_schedules,
-    export_customization_bundle, import_customization_bundle, list_checkpoints, list_hooks,
-    list_rules, list_schedules, list_workflow_runs, list_workflows, mark_schedule_result,
-    read_workspace_file_snippet, restore_checkpoint, run_workflow_shell_steps, toggle_rule,
-    toggle_schedule, upsert_hook, upsert_rule, upsert_schedule, upsert_workflow, CheckpointManager,
-    CustomizationBundle, RuleSkillEntry, ScheduledTask, StudioHook, WorkflowDefinition,
+    build_active_rules_prompt, collect_workspace_git_diff, curated_skill_templates,
+    default_global_skills_dir, delete_hook, delete_rule, delete_schedule, delete_skill_by_id,
+    delete_workflow, detect_project_rules, due_schedules, export_customization_bundle,
+    import_customization_bundle, list_all_skills, list_checkpoints, list_hooks, list_rules,
+    list_schedules, list_workflow_runs, list_workflows, mark_schedule_result,
+    read_workspace_file_snippet, restore_checkpoint, run_workflow_shell_steps, save_skill_md,
+    toggle_rule, toggle_schedule, upsert_hook, upsert_rule, upsert_schedule, upsert_workflow,
+    CheckpointManager, CustomizationBundle, RuleSkillEntry, ScheduledTask, StudioHook,
+    WorkflowDefinition,
 };
 use crate::updater::{perform_self_update, UpdateManager, CURRENT_VERSION};
 use crate::workspace_ops::{
-    delete_workspace, git_apply_hunk, git_revert_file, git_workspace_review,
-    list_directory_tree, list_workspaces, read_explorer_file, search_workspace_content,
-    search_workspace_files, upsert_workspace, write_workspace_file, BackgroundTaskManager,
-    PtyManager, StartSwarmReq, SwarmManager, WorkspaceProfile,
+    browse_directories, create_directory_at, delete_workspace, git_apply_hunk, git_revert_file,
+    git_workspace_review, list_directory_tree, list_workspaces, read_explorer_file,
+    search_workspace_content, search_workspace_files, upsert_workspace, write_workspace_file,
+    BackgroundTaskManager, PtyManager, StartSwarmReq, SwarmManager, WorkspaceProfile,
 };
 use anyhow::{anyhow, bail, Result};
 use axum::body::Bytes;
@@ -74,7 +76,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-stu
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.3.0';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.4.0';
 const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -3673,6 +3675,134 @@ async fn studio_delete_workspace(AxumPath(id): AxumPath<String>) -> Response {
     }
 }
 
+// Navegador visual de pastas do PC (para escolher projetos)
+#[derive(Deserialize)]
+struct FsBrowseQuery {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    hidden: Option<bool>,
+}
+
+async fn studio_fs_browse(Query(q): Query<FsBrowseQuery>) -> Response {
+    let show_hidden = q.hidden.unwrap_or(false);
+    let path_opt = q.path.clone();
+    let filter_opt = q.q.clone();
+    match tokio::task::spawn_blocking(move || {
+        browse_directories(path_opt.as_deref(), filter_opt.as_deref(), show_hidden)
+    })
+    .await
+    {
+        Ok(Ok(res)) => Json(res).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct FsMkdirReq {
+    parent: String,
+    name: String,
+}
+
+async fn studio_fs_mkdir(body: Bytes) -> Response {
+    let req: FsMkdirReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    match create_directory_at(&req.parent, &req.name) {
+        Ok(p) => Json(json!({ "ok": true, "path": p.to_string_lossy() })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+// Gerenciador de Skills (3 níveis: Conversa · Projeto · Global)
+#[derive(Deserialize)]
+struct SkillsScopeQuery {
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+}
+
+async fn studio_list_skills(Query(q): Query<SkillsScopeQuery>) -> Response {
+    let cwd = q.cwd.clone();
+    let project_dir = cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| PathBuf::from(s).join(".wmap").join("skills").to_string_lossy().to_string());
+    let skills = tokio::task::spawn_blocking(move || list_all_skills(cwd.as_deref()))
+        .await
+        .unwrap_or_default();
+    Json(json!({
+        "skills": skills,
+        "templates": curated_skill_templates(),
+        "global_dir": default_global_skills_dir().to_string_lossy(),
+        "project_dir": project_dir,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct SaveSkillMdReq {
+    #[serde(default)]
+    id: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    trigger: String,
+    content: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+}
+
+async fn studio_save_skill(body: Bytes) -> Response {
+    let req: SaveSkillMdReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let scope = req.scope.unwrap_or_else(|| "global".to_string());
+    match save_skill_md(
+        &scope,
+        req.cwd.as_deref(),
+        &req.id,
+        &req.name,
+        &req.description,
+        &req.trigger,
+        &req.content,
+    ) {
+        Ok(skill) => {
+            let skills = list_all_skills(req.cwd.as_deref());
+            Json(json!({ "ok": true, "skill": skill, "skills": skills })).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
+async fn studio_delete_skill(
+    AxumPath(id): AxumPath<String>,
+    Query(q): Query<SkillsScopeQuery>,
+) -> Response {
+    let scope = q.scope.unwrap_or_else(|| "global".to_string());
+    match delete_skill_by_id(&scope, q.cwd.as_deref(), &id) {
+        Ok(removed) => {
+            let skills = list_all_skills(q.cwd.as_deref());
+            Json(json!({ "ok": removed, "skills": skills })).into_response()
+        }
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
 // Background Tasks & Terminal Integrado
 #[derive(Deserialize)]
 struct StartBgTaskReq {
@@ -4132,6 +4262,40 @@ async fn studio_extract_document(body: Bytes) -> Response {
         Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct StudioWebSearchReq {
+    query: String,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    fetch_top: Option<bool>,
+}
+
+async fn studio_web_search(body: Bytes) -> Response {
+    let req: StudioWebSearchReq = match parse_json_lenient(&body) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let query = req.query.trim().to_string();
+    if query.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Campo 'query' é obrigatório" })),
+        )
+            .into_response();
+    }
+    let limit = req.limit.unwrap_or(5).clamp(1, 8);
+    let fetch_top = req.fetch_top.unwrap_or(true);
+    match execute_chat_web_grounding(&query, limit, fetch_top).await {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
@@ -6012,6 +6176,7 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/conversations/:id/export", get(studio_export_conversation))
         .route("/api/studio/attachments/:id", get(studio_get_attachment))
         .route("/api/studio/documents/extract", post(studio_extract_document))
+        .route("/api/studio/web/search", post(studio_web_search))
         .route("/api/studio/stats", get(studio_stats))
         .route("/api/studio/models/catalog", get(studio_models_catalog))
         .route("/api/studio/models/download", post(studio_download_model))
@@ -6088,6 +6253,10 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/schedules/:id", delete(studio_delete_schedule))
         .route("/api/studio/workspaces", get(studio_list_workspaces).post(studio_upsert_workspace))
         .route("/api/studio/workspaces/:id", delete(studio_delete_workspace))
+        .route("/api/studio/fs/browse", get(studio_fs_browse))
+        .route("/api/studio/fs/mkdir", post(studio_fs_mkdir))
+        .route("/api/studio/skills", get(studio_list_skills).post(studio_save_skill))
+        .route("/api/studio/skills/:id", delete(studio_delete_skill))
         .route("/api/studio/tasks", get(studio_tasks_list).post(studio_tasks_start))
         .route("/api/studio/tasks/:id/logs", get(studio_tasks_logs))
         .route("/api/studio/tasks/:id/input", post(studio_tasks_input))
