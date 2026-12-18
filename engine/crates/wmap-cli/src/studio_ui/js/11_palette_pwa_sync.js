@@ -405,8 +405,14 @@
       return count === 0 && !isGenerating && !hasInput && !pendingImg;
     }
 
+    let pendingSync = false;
+    let pendingSyncId = null;
     async function syncConversationsFromServer(changedId = null) {
-      if (syncRefreshInFlight) return;
+      if (syncRefreshInFlight) {
+        pendingSync = true;
+        pendingSyncId = changedId || pendingSyncId;
+        return;
+      }
       syncRefreshInFlight = true;
       try {
         const res = await fetch('/api/studio/conversations', { cache: 'no-store' });
@@ -421,8 +427,9 @@
         let activeNeedsReload = false;
         const merged = serverList.map(sc => {
           const prev = prevById.get(sc.id);
-          const sameVersion = prev && prev.messages !== null && prev.updatedAt === sc.updatedAt && prev.messageCount === sc.messageCount && prev.title === sc.title;
-          if (sameVersion) {
+          const sameVersion = prev && prev.revision === sc.revision;
+          // Uma atualização remota nunca substitui a geração ou um conflito local pendente.
+          if (prev && (sameVersion || isConvGenerating(sc.id) || prev.syncConflict || conversationSaves.has(prev))) {
             return prev;
           }
           if (sc.id === activeConvId) {
@@ -441,6 +448,11 @@
           }
         }
 
+        for (const prev of conversations) {
+          if (!merged.some(c => c.id === prev.id) && (isConvGenerating(prev.id) || prev.syncConflict || conversationSaves.has(prev))) {
+            merged.unshift(prev);
+          }
+        }
         if (targetSwitchId) {
           activeConvId = targetSwitchId;
           activeNeedsReload = true;
@@ -450,14 +462,13 @@
         }
 
         conversations = merged;
-        if (changedId && changedId === activeConvId) {
-          activeNeedsReload = true;
-        }
-
-        if (activeNeedsReload && activeConvId && !isGenerating) {
-          const detail = await fetchConversationDetail(activeConvId);
-          if (detail) {
-            const idx = conversations.findIndex(c => c.id === activeConvId);
+        if (activeNeedsReload && activeConvId && !isConvGenerating(activeConvId)) {
+          const reloadId = activeConvId;
+          const detail = await fetchConversationDetail(reloadId);
+          const current = conversations.find(c => c.id === reloadId);
+          if (detail && activeConvId === reloadId && !isConvGenerating(reloadId) &&
+              !current?.syncConflict && !conversationSaves.has(current || {})) {
+            const idx = conversations.findIndex(c => c.id === reloadId);
             if (idx >= 0) conversations[idx] = detail;
             else conversations.unshift(detail);
             const nearBottom = (chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight) < 220;
@@ -472,6 +483,12 @@
         // Silencioso em quedas momentâneas de rede móvel
       } finally {
         syncRefreshInFlight = false;
+        if (pendingSync) {
+          const nextId = pendingSyncId;
+          pendingSync = false;
+          pendingSyncId = null;
+          queueMicrotask(() => syncConversationsFromServer(nextId));
+        }
       }
     }
 
@@ -621,10 +638,11 @@
       if (!isGenerating) syncConversationsFromServer(null);
     });
     setInterval(() => {
-      if (!document.hidden && !isGenerating && (!syncEventSource || syncEventSource.readyState !== 1)) {
+      // Alguns proxies mantêm o SSE aberto sem entregar eventos. Reconciliar também nesse caso.
+      if (!document.hidden) {
         syncConversationsFromServer(null);
       }
-    }, 4000);
+    }, 10000);
 
     // ---------- Web Notifications Toggle & Dispatcher ----------
     const notifyToggleBtn = document.getElementById('btn-notify-toggle');

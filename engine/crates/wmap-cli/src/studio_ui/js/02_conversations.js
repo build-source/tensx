@@ -62,8 +62,10 @@
     }
 
     function normalizeConvFromServer(c) {
-      return {
+      const conv = {
         id: c.id,
+        revision: c.revision || 0,
+        baseMessages: Array.isArray(c.messages) ? studioSync.snapshot(c.messages) : null,
         title: c.title || 'Nova conversa',
         model: c.model || '',
         createdAt: c.created_at || Date.now(),
@@ -77,6 +79,8 @@
         messageCount: typeof c.message_count === 'number' ? c.message_count : (Array.isArray(c.messages) ? c.messages.length : 0),
         messages: Array.isArray(c.messages) ? c.messages.map(normalizeMessageFromServer) : null,
       };
+      conv.baseMeta = studioSync.snapshotMeta(conv);
+      return conv;
     }
 
     function sortConversationsList() {
@@ -94,6 +98,7 @@
     let syncEventSource = null;
     let syncReconnectTimer = null;
     let syncRefreshInFlight = false;
+    const conversationSaves = new WeakMap();
 
     function pushLiveSyncSnapshot(conv, thinking, content, meta, done = false, force = false) {
       if (!conv || !conv.id) return;
@@ -125,8 +130,17 @@
       return normalizeConvFromServer(data);
     }
 
-    async function persistConversation(conv) {
-      if (!conv) return;
+    function persistConversation(conv) {
+      if (!conv) return Promise.resolve(false);
+      const previous = conversationSaves.get(conv) || Promise.resolve();
+      const save = previous.catch(() => {}).then(() => saveConversation(conv));
+      conversationSaves.set(conv, save);
+      save.finally(() => { if (conversationSaves.get(conv) === save) conversationSaves.delete(conv); });
+      return save;
+    }
+
+    async function saveConversation(conv) {
+      for (let attempt = 0; attempt < 2; attempt++) {
       const payload = {
         title: conv.title || 'Nova conversa',
         model: conv.model || selectedModel || '',
@@ -162,11 +176,34 @@
           headers: {
             'Content-Type': 'application/json',
             'X-WMap-Client-Id': STUDIO_CLIENT_ID,
+            'X-WMap-Revision': String(conv.revision || 0),
           },
           body: JSON.stringify(payload),
         });
+        if (res.status === 409) {
+          const remote = await fetchConversationDetail(conv.id);
+          const merged = remote && conv.baseMessages && studioSync.mergeAppend(conv.baseMessages, conv.messages, remote.messages);
+          const meta = remote && studioSync.mergeMeta(conv.baseMeta, conv, remote);
+          if (!merged || !meta) {
+            conv.syncConflict = true;
+            showToast('Conflito com outro dispositivo. Sua alteração foi mantida nesta aba.');
+            return false;
+          }
+          conv.messages = merged;
+          Object.assign(conv, meta);
+          conv.messageCount = merged.length;
+          conv.revision = remote.revision;
+          conv.baseMessages = studioSync.snapshot(remote.messages);
+          conv.baseMeta = studioSync.snapshotMeta(remote);
+          if (conv.id === activeConvId) renderActiveConversation();
+          continue;
+        }
         if (res.ok) {
           const saved = await res.json();
+          conv.revision = saved.revision;
+          conv.baseMessages = studioSync.snapshot(saved.messages);
+          conv.baseMeta = studioSync.snapshotMeta(normalizeConvFromServer(saved));
+          conv.syncConflict = false;
           conv.updatedAt = saved.updated_at;
           conv.createdAt = saved.created_at;
           conv.messageCount = saved.messages.length;
@@ -176,10 +213,16 @@
               conv.messages[idx].attachments = sm.attachments || [];
             }
           });
+          return true;
         }
       } catch (e) {
         console.warn('Falha ao salvar conversa no SQLite:', e);
       }
+      return false;
+      }
+      conv.syncConflict = true;
+      showToast('A conversa mudou novamente. Tente enviar após sincronizar.');
+      return false;
     }
 
     async function migrateLegacyLocalStorage() {
@@ -399,6 +442,8 @@
       const now = Date.now();
       const conv = {
         id: 'c_' + now + '_' + Math.random().toString(36).slice(2, 6),
+        revision: 0,
+        baseMessages: [],
         title: 'Nova conversa',
         model: selectedModel || '',
         createdAt: now,

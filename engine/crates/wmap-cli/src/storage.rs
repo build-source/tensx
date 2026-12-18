@@ -14,6 +14,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static ATT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Debug)]
+pub struct ConversationConflict {
+    pub expected: i64,
+    pub actual: i64,
+}
+
+impl std::fmt::Display for ConversationConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Conversa alterada em outro dispositivo (revisão {} → {})", self.expected, self.actual)
+    }
+}
+
+impl std::error::Error for ConversationConflict {}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -81,6 +95,7 @@ pub struct StoredMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversationSummary {
     pub id: String,
+    pub revision: i64,
     pub title: String,
     pub model: String,
     pub created_at: i64,
@@ -103,6 +118,7 @@ pub struct ConversationSummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConversationDetail {
     pub id: String,
+    pub revision: i64,
     pub title: String,
     pub model: String,
     pub created_at: i64,
@@ -459,7 +475,11 @@ impl StudioDb {
             }
         }
 
-        let migrations: [(&str, &str); 6] = [
+        let migrations: [(&str, &str); 7] = [
+            (
+                "revision",
+                "ALTER TABLE conversations ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
+            ),
             (
                 "pinned",
                 "ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
@@ -553,6 +573,7 @@ impl StudioDb {
                 model TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 1,
                 pinned INTEGER NOT NULL DEFAULT 0,
                 starred INTEGER NOT NULL DEFAULT 0,
                 tags_json TEXT NOT NULL DEFAULT '[]',
@@ -650,7 +671,7 @@ impl StudioDb {
         let mut stmt = conn.prepare(
             "SELECT c.id, c.title, c.model, c.created_at, c.updated_at,
                     (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS msg_cnt,
-                    c.pinned, c.starred, c.tags_json, c.folder, c.system_prompt, c.active_skills_json
+                    c.pinned, c.starred, c.tags_json, c.folder, c.system_prompt, c.active_skills_json, c.revision
              FROM conversations c
              ORDER BY c.pinned DESC, c.updated_at DESC",
         )?;
@@ -659,6 +680,7 @@ impl StudioDb {
             let skills_json: String = r.get(11)?;
             Ok(ConversationSummary {
                 id: r.get(0)?,
+                revision: r.get(12)?,
                 title: r.get(1)?,
                 model: r.get(2)?,
                 created_at: r.get(3)?,
@@ -680,9 +702,9 @@ impl StudioDb {
     }
 
     fn load_conversation_locked(conn: &Connection, id: &str) -> Result<Option<ConversationDetail>> {
-        let header: Option<(String, String, String, i64, i64, i64, i64, String, String, String, String)> = conn
+        let header: Option<(String, String, String, i64, i64, i64, i64, String, String, String, String, i64)> = conn
             .query_row(
-                "SELECT id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, active_skills_json
+                "SELECT id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, active_skills_json, revision
                  FROM conversations WHERE id = ?1",
                 params![id],
                 |r| {
@@ -698,11 +720,12 @@ impl StudioDb {
                         r.get(8)?,
                         r.get(9)?,
                         r.get(10)?,
+                        r.get(11)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, skills_json)) =
+        let Some((id, title, model, created_at, updated_at, pinned, starred, tags_json, folder, system_prompt, skills_json, revision)) =
             header
         else {
             return Ok(None);
@@ -765,6 +788,7 @@ impl StudioDb {
 
         Ok(Some(ConversationDetail {
             id,
+            revision,
             title,
             model,
             created_at,
@@ -789,8 +813,26 @@ impl StudioDb {
         id: &str,
         input: UpsertConversationInput,
     ) -> Result<ConversationDetail> {
+        self.upsert_conversation_checked(id, input, None)
+    }
+
+    pub fn upsert_conversation_checked(
+        &self,
+        id: &str,
+        input: UpsertConversationInput,
+        expected_revision: Option<i64>,
+    ) -> Result<ConversationDetail> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction()?;
+
+        if let Some(expected) = expected_revision {
+            let actual: i64 = tx.query_row(
+                "SELECT revision FROM conversations WHERE id = ?1", params![id], |r| r.get(0),
+            ).optional()?.unwrap_or(0);
+            if expected != actual {
+                return Err(ConversationConflict { expected, actual }.into());
+            }
+        }
 
         let now = now_ms();
         let existing_row: Option<(i64, i64, i64, String, String, String, String)> = tx
@@ -849,7 +891,8 @@ impl StudioDb {
                 tags_json = excluded.tags_json,
                 folder = excluded.folder,
                 system_prompt = excluded.system_prompt,
-                active_skills_json = excluded.active_skills_json",
+                active_skills_json = excluded.active_skills_json,
+                revision = conversations.revision + 1",
             params![
                 id,
                 &title,
@@ -1026,7 +1069,8 @@ impl StudioDb {
         let rows = conn
             .execute(
                 "UPDATE conversations
-                 SET title = ?1, pinned = ?2, starred = ?3, tags_json = ?4, folder = ?5, system_prompt = ?6, active_skills_json = ?7
+                 SET title = ?1, pinned = ?2, starred = ?3, tags_json = ?4, folder = ?5, system_prompt = ?6, active_skills_json = ?7,
+                     revision = revision + 1
                  WHERE id = ?8",
                 params![&title, pinned, starred, &tags_json, &folder, &system_prompt, &active_skills_json, id],
             )
@@ -1382,6 +1426,23 @@ mod tests {
                 attachments: vec![],
             }],
         }
+    }
+
+    #[test]
+    fn test_conversation_revision_rejects_stale_writes() {
+        let path = temp_db_path("revision");
+        let db = StudioDb::open(&path).unwrap();
+        let first = db.upsert_conversation_checked("sync", simple_input("Teste", 1, "A"), Some(0)).unwrap();
+        assert_eq!(first.revision, 1);
+        let second = db.upsert_conversation_checked("sync", simple_input("Teste", 2, "B"), Some(1)).unwrap();
+        assert_eq!(second.revision, 2);
+        let conflict = db.upsert_conversation_checked("sync", simple_input("Teste", 3, "antigo"), Some(1)).unwrap_err();
+        assert!(conflict.downcast_ref::<ConversationConflict>().is_some());
+        assert_eq!(db.get_conversation("sync").unwrap().unwrap().messages[0].content, "B");
+        assert!(db.update_conversation_meta("sync", ConversationMetaUpdate { pinned: Some(true), ..Default::default() }).unwrap());
+        assert_eq!(db.get_conversation("sync").unwrap().unwrap().revision, 3);
+        drop(db);
+        cleanup_db(&path);
     }
 
     #[test]

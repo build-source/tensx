@@ -400,17 +400,40 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
         // Agenda reinício gracioso após 600ms para o navegador receber a resposta de status
         let exe_clone = current_exe.clone();
         let args_clone: Vec<String> = std::env::args().skip(1).collect();
+        let restart_mgr = Arc::clone(&mgr);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(600)).await;
             let running_under_systemd = std::env::var_os("INVOCATION_ID").is_some();
             if running_under_systemd {
-                let _ = std::process::Command::new("systemctl")
-                    .args(["--user", "restart", "wmap.service"])
-                    .spawn();
+                let unit = std::env::var("WMAP_SYSTEMD_UNIT").unwrap_or_else(|_| "wmap.service".into());
+                let result = tokio::task::spawn_blocking(move || {
+                    std::process::Command::new("systemctl")
+                        .args(["--user", "restart", &unit])
+                        .output()
+                }).await;
+                let error = match result {
+                    Ok(Ok(output)) if output.status.success() => return,
+                    Ok(Ok(output)) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
+                    Ok(Err(error)) => error.to_string(),
+                    Err(error) => error.to_string(),
+                };
+                restart_mgr.set_job(|st| {
+                    st.state = "error".into();
+                    st.error = Some(format!("Não foi possível reiniciar o serviço: {error}"));
+                    st.message = "Falha ao reiniciar o serviço".into();
+                });
             } else {
-                let _ = std::process::Command::new(&exe_clone).args(&args_clone).spawn();
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                std::process::exit(0);
+                match std::process::Command::new(&exe_clone).args(&args_clone).spawn() {
+                    Ok(_) => {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        std::process::exit(0);
+                    }
+                    Err(error) => restart_mgr.set_job(|st| {
+                        st.state = "error".into();
+                        st.error = Some(format!("Não foi possível reiniciar o WMap: {error}"));
+                        st.message = "Falha ao reiniciar o servidor".into();
+                    }),
+                }
             }
         });
     }

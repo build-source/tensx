@@ -74,8 +74,8 @@
     }
 
     function shouldRunChatWebSearch(text, hasLocalAttachments, forceWeb, isWebEnabled) {
-      if (forceWeb) return true;
       if (!isWebEnabled) return false;
+      if (forceWeb) return true;
       const trimmed = (text || '').trim();
       if (!trimmed) return false;
       if (/https?:\/\//i.test(trimmed)) return true;
@@ -89,7 +89,8 @@
       if (hasLocalAttachments && !/(pesquis|busqu|internet|web|site|google|not[ií]cia|hoje|atual|vers[aã]o|cot[aã]|pre[cç]o)/i.test(lower)) {
         return false;
       }
-      return true;
+      // Acesso Web permite pesquisar quando o pedido exige informação atual ou fontes externas.
+      return /(pesquis|busqu|internet|\bweb\b|\bsite\b|google|not[ií]cia|\bhoje\b|\batual|cot[aã]|pre[cç]o|clima|previs[aã]o|em tempo real|fontes?\b|https?:\/\/)/i.test(lower);
     }
 
     async function runAssistantTurn(conv, turnOpts = {}) {
@@ -306,8 +307,13 @@
           if (webContextBlock) prefixParts.push(webContextBlock);
           if (dynamicRecallBlock) prefixParts.push(dynamicRecallBlock);
           contentText = `${prefixParts.join('\n\n')}\n\n${contentText}`;
+          // Mantém o texto exato enviado ao modelo nos próximos turnos, inclusive data e fontes.
+          m.meta = studioSync.encodePromptContext(contentText);
+        } else if (m.role === 'user') {
+          contentText = studioSync.promptContext(m.meta) || contentText;
         }
         const o = { role: m.role, content: contentText };
+        if (m.role === 'assistant' && m.thinking) o.thinking = m.thinking;
         if (modelCanSee) {
           if (m.images && m.images.length) {
             o.images = m.images;
@@ -557,7 +563,8 @@
       }
       renderSidebar();
       // Salva imediatamente a mensagem do usuário + imagem no SQLite (sem travar envio caso offline)
-      try { await persistConversation(conv); } catch {}
+      const saved = await persistConversation(conv);
+      if (!saved && conv.syncConflict) return;
 
       if (payload.agentMode) {
         await runAgentTurn(conv, userMsg.content, payload.agentOpts || {});

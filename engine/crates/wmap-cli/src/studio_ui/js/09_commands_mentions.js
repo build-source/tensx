@@ -220,6 +220,7 @@
           if (typeof setWebSearch === 'function') setWebSearch(!webSearchEnabled, true);
           return true;
         }
+        if (!webSearchEnabled && typeof setWebSearch === 'function') setWebSearch(true, true);
         window._forceWebNextSend = true;
         promptInput.value = arg;
         return false;

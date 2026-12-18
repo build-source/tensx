@@ -19,7 +19,7 @@ use crate::hub::{
     DownloadManager,
 };
 use crate::remote_access::RemoteAccessManager;
-use crate::storage::{default_db_path, ConversationMetaUpdate, StudioDb, UpsertConversationInput};
+use crate::storage::{default_db_path, ConversationConflict, ConversationMetaUpdate, StudioDb, UpsertConversationInput};
 use crate::studio_features::{
     build_active_rules_prompt, collect_workspace_git_diff, curated_skill_templates,
     default_global_skills_dir, delete_hook, delete_rule, delete_schedule, delete_skill_by_id,
@@ -76,8 +76,8 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-stu
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.5.1';
-const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.5.1-updater-fix';
+const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -89,7 +89,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('wmap-studio-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -100,6 +100,9 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // A interface contém o código da versão atual. Nunca reutilize um HTML antigo
+  // durante o reinício, mesmo quando a conexão estiver temporariamente indisponível.
+  if (req.mode === 'navigate' || url.pathname === '/') return;
   // Nunca cacheia APIs dinâmicas ou streams
   if (
     url.pathname.startsWith('/api/') ||
@@ -110,6 +113,7 @@ self.addEventListener('fetch', (event) => {
   ) {
     return;
   }
+  if (!STATIC_ASSETS.includes(url.pathname)) return;
   event.respondWith(
     fetch(req)
       .then((res) => {
@@ -119,7 +123,7 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(() => caches.open(CACHE_NAME).then((cache) => cache.match(req)))
   );
 });
 
@@ -1275,17 +1279,29 @@ fn default_output_budget(cfg: &ServerConfig, default: usize) -> usize {
     if cfg.inference_only { default.min(cfg.max_seq.saturating_sub(1)) } else { default }
 }
 
-async fn add_cors(req: axum::http::Request<axum::body::Body>, next: Next) -> Response {
-    let mut res = if req.method() == Method::OPTIONS {
-        StatusCode::NO_CONTENT.into_response()
-    } else {
-        next.run(req).await
-    };
-    let h = res.headers_mut();
-    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*"));
-    res
+async fn local_studio_origin_guard(
+    State(state): State<Arc<AppState>>,
+    req: axum::http::Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let configured = state.cfg.host.trim_matches(['[', ']']);
+    let wildcard = matches!(configured, "0.0.0.0" | "::");
+    let allowed = crate::remote_access::browser_origin_allowed(req.headers(), |host| {
+        let host = host.trim_matches(['[', ']']);
+        host.eq_ignore_ascii_case("localhost")
+            || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+            || (!wildcard && host.eq_ignore_ascii_case(configured))
+            || (wildcard && host.parse::<std::net::IpAddr>().is_ok())
+    });
+    if !allowed {
+        return (StatusCode::FORBIDDEN, Json(json!({"error": "Origem não autorizada."}))).into_response();
+    }
+    let sensitive = req.uri().path().starts_with("/api/studio/remote/");
+    let mut response = next.run(req).await;
+    if sensitive { response.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap()); }
+    response.headers_mut().insert("x-frame-options", "DENY".parse().unwrap());
+    response.headers_mut().insert("x-content-type-options", "nosniff".parse().unwrap());
+    response
 }
 
 async fn auth_middleware(
@@ -1293,6 +1309,10 @@ async fn auth_middleware(
     req: axum::http::Request<axum::body::Body>,
     next: Next,
 ) -> Response {
+    // The remote listener has already authenticated this device's session.
+    if req.extensions().get::<crate::remote_access::RemoteSessionGuard>().is_some_and(|g| g.valid()) {
+        return next.run(req).await;
+    }
     let Some(expected) = &state.cfg.api_key else {
         return next.run(req).await;
     };
@@ -1699,6 +1719,13 @@ async fn studio_upsert_conversation(
         )
             .into_response();
     }
+    let expected_revision = match headers.get("x-wmap-revision") {
+        Some(value) => match value.to_str().ok().and_then(|s| s.parse::<i64>().ok()) {
+            Some(n) if n >= 0 => Some(n),
+            _ => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Revisão inválida" }))).into_response(),
+        },
+        None => None,
+    };
     let client_id = headers
         .get("x-wmap-client-id")
         .and_then(|v| v.to_str().ok())
@@ -1706,7 +1733,7 @@ async fn studio_upsert_conversation(
         .to_string();
     let db = Arc::clone(&state.db);
     let id_for_db = id.clone();
-    match tokio::task::spawn_blocking(move || db.upsert_conversation(&id_for_db, payload)).await {
+    match tokio::task::spawn_blocking(move || db.upsert_conversation_checked(&id_for_db, payload, expected_revision)).await {
         Ok(Ok(saved)) => {
             state.broadcast_sync_event(json!({
                 "type": "conversation_updated",
@@ -1719,6 +1746,10 @@ async fn studio_upsert_conversation(
             }));
             Json(saved).into_response()
         }
+        Ok(Err(e)) if e.downcast_ref::<ConversationConflict>().is_some() => (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": e.to_string() })),
+        ).into_response(),
         Ok(Err(e)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": format!("Erro ao salvar conversa: {}", e) })),
@@ -2163,18 +2194,18 @@ async fn studio_update_check(
 ) -> Response {
     let info = state.updater.check(q.force).await;
     let job = state.updater.job_status();
-    Json(json!({
+    ([(header::CACHE_CONTROL, "no-store")], Json(json!({
         "info": info,
         "job": job
-    }))
+    })))
     .into_response()
 }
 
 async fn studio_update_status(State(state): State<Arc<AppState>>) -> Response {
-    Json(json!({
+    ([(header::CACHE_CONTROL, "no-store")], Json(json!({
         "current_version": CURRENT_VERSION,
         "job": state.updater.job_status()
-    }))
+    })))
     .into_response()
 }
 
@@ -3993,7 +4024,10 @@ async fn studio_remote_enable(State(state): State<Arc<AppState>>, body: Bytes) -
 }
 
 async fn studio_remote_disable(State(state): State<Arc<AppState>>) -> Response {
-    Json(state.remote.disable()).into_response()
+    match state.remote.disable() {
+        Ok(st) => Json(st).into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()}))).into_response(),
+    }
 }
 
 async fn studio_remote_regenerate(State(state): State<Arc<AppState>>) -> Response {
@@ -4004,6 +4038,16 @@ async fn studio_remote_regenerate(State(state): State<Arc<AppState>>) -> Respons
             Json(json!({ "error": e.to_string() })),
         )
             .into_response(),
+    }
+}
+
+async fn studio_remote_revoke(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    match state.remote.revoke_session(&id) {
+        Ok(st) => Json(st).into_response(),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": error.to_string()}))).into_response(),
     }
 }
 
@@ -4622,6 +4666,7 @@ async fn studio_pty_ws(
     State(state): State<Arc<AppState>>,
     AxumPath(id): AxumPath<String>,
     ws: WebSocketUpgrade,
+    guard: Option<axum::extract::Extension<crate::remote_access::RemoteSessionGuard>>,
 ) -> Response {
     let (scrollback, rx) = match state.pty.get_scrollback_and_subscribe(&id) {
         Ok(v) => v,
@@ -4629,7 +4674,7 @@ async fn studio_pty_ws(
             return (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response();
         }
     };
-    ws.on_upgrade(move |socket| handle_pty_ws_socket(socket, state, id, scrollback, rx))
+    ws.on_upgrade(move |socket| handle_pty_ws_socket(socket, state, id, scrollback, rx, guard.map(|g| g.0)))
 }
 
 async fn handle_pty_ws_socket(
@@ -4638,6 +4683,7 @@ async fn handle_pty_ws_socket(
     id: String,
     scrollback: String,
     mut rx: broadcast::Receiver<String>,
+    guard: Option<crate::remote_access::RemoteSessionGuard>,
 ) {
     let (mut sender, mut receiver) = socket.split();
     if !scrollback.is_empty() {
@@ -4647,9 +4693,15 @@ async fn handle_pty_ws_socket(
         }
     }
 
+    let send_guard = guard.clone();
     let send_task = tokio::spawn(async move {
         loop {
-            match rx.recv().await {
+            if send_guard.as_ref().is_some_and(|g| !g.valid()) { break; }
+            let received = tokio::select! {
+                result = rx.recv() => result,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => continue,
+            };
+            match received {
                 Ok(chunk) => {
                     let msg = json!({ "type": "output", "data": chunk }).to_string();
                     if sender.send(WsMessage::Text(msg)).await.is_err() {
@@ -4662,7 +4714,13 @@ async fn handle_pty_ws_socket(
         }
     });
 
-    while let Some(Ok(msg)) = receiver.next().await {
+    loop {
+        if guard.as_ref().is_some_and(|g| !g.valid()) { break; }
+        let msg = tokio::select! {
+            msg = receiver.next() => msg,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => continue,
+        };
+        let Some(Ok(msg)) = msg else { break; };
         match msg {
             WsMessage::Text(txt) => {
                 if let Ok(val) = serde_json::from_str::<Value>(&txt) {
@@ -6120,6 +6178,7 @@ pub async fn serve_http(
         build_inference_router(Arc::clone(&state))
     } else {
         build_app_router(Arc::clone(&state))
+            .layer(middleware::from_fn_with_state(Arc::clone(&state), local_studio_origin_guard))
     };
 
     if !state.cfg.inference_only && state.remote.should_auto_enable() {
@@ -6328,6 +6387,7 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/remote/enable", post(studio_remote_enable))
         .route("/api/studio/remote/disable", post(studio_remote_disable))
         .route("/api/studio/remote/regenerate", post(studio_remote_regenerate))
+        .route("/api/studio/remote/sessions/:id", axum::routing::delete(studio_remote_revoke))
         .route("/api/studio/remote/tunnel/start", post(studio_remote_tunnel_start))
         .route("/api/studio/remote/tunnel/stop", post(studio_remote_tunnel_stop))
         .route("/v1/models", get(v1_models))
@@ -6335,7 +6395,6 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/*path", options(|| async { StatusCode::NO_CONTENT }))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), auth_middleware))
-        .layer(middleware::from_fn(add_cors))
         .with_state(state)
 }
 

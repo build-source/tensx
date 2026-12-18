@@ -15,10 +15,16 @@
     const remoteTunnelDesc = document.getElementById('remote-tunnel-desc');
     const remoteRegenBtn = document.getElementById('remote-regen-btn');
     const remoteErrorBox = document.getElementById('remote-error-box');
+    const remoteAdminStatus = document.getElementById('remote-admin-status');
+    const remoteClientBody = document.getElementById('remote-client-body');
+    const remoteDevices = document.getElementById('remote-devices');
     let remoteState = null;
 
     function renderRemoteStatus(st) {
       remoteState = st;
+      remoteAdminStatus.classList.toggle('hidden', !!st.remote_client);
+      remoteClientBody.classList.toggle('hidden', !st.remote_client);
+      if (st.remote_client) { remoteActiveBody.classList.add('hidden'); return; }
       remoteLiveDot.classList.toggle('hidden', !st.enabled);
       remoteStatusDesc.textContent = st.enabled ? `Ativo na porta ${st.port} (autenticação obrigatória)` : 'Desativado (apenas 127.0.0.1)';
       remoteToggleBtn.textContent = st.enabled ? 'Desativar' : 'Ativar Remoto';
@@ -26,8 +32,31 @@
       remoteErrorBox.classList.toggle('hidden', !st.last_error);
       if (st.last_error) remoteErrorBox.textContent = st.last_error;
       if (st.enabled) {
-        remoteQrBox.innerHTML = st.qr_svg || '<span class="text-xs text-slate-600">Sem IP LAN</span>';
+        remoteQrBox.innerHTML = st.qr_svg || '<span class="text-xs text-slate-600">Gere um novo QR Code</span>';
         remotePairUrl.value = st.active_pair_url || '';
+        remoteDevices.replaceChildren();
+        const expiry = document.createElement('p');
+        expiry.textContent = st.pairing_expires_at
+          ? 'QR de uso único, válido até ' + new Date(st.pairing_expires_at * 1000).toLocaleTimeString() + '.'
+          : 'QR utilizado ou expirado. Gere outro para parear.';
+        remoteDevices.append(expiry);
+        if (!st.sessions?.length) {
+          const empty = document.createElement('span'); empty.textContent = 'Nenhum dispositivo pareado.'; remoteDevices.append(empty);
+        }
+        for (const device of st.sessions || []) {
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2';
+          const name = document.createElement('span');
+          name.textContent = device.label + ' · ' + new Date(device.created_at * 1000).toLocaleString();
+          const revoke = document.createElement('button');
+          revoke.type = 'button'; revoke.textContent = 'Desconectar'; revoke.className = 'text-error';
+          revoke.addEventListener('click', async () => {
+            const res = await fetch('/api/studio/remote/sessions/' + encodeURIComponent(device.id), {method:'DELETE'});
+            if (res.ok) { renderRemoteStatus(await res.json()); showToast('Dispositivo desconectado.'); }
+            else showToast('Não foi possível desconectar.');
+          });
+          row.append(name, revoke); remoteDevices.append(row);
+        }
         const extras = [];
         if (st.public_url) extras.push(`Domínio Fixo: ${st.public_url}`);
         else if (st.tunnel_url) extras.push(`Túnel HTTPS ativo!`);
@@ -50,7 +79,17 @@
     async function loadRemoteStatus() {
       try {
         const res = await fetch('/api/studio/remote/status');
-        if (res.ok) renderRemoteStatus(await res.json());
+        if (res.ok) {
+          renderRemoteStatus(await res.json());
+          if (remoteState.remote_client && !window.wmapRemoteSessionMonitor) {
+            window.wmapRemoteSessionMonitor = setInterval(async () => {
+              try {
+                const check = await fetch('/api/studio/remote/status', {cache:'no-store'});
+                if (check.status === 401) { clearInterval(window.wmapRemoteSessionMonitor); location.replace('/'); }
+              } catch {}
+            }, 15000);
+          }
+        } else if (res.status === 401 && window.wmapRemoteSessionMonitor) location.replace('/');
       } catch {}
     }
     function openRemoteModal() { remoteModal.classList.remove('hidden'); loadRemoteStatus(); }
@@ -66,9 +105,15 @@
     remoteCopyUrlBtn.addEventListener('click', () => {
       if (remotePairUrl.value) { navigator.clipboard.writeText(remotePairUrl.value); showToast('Link de pareamento copiado!'); }
     });
+    document.getElementById('remote-refresh-devices').addEventListener('click', loadRemoteStatus);
+    document.getElementById('remote-logout-btn').addEventListener('click', async () => {
+      const res = await fetch('/api/studio/remote/session/logout', {method:'POST'});
+      if (res.ok) location.replace('/');
+      else showToast('Não foi possível encerrar a sessão.');
+    });
     remoteRegenBtn.addEventListener('click', async () => {
       const res = await fetch('/api/studio/remote/regenerate', { method: 'POST' });
-      if (res.ok) { renderRemoteStatus(await res.json()); showToast('Novo token gerado! Sessões antigas revogadas.'); }
+      if (res.ok) { renderRemoteStatus(await res.json()); showToast('Novo QR Code temporário gerado.'); }
     });
     remoteTunnelBtn.addEventListener('click', async () => {
       const ep = (remoteState && remoteState.tunnel_running) ? '/api/studio/remote/tunnel/stop' : '/api/studio/remote/tunnel/start';

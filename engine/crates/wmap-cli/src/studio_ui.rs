@@ -19,10 +19,12 @@ const PARTIAL_MODALS: &str = include_str!("studio_ui/partials/modals.html");
 
 const JS_MODULES: &[(&str, &str)] = &[
     ("01_state_helpers.js", include_str!("studio_ui/js/01_state_helpers.js")),
+    ("01_sync_helpers.js", include_str!("studio_ui/js/01_sync_helpers.js")),
     ("02_conversations.js", include_str!("studio_ui/js/02_conversations.js")),
     ("03_sidebar_models.js", include_str!("studio_ui/js/03_sidebar_models.js")),
     ("04_media_telemetry.js", include_str!("studio_ui/js/04_media_telemetry.js")),
     ("05_chat_stream.js", include_str!("studio_ui/js/05_chat_stream.js")),
+    ("06_update_polling.js", include_str!("studio_ui/js/06_update_polling.js")),
     ("06_updater_mcps.js", include_str!("studio_ui/js/06_updater_mcps.js")),
     ("07_agent.js", include_str!("studio_ui/js/07_agent.js")),
     ("08_side_pane.js", include_str!("studio_ui/js/08_side_pane.js")),
@@ -83,7 +85,7 @@ mod tests {
         assert!(doc.contains("id=\"sp-view-schedules\""));
         assert!(doc.contains("wmap_selected_model"));
         assert!(doc.contains("Foco automático"));
-        assert_eq!(JS_MODULES.len(), 11);
+        assert_eq!(JS_MODULES.len(), 13);
         for (name, src) in JS_MODULES {
             assert!(!src.trim().is_empty(), "módulo JS vazio: {}", name);
         }

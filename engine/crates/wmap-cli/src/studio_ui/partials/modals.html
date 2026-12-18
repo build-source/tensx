@@ -22,7 +22,7 @@
         </button>
       </div>
       <div class="p-5 overflow-y-auto flex flex-col gap-4">
-        <div class="flex items-center justify-between p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/60">
+        <div id="remote-admin-status" class="flex items-center justify-between p-3.5 rounded-xl bg-surface-container-low border border-outline-variant/60">
           <div>
             <div class="text-[13px] font-semibold text-on-surface">Servidor Remoto Protegido</div>
             <div id="remote-status-desc" class="text-[11.5px] text-on-surface-variant">Desativado (apenas 127.0.0.1)</div>
@@ -35,7 +35,7 @@
             <div id="remote-qr-box" class="w-44 h-44 rounded-xl bg-white p-2 shrink-0 flex items-center justify-center shadow-lg"></div>
             <div class="flex-1 min-w-0 flex flex-col gap-2 w-full">
               <span class="text-[12px] font-semibold text-tertiary">Escaneie com a câmera do celular</span>
-              <p class="text-[11.5px] text-on-surface-variant leading-relaxed">O link já autentica automaticamente com cookie seguro <code>HttpOnly</code> — sem precisar digitar senha.</p>
+              <p class="text-[11.5px] text-on-surface-variant leading-relaxed">O QR de uso único cria uma sessão neste dispositivo. Para acesso pela internet, use o túnel HTTPS.</p>
               <div class="flex items-center gap-1.5">
                 <input id="remote-pair-url" type="text" readonly class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container border border-outline-variant/60 font-mono text-[11px] text-on-surface" />
                 <button type="button" id="remote-copy-url-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container-high hover:bg-primary/20 text-primary text-[11.5px] font-medium shrink-0">Copiar</button>
@@ -44,6 +44,13 @@
             </div>
           </div>
 
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[13px] font-semibold text-on-surface">Dispositivos conectados</span>
+              <button type="button" id="remote-refresh-devices" class="text-[11.5px] text-primary">Atualizar</button>
+            </div>
+            <div id="remote-devices" class="flex flex-col gap-2 mt-2 text-[12px] text-on-surface-variant"></div>
+          </div>
           <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60">
             <div class="flex flex-col">
               <span class="text-[12px] font-semibold text-on-surface">Acesso fora de casa (HTTPS Público)</span>
@@ -52,9 +59,13 @@
             <div class="flex items-center gap-2">
               <span id="remote-fixed-badge" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-tertiary/15 border border-tertiary/40 text-tertiary text-[11.5px] font-semibold"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>Domínio Fixo Ativo</span>
               <button type="button" id="remote-tunnel-btn" class="px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Iniciar Túnel HTTPS</button>
-              <button type="button" id="remote-regen-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px]" title="Revogar sessões antigas e gerar novo QR Code">Novo Token</button>
+              <button type="button" id="remote-regen-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px]" title="Gerar um novo QR Code temporário">Novo QR Code</button>
             </div>
           </div>
+        </div>
+        <div id="remote-client-body" class="hidden text-[13px] text-on-surface-variant">
+          <p>Este dispositivo está pareado. Gerencie os dispositivos pelo computador.</p>
+          <button type="button" id="remote-logout-btn" class="mt-3 px-3 py-2 rounded-lg border border-outline-variant text-error">Encerrar sessão neste dispositivo</button>
         </div>
         <div id="remote-error-box" class="hidden p-3 rounded-xl bg-error/10 border border-error/40 text-error text-[12px]"></div>
       </div>

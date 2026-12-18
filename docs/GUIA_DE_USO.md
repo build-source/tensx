@@ -17,7 +17,7 @@ O **WMap** é uma plataforma local e privada de inferência e engenharia assisti
 - Quem fornece **acesso à internet**, **data/hora atual**, **leitura de arquivos**, **terminal**, **Chrome** e **MCPs** é o **WMap Studio** (orquestrador em Rust), injetando contexto verificado ou executando ferramentas em tempo real.
 
 ### Prefix Cache (VRAM + RAM LRU) e o Selo `RAM`
-- Nas conversas do **Chat**, o sistema mantém as instruções estáticas (Persona + Regras + Skills) no topo e injeta contexto dinâmico (data/hora, busca web e memórias FTS5) apenas na última mensagem.
+- Nas conversas do **Chat**, o sistema mantém as instruções estáticas (Persona + Regras + Skills) no topo. O contexto dinâmico de cada turno é preservado no histórico enviado ao modelo para permitir a reutilização do prefixo.
 - Isso preserva o **Prefix Cache**: as 4 conversas mais recentes elegíveis ficam com o selo **`RAM`** na barra lateral, reduzindo drasticamente o tempo até o primeiro token (TTFT) ao alternar entre conversas.
 
 ### Persistência Local 100% Privada
@@ -45,7 +45,7 @@ O **WMap** é uma plataforma local e privada de inferência e engenharia assisti
 
 O modo **Chat** é otimizado para conversa direta, análise multimodal e pesquisa web rápida:
 
-- **Acesso à Internet (`Web` / `/web`):** ativo por padrão no compositor (`Web`). Pesquisa em tempo real em Rust puro (cadeia automática: `SearXNG` via `WMAP_SEARCH_URL` → `Brave API` → `Tavily API` → `Bing RSS` → `Wikipedia` → `DuckDuckGo`) e lê links `http(s)://` colados na mensagem. As citações ficam disponíveis no bloco recolhível **Fontes Web**.
+- **Acesso à Internet (`Web` / `/web`):** o botão habilita ou desabilita a pesquisa no Chat e salva a preferência no navegador. Com Web ativa, pedidos de pesquisa, informações atuais e links podem acionar a busca. `/web pergunta` ativa a busca e força a pesquisa naquele envio. As citações ficam disponíveis no bloco recolhível **Fontes Web**.
 - **Data e Hora Local Automáticas:** o Studio informa a data e hora exata do dispositivo em cada turno para perguntas temporais sem custo de busca.
 - **Raciocínio Interno (`<think>`):** ativa/desativa a cadeia de raciocínio em bloco expansível separado da resposta final.
 - **Anexos Multimodais & Documentos:**
@@ -125,9 +125,11 @@ Alterne para **Agente** no cabeçalho para liberar execução autônoma local co
 
 ## 7. Controle Remoto Mobile, PWA & Notificações
 
-1. Clique em **Remoto** na barra lateral (ou `/remote`) para gerar o token de pareamento e o **QR Code**.
-2. Acesse pelo celular na rede Wi-Fi local, Tailscale ou **Túnel HTTPS (Cloudflare)** com sincronização em tempo real entre computador e telefone (SSE).
-3. Instale o WMap Studio como aplicativo (**PWA**) no desktop ou celular e ative o sino de **Notificações** na barra lateral para ser avisado quando agentes longos terminarem ou aguardarem aprovação.
+1. Clique em **Remoto** na barra lateral (ou `/remote`) e ative o acesso remoto. O QR Code é de uso único e expira em 10 minutos. Use **Novo QR Code** para parear outro dispositivo.
+2. Acesse pelo celular na rede Wi-Fi local, Tailscale ou **Túnel HTTPS (Cloudflare)** com sincronização em tempo real entre computador e telefone (SSE). Para acesso pela internet, use HTTPS. O Wi-Fi local por HTTP não criptografa o tráfego; prefira uma rede confiável ou Tailscale.
+3. Em **Dispositivos conectados**, atualize a lista e use **Desconectar** para revogar uma sessão. No celular, a opção **Encerrar sessão** também revoga seu acesso. Desativar o remoto revoga todas as sessões. Após a atualização para este sistema de pareamento, será necessário parear novamente.
+   Os dois dispositivos precisam acessar a mesma instância do servidor. A sincronização reconcilia o histórico periodicamente se o fluxo de eventos estiver indisponível. Alterações concorrentes são verificadas por revisão para evitar sobrescritas silenciosas.
+4. Instale o WMap Studio como aplicativo (**PWA**) no desktop ou celular e ative o sino de **Notificações** na barra lateral para ser avisado quando agentes longos terminarem ou aguardarem aprovação.
 
 ---
 

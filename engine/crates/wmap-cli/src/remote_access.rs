@@ -11,16 +11,19 @@ use axum::Router;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
 
 const DEFAULT_REMOTE_PORT: u16 = 11435;
 const COOKIE_NAME: &str = "wmap_remote_auth";
+const PAIR_TTL: u64 = 600;
+const SESSION_TTL: u64 = 30 * 24 * 60 * 60;
 
 pub fn default_remote_config_path() -> PathBuf {
     #[cfg(windows)]
@@ -40,7 +43,10 @@ pub fn default_remote_config_path() -> PathBuf {
         }
         if let Ok(home) = std::env::var("HOME") {
             if !home.trim().is_empty() {
-                return PathBuf::from(home).join(".config").join("wmap").join("remote.json");
+                return PathBuf::from(home)
+                    .join(".config")
+                    .join("wmap")
+                    .join("remote.json");
             }
         }
     }
@@ -49,13 +55,33 @@ pub fn default_remote_config_path() -> PathBuf {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RemoteConfigFile {
-    token: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    token: String, // Legacy token, discarded on load.
+    #[serde(default)]
+    sessions: Vec<DeviceSession>,
     #[serde(default = "default_remote_port")]
     port: u16,
     #[serde(default)]
     auto_enable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DeviceSession {
+    id: String,
+    token_hash: String,
+    label: String,
+    created_at: u64,
+    expires_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceInfo {
+    id: String,
+    label: String,
+    created_at: u64,
+    expires_at: u64,
 }
 
 fn default_remote_port() -> u16 {
@@ -74,7 +100,8 @@ pub struct RemoteStatus {
     pub tunnel_url: Option<String>,
     pub public_url: Option<String>,
     pub cloudflared_available: bool,
-    pub token: String,
+    pub sessions: Vec<DeviceInfo>,
+    pub pairing_expires_at: Option<u64>,
     pub qr_svg: Option<String>,
     pub active_pair_url: Option<String>,
     pub last_error: Option<String>,
@@ -88,6 +115,8 @@ struct RemoteStateInner {
     tunnel_child: Option<Child>,
     tunnel_url: Option<String>,
     last_error: Option<String>,
+    pairing: Option<(String, u64)>,
+    pair_attempts: VecDeque<Instant>,
 }
 
 pub struct RemoteAccessManager {
@@ -113,6 +142,8 @@ impl RemoteAccessManager {
                 tunnel_child: None,
                 tunnel_url: None,
                 last_error: None,
+                pairing: None,
+                pair_attempts: VecDeque::new(),
             })),
         }
     }
@@ -175,30 +206,45 @@ impl RemoteAccessManager {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.enabled = true;
         inner.cfg.auto_enable = true;
+        inner.pairing = Some((generate_secure_token(), now_seconds() + PAIR_TTL));
         let _ = save_config(&inner.cfg_path, &inner.cfg);
         inner.shutdown_tx = Some(tx);
         inner.last_error = None;
-        eprintln!("[wmap-remote] Acesso remoto ativo em http://0.0.0.0:{}", port);
+        eprintln!(
+            "[wmap-remote] Acesso remoto ativo em http://0.0.0.0:{}",
+            port
+        );
         Ok(build_status(&inner))
     }
 
-    pub fn disable(&self) -> RemoteStatus {
+    pub fn disable(&self) -> Result<RemoteStatus> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tx) = inner.shutdown_tx.take() {
             let _ = tx.send(());
         }
         stop_tunnel_locked(&mut inner);
         inner.enabled = false;
+        inner.pairing = None;
+        inner.cfg.sessions.clear();
         inner.cfg.auto_enable = false;
-        let _ = save_config(&inner.cfg_path, &inner.cfg);
+        save_config(&inner.cfg_path, &inner.cfg)
+            .context("Acesso remoto encerrado, mas não foi possível salvar a revogação")?;
         inner.last_error = None;
-        build_status(&inner)
+        Ok(build_status(&inner))
     }
 
     pub fn regenerate_token(&self) -> Result<RemoteStatus> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.cfg.token = generate_secure_token();
-        save_config(&inner.cfg_path, &inner.cfg)?;
+        if !inner.enabled {
+            bail!("Ative o acesso remoto antes de gerar um QR Code.");
+        }
+        inner.pairing = Some((generate_secure_token(), now_seconds() + PAIR_TTL));
+        Ok(build_status(&inner))
+    }
+
+    pub fn revoke_session(&self, id: &str) -> Result<RemoteStatus> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        revoke_session_locked(&mut inner, id)?;
         Ok(build_status(&inner))
     }
 
@@ -225,7 +271,8 @@ impl RemoteAccessManager {
             if inner.tunnel_child.is_some() {
                 return Ok(build_status(&inner));
             }
-            let Some(bin) = crate::mcp_client::resolve_binary_in_enriched_path("cloudflared") else {
+            let Some(bin) = crate::mcp_client::resolve_binary_in_enriched_path("cloudflared")
+            else {
                 let msg = "Binário `cloudflared` não encontrado no sistema. Use o Wi-Fi local (LAN), Tailscale ou instale o `cloudflared` para túnel público HTTPS.";
                 inner.last_error = Some(msg.to_string());
                 bail!("{}", msg);
@@ -332,30 +379,37 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
     let lan_ip = detect_lan_ipv4();
     let tailscale_ip = detect_tailscale_ipv4();
     let port = inner.cfg.port;
-    let tok = inner.cfg.token.clone();
+    let pairing = inner
+        .pairing
+        .as_ref()
+        .filter(|(_, expires)| *expires > now_seconds());
+    let suffix = pairing.map(|(token, _)| format!("/pair#token={token}"));
     let lan_url = lan_ip
         .as_ref()
-        .map(|ip| format!("http://{}:{}/pair?token={}", ip, port, tok));
+        .zip(suffix.as_ref())
+        .map(|(ip, suffix)| format!("http://{ip}:{port}{suffix}"));
     let tailscale_url = tailscale_ip
         .as_ref()
-        .map(|ip| format!("http://{}:{}/pair?token={}", ip, port, tok));
+        .zip(suffix.as_ref())
+        .map(|(ip, suffix)| format!("http://{ip}:{port}{suffix}"));
     let public_url = inner
         .cfg
         .public_url
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|base| base.trim_end_matches('/').to_string());
-    let fixed_public_url = public_url
-        .as_deref()
-        .map(|base| format!("{}/pair?token={}", base, tok));
-    let tunnel_url = inner
-        .tunnel_url
+        .map(|s| s.trim_end_matches('/').to_string());
+    let fixed_url = public_url
         .as_ref()
-        .map(|base| format!("{}/pair?token={}", base.trim_end_matches('/'), tok))
-        .or(fixed_public_url);
-    let active_pair_url = tunnel_url
-        .clone()
+        .zip(suffix.as_ref())
+        .map(|(base, suffix)| format!("{base}{suffix}"));
+    let tunnel_url = inner.tunnel_url.clone();
+    let tunnel_pair_url = tunnel_url
+        .as_ref()
+        .zip(suffix.as_ref())
+        .map(|(base, suffix)| format!("{}{suffix}", base.trim_end_matches('/')))
+        .or(fixed_url);
+    let active_pair_url = tunnel_pair_url
         .or_else(|| lan_url.clone())
         .or_else(|| tailscale_url.clone());
     let qr_svg = if inner.enabled {
@@ -363,7 +417,6 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
     } else {
         None
     };
-    let cf_avail = crate::mcp_client::resolve_binary_in_enriched_path("cloudflared").is_some();
     RemoteStatus {
         enabled: inner.enabled,
         port,
@@ -374,8 +427,21 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
         tunnel_running: inner.tunnel_child.is_some(),
         tunnel_url,
         public_url,
-        cloudflared_available: cf_avail,
-        token: tok,
+        cloudflared_available: crate::mcp_client::resolve_binary_in_enriched_path("cloudflared")
+            .is_some(),
+        sessions: inner
+            .cfg
+            .sessions
+            .iter()
+            .filter(|s| s.expires_at > now_seconds())
+            .map(|s| DeviceInfo {
+                id: s.id.clone(),
+                label: s.label.clone(),
+                created_at: s.created_at,
+                expires_at: s.expires_at,
+            })
+            .collect(),
+        pairing_expires_at: pairing.map(|(_, expires)| *expires),
         qr_svg,
         active_pair_url,
         last_error: inner.last_error.clone(),
@@ -384,14 +450,18 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
 
 fn load_or_init_config(path: &Path) -> RemoteConfigFile {
     if let Ok(raw) = std::fs::read_to_string(path) {
-        if let Ok(cfg) = serde_json::from_str::<RemoteConfigFile>(&raw) {
-            if cfg.token.len() >= 16 {
+        if let Ok(mut cfg) = serde_json::from_str::<RemoteConfigFile>(&raw) {
+            if cfg.port >= 1024 {
+                cfg.token.clear();
+                cfg.sessions.retain(|s| s.expires_at > now_seconds());
+                let _ = save_config(path, &cfg);
                 return cfg;
             }
         }
     }
     let cfg = RemoteConfigFile {
-        token: generate_secure_token(),
+        token: String::new(),
+        sessions: Vec::new(),
         port: DEFAULT_REMOTE_PORT,
         auto_enable: false,
         public_url: None,
@@ -404,35 +474,58 @@ fn save_config(path: &Path, cfg: &RemoteConfigFile) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_string_pretty(cfg)?;
-    std::fs::write(&tmp, format!("{}\n", data))?;
+    let tmp = path.with_extension(format!("{}.tmp", generate_secure_token()));
+    let data = serde_json::to_vec_pretty(cfg)?;
+    {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(&data)?;
+        file.sync_all()?;
+    }
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
 pub fn generate_secure_token() -> String {
-    let mut hasher = Sha256::new();
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            let mut buf = [0u8; 32];
-            if f.read_exact(&mut buf).is_ok() {
-                hasher.update(buf);
-            }
-        }
-    }
-    let now = SystemTime::now()
+    let mut bytes = [0u8; 32];
+    getrandom::getrandom(&mut bytes).expect("OS random source unavailable");
+    hex::encode(bytes)
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    hasher.update(now.to_le_bytes());
-    hasher.update(std::process::id().to_le_bytes());
-    let stack_addr = &now as *const u128 as usize;
-    hasher.update(stack_addr.to_le_bytes());
-    let digest = hasher.finalize();
-    hex::encode(&digest[..16])
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn token_hash(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+fn revoke_session_locked(inner: &mut RemoteStateInner, id: &str) -> Result<()> {
+    let old = inner.cfg.sessions.clone();
+    inner
+        .cfg
+        .sessions
+        .retain(|s| s.id != id && s.expires_at > now_seconds());
+    if let Err(error) = save_config(&inner.cfg_path, &inner.cfg) {
+        inner.cfg.sessions = old;
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn constant_time_eq(a: &str, b: &str) -> bool {
@@ -460,141 +553,370 @@ fn extract_cookie<'a>(cookie_header: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-fn extract_query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    for pair in query.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == key {
-                return Some(v);
-            }
+#[derive(Clone)]
+pub(crate) struct RemoteSessionGuard {
+    shared: Arc<Mutex<RemoteStateInner>>,
+    hash: String,
+}
+
+impl RemoteSessionGuard {
+    pub(crate) fn valid(&self) -> bool {
+        let g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        g.enabled
+            && g.cfg.sessions.iter().any(|s| {
+                s.expires_at > now_seconds() && constant_time_eq(&s.token_hash, &self.hash)
+            })
+    }
+}
+
+fn authority_url(host: &str, scheme: &str) -> Option<reqwest::Url> {
+    if host.is_empty() || host.contains(['/', '\\', '@', '?', '#', ' ', '\t']) {
+        return None;
+    }
+    reqwest::Url::parse(&format!("{scheme}://{host}")).ok()
+}
+
+fn same_authority(a: &reqwest::Url, b: &reqwest::Url) -> bool {
+    a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
+}
+
+pub(crate) fn browser_origin_allowed(
+    headers: &axum::http::HeaderMap,
+    allowed_host: impl Fn(&str) -> bool,
+) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Some(target) = authority_url(host, "http") else {
+        return false;
+    };
+    if !target.host_str().is_some_and(allowed_host) {
+        return false;
+    }
+    if headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v == "cross-site" || v == "same-site")
+    {
+        return false;
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let Some(origin) = origin
+            .to_str()
+            .ok()
+            .and_then(|v| reqwest::Url::parse(v).ok())
+        else {
+            return false;
+        };
+        if !matches!(origin.scheme(), "http" | "https")
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.path() != "/"
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return false;
+        }
+        let Some(target) = authority_url(host, origin.scheme()) else {
+            return false;
+        };
+        if !same_authority(&origin, &target) {
+            return false;
         }
     }
-    None
+    true
+}
+
+fn remote_host_allowed(host: &str, inner: &RemoteStateInner) -> bool {
+    let host = host.trim_matches(['[', ']']);
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(ip) => {
+                ip.is_private()
+                    || ip.is_loopback()
+                    || ip.is_link_local()
+                    || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1]))
+            }
+            std::net::IpAddr::V6(ip) => {
+                ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+            }
+        };
+    }
+    [inner.cfg.public_url.as_deref(), inner.tunnel_url.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|url| reqwest::Url::parse(url).ok())
+        .any(|url| url.host_str().is_some_and(|h| h.eq_ignore_ascii_case(host)))
+}
+
+fn remote_error(status: StatusCode, message: &str) -> Response<Body> {
+    (status, axum::Json(json!({"error": message}))).into_response()
+}
+
+fn session_cookie(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| extract_cookie(h, COOKIE_NAME))
+        .map(str::to_owned)
+}
+
+fn cookie_value(token: &str, secure: bool, max_age: u64) -> String {
+    format!(
+        "{COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Strict; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+fn remote_response_headers(mut response: Response<Body>) -> Response<Body> {
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert("referrer-policy", "no-referrer".parse().unwrap());
+    headers.insert("x-content-type-options", "nosniff".parse().unwrap());
+    response
 }
 
 async fn remote_auth_middleware(
     axum::extract::State(shared): axum::extract::State<Arc<Mutex<RemoteStateInner>>>,
-    req: Request<Body>,
+    mut req: Request<Body>,
     next: Next,
 ) -> Response<Body> {
-    let expected = {
+    let host_ok = {
         let g = shared.lock().unwrap_or_else(|e| e.into_inner());
-        g.cfg.token.clone()
+        g.enabled && browser_origin_allowed(req.headers(), |host| remote_host_allowed(host, &g))
     };
-
-    let path = req.uri().path().to_string();
-    let query = req.uri().query().unwrap_or("").to_string();
-
-    if req.method() == Method::OPTIONS
-        || path == "/icon.svg"
-        || path == "/icon-192.png"
-        || path == "/icon-512.png"
-        || path == "/apple-touch-icon.png"
-        || path == "/manifest.json"
-        || path == "/sw.js"
-    {
-        return next.run(req).await;
+    if !host_ok {
+        return remote_error(StatusCode::FORBIDDEN, "Origem não autorizada.");
     }
-
-    // Rota de pareamento via QR Code: GET /pair?token=<SECRET>
+    let path = req.uri().path().to_owned();
     if path == "/pair" {
-        let supplied = extract_query_param(&query, "token").unwrap_or("");
-        if constant_time_eq(supplied, &expected) {
-            let cookie = format!(
-                "{}={}; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000",
-                COOKIE_NAME, expected
-            );
-            return Response::builder()
-                .status(StatusCode::FOUND)
-                .header(header::SET_COOKIE, cookie)
-                .header(header::LOCATION, "/")
-                .body(Body::empty())
-                .unwrap_or_else(|_| StatusCode::FOUND.into_response());
+        if req.method() == Method::GET {
+            return remote_response_headers(pair_login_page(None));
         }
-        return pair_login_page(Some("Token inválido. Escaneie o QR Code novamente ou digite o código correto."));
+        if req.method() != Method::POST {
+            return remote_error(StatusCode::METHOD_NOT_ALLOWED, "Método inválido.");
+        }
+        let secure = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with("https://"));
+        let needs_tls = req
+            .headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|h| authority_url(h, "http"))
+            .and_then(|u| u.host_str().map(str::to_owned))
+            .is_some_and(|h| {
+                !h.eq_ignore_ascii_case("localhost")
+                    && h.trim_matches(['[', ']'])
+                        .parse::<std::net::IpAddr>()
+                        .is_err()
+            });
+        if needs_tls && !secure {
+            return remote_error(
+                StatusCode::FORBIDDEN,
+                "Use HTTPS para parear pela internet.",
+            );
+        }
+        let body = match axum::body::to_bytes(req.into_body(), 1024).await {
+            Ok(body) => body,
+            Err(_) => return remote_error(StatusCode::BAD_REQUEST, "Pedido inválido."),
+        };
+        #[derive(Deserialize)]
+        struct PairRequest {
+            token: String,
+        }
+        let supplied = serde_json::from_slice::<PairRequest>(&body)
+            .ok()
+            .map(|p| p.token)
+            .unwrap_or_default();
+        let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+        while g
+            .pair_attempts
+            .front()
+            .is_some_and(|t| t.elapsed() >= Duration::from_secs(60))
+        {
+            g.pair_attempts.pop_front();
+        }
+        if g.pair_attempts.len() >= 10 {
+            return remote_error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Muitas tentativas. Tente novamente em um minuto.",
+            );
+        }
+        let valid = g.pairing.as_ref().is_some_and(|(token, expiry)| {
+            *expiry > now_seconds() && constant_time_eq(token, &supplied)
+        });
+        if !valid {
+            g.pair_attempts.push_back(Instant::now());
+            return remote_error(
+                StatusCode::UNAUTHORIZED,
+                "QR Code inválido ou expirado. Gere outro no computador.",
+            );
+        }
+        let token = generate_secure_token();
+        let hash = token_hash(&token);
+        let created_at = now_seconds();
+        let id = hash[..16].to_owned();
+        let old = g.cfg.sessions.clone();
+        g.cfg.sessions.retain(|s| s.expires_at > created_at);
+        if g.cfg.sessions.len() >= 64 {
+            g.cfg.sessions = old;
+            return remote_error(StatusCode::CONFLICT, "Limite de dispositivos atingido.");
+        }
+        let label = format!("Dispositivo {}", &id[..6]);
+        g.cfg.sessions.push(DeviceSession {
+            id,
+            token_hash: hash,
+            label,
+            created_at,
+            expires_at: created_at + SESSION_TTL,
+        });
+        if save_config(&g.cfg_path, &g.cfg).is_err() {
+            g.cfg.sessions = old;
+            return remote_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Não foi possível salvar a sessão.",
+            );
+        }
+        g.pairing = None;
+        g.pair_attempts.clear();
+        let mut response = axum::Json(json!({"ok": true})).into_response();
+        response.headers_mut().insert(
+            header::SET_COOKIE,
+            cookie_value(&token, secure, SESSION_TTL).parse().unwrap(),
+        );
+        return remote_response_headers(response);
     }
-
-    // Verifica Cookie HttpOnly, Bearer ou X-WMap-Remote-Token
-    let cookie_ok = req
-        .headers()
-        .get(header::COOKIE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| extract_cookie(h, COOKIE_NAME))
-        .is_some_and(|v| constant_time_eq(v, &expected));
-
-    let bearer_ok = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-        .is_some_and(|v| constant_time_eq(v.trim(), &expected));
-
-    let xtok_ok = req
-        .headers()
-        .get("x-wmap-remote-token")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| constant_time_eq(v.trim(), &expected));
-
-    if cookie_ok || bearer_ok || xtok_ok {
+    if matches!(
+        path.as_str(),
+        "/icon.svg"
+            | "/icon-192.png"
+            | "/icon-512.png"
+            | "/apple-touch-icon.png"
+            | "/manifest.json"
+            | "/sw.js"
+    ) {
         return next.run(req).await;
     }
-
-    // Navegador pedindo HTML -> tela de pareamento mobile amigável
-    let accepts_html = req
-        .headers()
-        .get(header::ACCEPT)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|a| a.contains("text/html"));
-
-    if req.method() == Method::GET && (path == "/" || accepts_html) {
-        return pair_login_page(None);
+    let hash = session_cookie(req.headers()).map(|token| token_hash(&token));
+    let Some(hash) = hash else {
+        return if req.method() == Method::GET && path == "/" {
+            remote_response_headers(pair_login_page(None))
+        } else {
+            remote_error(StatusCode::UNAUTHORIZED, "Pareamento necessário.")
+        };
+    };
+    let guard = RemoteSessionGuard {
+        shared: Arc::clone(&shared),
+        hash,
+    };
+    if !guard.valid() {
+        return if req.method() == Method::GET && path == "/" {
+            remote_response_headers(pair_login_page(None))
+        } else {
+            remote_error(StatusCode::UNAUTHORIZED, "Sessão revogada ou expirada.")
+        };
     }
-
-    (
-        StatusCode::UNAUTHORIZED,
-        axum::Json(json!({
-            "error": {
-                "message": "Sessão remota não pareada. Escaneie o QR Code do WMap Studio.",
-                "type": "remote_auth_required"
+    if path == "/api/studio/remote/status" && req.method() == Method::GET {
+        return remote_response_headers(axum::Json(json!({"remote_client": true})).into_response());
+    }
+    if path == "/api/studio/remote/session/logout" && req.method() == Method::POST {
+        let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let id = g
+            .cfg
+            .sessions
+            .iter()
+            .find(|s| constant_time_eq(&s.token_hash, &guard.hash))
+            .map(|s| s.id.clone());
+        if let Some(id) = id {
+            if revoke_session_locked(&mut g, &id).is_err() {
+                return remote_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Falha ao revogar sessão.",
+                );
             }
-        })),
-    )
-        .into_response()
+        }
+        let mut response = axum::Json(json!({"ok": true})).into_response();
+        response.headers_mut().insert(
+            header::SET_COOKIE,
+            cookie_value("", false, 0).parse().unwrap(),
+        );
+        return remote_response_headers(response);
+    }
+    if path == "/api/studio/remote" || path.starts_with("/api/studio/remote/") {
+        return remote_error(
+            StatusCode::FORBIDDEN,
+            "Gerencie dispositivos no computador.",
+        );
+    }
+    req.extensions_mut().insert(guard.clone());
+    let response = next.run(req).await;
+    // Stop long-lived event streams when the device is revoked.
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.starts_with("text/event-stream") || v.starts_with("application/x-ndjson")
+        })
+    {
+        use futures_util::StreamExt;
+        let (parts, body) = response.into_parts();
+        let stream = futures_util::stream::unfold(
+            (body.into_data_stream(), guard),
+            |(mut body, guard)| async move {
+                loop {
+                    if !guard.valid() {
+                        return None;
+                    }
+                    tokio::select! {
+                        item = body.next() => return item.map(|item| (item, (body, guard))),
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                }
+            },
+        );
+        return remote_response_headers(Response::from_parts(parts, Body::from_stream(stream)));
+    }
+    remote_response_headers(response)
 }
 
-fn pair_login_page(error_msg: Option<&str>) -> Response<Body> {
-    let err_html = error_msg
-        .map(|m| {
-            format!(
-                r#"<div style="margin-bottom:14px;padding:10px 12px;border-radius:10px;background:rgba(248,113,113,0.14);border:1px solid rgba(248,113,113,0.4);color:#fca5a5;font-size:13px;">{}</div>"#,
-                m
-            )
-        })
-        .unwrap_or_default();
-
-    let html = format!(
-        r##"<!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<link rel="manifest" href="/manifest.json"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#070709">
-<title>WMap Studio · Pareamento Remoto</title></head>
-<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070709;color:#F5F5F7;font-family:Inter,system-ui,-apple-system,sans-serif;padding:20px;">
-<form method="GET" action="/pair" style="width:100%;max-width:380px;background:#0F1014;border:1px solid #272A34;border-radius:18px;padding:26px;box-shadow:0 20px 50px rgba(0,0,0,0.65);">
-  <div style="display:flex;align-items:center;gap:12px;margin-bottom:18px;">
-    <img src="/icon-192.png?v=2.2.0" alt="WMap Studio" style="width:42px;height:42px;border-radius:10px;border:1px solid rgba(254,200,3,0.28);background:#000;display:block;" />
-    <div><div style="font-weight:700;font-size:16px;color:#FFFFFF;">WMap Studio Remoto</div><div style="font-size:12px;color:#A1A6B3;">Acesso protegido por pareamento</div></div>
-  </div>
-  {}
-  <label style="display:block;font-size:12px;color:#A1A6B3;margin-bottom:6px;">Token de Pareamento</label>
-  <input name="token" type="password" required autocomplete="off" placeholder="Cole o token ou escaneie o QR Code" style="width:100%;box-sizing:border-box;padding:12px;border-radius:10px;background:#070709;border:1px solid #272A34;color:#F5F5F7;font-family:monospace;font-size:14px;margin-bottom:14px;">
-  <button type="submit" style="width:100%;padding:12px;border-radius:10px;border:0;background:#FEC803;color:#070709;font-weight:700;font-size:14px;cursor:pointer;">Conectar ao WMap Studio</button>
-</form></body></html>"##,
-        err_html
-    );
-
-    Response::builder()
-        .status(StatusCode::UNAUTHORIZED)
+fn pair_login_page(_: Option<&str>) -> Response<Body> {
+    let html = r##"<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>WMap Studio · Pareamento</title>
+<style>body{background:#101114;color:#f5f5f7;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}form{width:min(85vw,380px);background:#191b20;padding:24px;border-radius:16px}input,button{box-sizing:border-box;width:100%;padding:12px;margin-top:10px;border-radius:8px}button{background:#fecd20;border:0;font-weight:700;cursor:pointer}#error{color:#ff9999}</style>
+</head><body><form id="pair"><h2>WMap Studio</h2><p>Use o código temporário exibido no computador.</p>
+<label for="token">Código de pareamento</label><input id="token" type="password" autocomplete="off" required>
+<button id="submit" type="submit">Conectar</button><p id="error" role="alert"></p></form>
+<script>
+const form = document.getElementById('pair'), input = document.getElementById('token');
+async function connect() {
+  const button = document.getElementById('submit'), error = document.getElementById('error');
+  button.disabled = true; error.textContent = '';
+  try {
+    const res = await fetch('/pair', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({token:input.value.trim()})});
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Falha no pareamento.');
+    location.replace('/');
+  } catch (e) { error.textContent = e.message; button.disabled = false; }
+}
+form.addEventListener('submit', e => { e.preventDefault(); connect(); });
+const token = new URLSearchParams(location.hash.slice(1)).get('token');
+if (location.hash) history.replaceState(null, '', location.pathname);
+if (token) { input.value = token; connect(); }
+</script></body></html>"##;
+    Response::builder().status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .body(Body::from(html))
-        .unwrap_or_else(|_| StatusCode::UNAUTHORIZED.into_response())
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("referrer-policy", "no-referrer")
+        .header("content-security-policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+        .body(Body::from(html)).unwrap()
 }
 
 fn detect_lan_ipv4() -> Option<String> {
@@ -641,16 +963,76 @@ struct QrVerSpec {
 
 // Versões 1..10 ECC-L (capacidade em bytes: 17, 32, 53, 78, 106, 134, 154, 192, 230, 271)
 const QR_SPECS_L: &[QrVerSpec] = &[
-    QrVerSpec { ver: 1, total_cw: 26, ec_cw: 7, blocks: 1, align: &[] },
-    QrVerSpec { ver: 2, total_cw: 44, ec_cw: 10, blocks: 1, align: &[6, 18] },
-    QrVerSpec { ver: 3, total_cw: 70, ec_cw: 15, blocks: 1, align: &[6, 22] },
-    QrVerSpec { ver: 4, total_cw: 100, ec_cw: 20, blocks: 1, align: &[6, 26] },
-    QrVerSpec { ver: 5, total_cw: 134, ec_cw: 26, blocks: 1, align: &[6, 30] },
-    QrVerSpec { ver: 6, total_cw: 172, ec_cw: 18, blocks: 2, align: &[6, 34] },
-    QrVerSpec { ver: 7, total_cw: 196, ec_cw: 20, blocks: 2, align: &[6, 22, 38] },
-    QrVerSpec { ver: 8, total_cw: 242, ec_cw: 24, blocks: 2, align: &[6, 24, 42] },
-    QrVerSpec { ver: 9, total_cw: 292, ec_cw: 30, blocks: 2, align: &[6, 26, 46] },
-    QrVerSpec { ver: 10, total_cw: 346, ec_cw: 18, blocks: 4, align: &[6, 28, 50] },
+    QrVerSpec {
+        ver: 1,
+        total_cw: 26,
+        ec_cw: 7,
+        blocks: 1,
+        align: &[],
+    },
+    QrVerSpec {
+        ver: 2,
+        total_cw: 44,
+        ec_cw: 10,
+        blocks: 1,
+        align: &[6, 18],
+    },
+    QrVerSpec {
+        ver: 3,
+        total_cw: 70,
+        ec_cw: 15,
+        blocks: 1,
+        align: &[6, 22],
+    },
+    QrVerSpec {
+        ver: 4,
+        total_cw: 100,
+        ec_cw: 20,
+        blocks: 1,
+        align: &[6, 26],
+    },
+    QrVerSpec {
+        ver: 5,
+        total_cw: 134,
+        ec_cw: 26,
+        blocks: 1,
+        align: &[6, 30],
+    },
+    QrVerSpec {
+        ver: 6,
+        total_cw: 172,
+        ec_cw: 18,
+        blocks: 2,
+        align: &[6, 34],
+    },
+    QrVerSpec {
+        ver: 7,
+        total_cw: 196,
+        ec_cw: 20,
+        blocks: 2,
+        align: &[6, 22, 38],
+    },
+    QrVerSpec {
+        ver: 8,
+        total_cw: 242,
+        ec_cw: 24,
+        blocks: 2,
+        align: &[6, 24, 42],
+    },
+    QrVerSpec {
+        ver: 9,
+        total_cw: 292,
+        ec_cw: 30,
+        blocks: 2,
+        align: &[6, 26, 46],
+    },
+    QrVerSpec {
+        ver: 10,
+        total_cw: 346,
+        ec_cw: 18,
+        blocks: 4,
+        align: &[6, 28, 50],
+    },
 ];
 
 fn gf_mul(mut a: u8, mut b: u8) -> u8 {
@@ -780,12 +1162,13 @@ pub fn generate_qr_svg(text: &str) -> String {
     let mut modules = vec![vec![false; size]; size];
     let mut is_fn = vec![vec![false; size]; size];
 
-    let set_fn = |m: &mut Vec<Vec<bool>>, f: &mut Vec<Vec<bool>>, r: usize, c: usize, dark: bool| {
-        if r < m.len() && c < m.len() {
-            m[r][c] = dark;
-            f[r][c] = true;
-        }
-    };
+    let set_fn =
+        |m: &mut Vec<Vec<bool>>, f: &mut Vec<Vec<bool>>, r: usize, c: usize, dark: bool| {
+            if r < m.len() && c < m.len() {
+                m[r][c] = dark;
+                f[r][c] = true;
+            }
+        };
 
     // 1. Finder patterns + separadores
     for &(fr, fc) in &[(0usize, 0usize), (0, size - 7), (size - 7, 0)] {
@@ -943,7 +1326,9 @@ mod tests {
 
     #[test]
     fn test_qr_svg_generation_valid_structure() {
-        let svg = generate_qr_svg("http://192.168.1.50:11435/pair?token=0123456789abcdef0123456789abcdef");
+        let svg = generate_qr_svg(
+            "http://192.168.1.50:11435/pair?token=0123456789abcdef0123456789abcdef",
+        );
         assert!(svg.starts_with("<svg "));
         assert!(svg.contains("viewBox=\"0 0 "));
         assert!(svg.contains("<path d=\"M"));
@@ -954,12 +1339,258 @@ mod tests {
     fn test_token_and_cookie_helpers() {
         let t1 = generate_secure_token();
         let t2 = generate_secure_token();
-        assert_eq!(t1.len(), 32);
+        assert_eq!(t1.len(), 64);
         assert!(t1.chars().all(|c| c.is_ascii_hexdigit()));
         assert!(constant_time_eq(&t1, &t1));
         assert!(!constant_time_eq(&t1, "00000000000000000000000000000000"));
         let _ = t2;
         let hdr = format!("foo=bar; {}={}; baz=1", COOKIE_NAME, t1);
         assert_eq!(extract_cookie(&hdr, COOKIE_NAME), Some(t1.as_str()));
+    }
+    #[test]
+    fn browser_origins_and_hosts_are_restricted() {
+        let allowed = |host: &str| host == "localhost";
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(header::HOST, "localhost:11434".parse().unwrap());
+        assert!(browser_origin_allowed(&h, allowed));
+        h.insert(header::ORIGIN, "http://localhost:11434".parse().unwrap());
+        assert!(browser_origin_allowed(&h, allowed));
+        h.insert(header::ORIGIN, "http://localhost:9999".parse().unwrap());
+        assert!(!browser_origin_allowed(&h, allowed));
+        h.insert(header::ORIGIN, "null".parse().unwrap());
+        assert!(!browser_origin_allowed(&h, allowed));
+        h.remove(header::ORIGIN);
+        h.insert("sec-fetch-site", "cross-site".parse().unwrap());
+        assert!(!browser_origin_allowed(&h, allowed));
+        h.remove("sec-fetch-site");
+        h.insert(header::HOST, "attacker.example:11434".parse().unwrap());
+        assert!(!browser_origin_allowed(&h, allowed));
+    }
+
+    #[tokio::test]
+    async fn pairing_is_single_use_and_devices_can_be_revoked() {
+        use axum::routing::get;
+        let path =
+            std::env::temp_dir().join(format!("wmap-remote-test-{}.json", generate_secure_token()));
+        let cfg = load_or_init_config(&path);
+        let pair = generate_secure_token();
+        let shared = Arc::new(Mutex::new(RemoteStateInner {
+            cfg_path: path.clone(),
+            cfg,
+            enabled: true,
+            shutdown_tx: None,
+            tunnel_child: None,
+            tunnel_url: None,
+            last_error: None,
+            pairing: Some((pair.clone(), now_seconds() + PAIR_TTL)),
+            pair_attempts: VecDeque::new(),
+        }));
+        let app = Router::new()
+            .route("/", get(|| async { "studio" }))
+            .route("/private", get(|| async { "private" }))
+            .layer(middleware::from_fn_with_state(
+                Arc::clone(&shared),
+                remote_auth_middleware,
+            ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let base = format!("http://{addr}");
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        assert_eq!(
+            client
+                .get(format!("{base}/private"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .post(format!("{base}/pair"))
+                .header("Origin", "https://evil.example")
+                .json(&json!({"token": pair}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+        let response = client
+            .post(format!("{base}/pair"))
+            .header("Origin", &base)
+            .json(&json!({"token": pair}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        assert_eq!(
+            client
+                .get(format!("{base}/private"))
+                .header("Cookie", &cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .post(format!("{base}/pair"))
+                .json(&json!({"token": pair}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/api/studio/remote/status"))
+                .header("Cookie", &cookie)
+                .send()
+                .await
+                .unwrap()
+                .json::<serde_json::Value>()
+                .await
+                .unwrap(),
+            json!({"remote_client": true})
+        );
+        assert_eq!(
+            client
+                .post(format!("{base}/api/studio/remote/regenerate"))
+                .header("Cookie", &cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            403
+        );
+        let id = shared.lock().unwrap().cfg.sessions[0].id.clone();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains(cookie.split_once('=').unwrap().1));
+        revoke_session_locked(&mut shared.lock().unwrap(), &id).unwrap();
+        assert_eq!(
+            client
+                .get(format!("{base}/private"))
+                .header("Cookie", &cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        let pair2 = generate_secure_token();
+        {
+            let mut g = shared.lock().unwrap();
+            g.cfg.public_url = Some("https://studio.example".into());
+            g.pairing = Some((pair2.clone(), now_seconds() + PAIR_TTL));
+        }
+        let response = client
+            .post(format!("{base}/pair"))
+            .header("Host", "studio.example")
+            .header("Origin", "https://studio.example")
+            .json(&json!({"token": pair2}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let secure_cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_owned();
+        assert!(secure_cookie.contains("; Secure"));
+        let secure_cookie = secure_cookie.split(';').next().unwrap();
+        assert_eq!(
+            client
+                .post(format!("{base}/api/studio/remote/session/logout"))
+                .header("Cookie", secure_cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            200
+        );
+        assert_eq!(
+            client
+                .get(format!("{base}/private"))
+                .header("Cookie", secure_cookie)
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+        task.abort();
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn expired_pairing_and_attempt_limit() {
+        let path =
+            std::env::temp_dir().join(format!("wmap-remote-test-{}.json", generate_secure_token()));
+        let shared = Arc::new(Mutex::new(RemoteStateInner {
+            cfg_path: path.clone(),
+            cfg: load_or_init_config(&path),
+            enabled: true,
+            shutdown_tx: None,
+            tunnel_child: None,
+            tunnel_url: None,
+            last_error: None,
+            pairing: Some(("expired".into(), now_seconds().saturating_sub(1))),
+            pair_attempts: VecDeque::new(),
+        }));
+        let app = Router::new().layer(middleware::from_fn_with_state(
+            shared,
+            remote_auth_middleware,
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let client = reqwest::Client::new();
+        for _ in 0..10 {
+            assert_eq!(
+                client
+                    .post(format!("http://{addr}/pair"))
+                    .json(&json!({"token": "expired"}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                401
+            );
+        }
+        assert_eq!(
+            client
+                .post(format!("http://{addr}/pair"))
+                .json(&json!({"token": "expired"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            429
+        );
+        task.abort();
+        let _ = std::fs::remove_file(path);
     }
 }

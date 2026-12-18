@@ -23,7 +23,7 @@
     const updReleaseLink = document.getElementById('upd-release-link');
 
     let latestUpdateInfo = null;
-    let updatePollTimer = null;
+    let updatePollGeneration = 0;
 
     function renderUpdateState(info) {
       if (!info) return;
@@ -84,12 +84,12 @@
         updStatusBanner.textContent = 'Consultando GitHub Releases...';
       }
       try {
-        const res = await fetch(`/api/studio/update/check${force ? '?force=true' : ''}`);
+        const res = await fetch(`/api/studio/update/check${force ? '?force=true' : ''}`, { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
         renderUpdateState(data.info);
         if (data.job && ['downloading', 'verifying', 'installing', 'restarting'].includes(data.job.state)) {
-          startUpdatePolling(data.info?.current_version || '');
+          startUpdatePolling(data.info?.current_version || '', data.job.target_version || '');
         }
       } catch (e) {
         if (!silent) {
@@ -98,59 +98,67 @@
       }
     }
 
-    function startUpdatePolling(oldVersion) {
+    function startUpdatePolling(oldVersion, targetVersion) {
+      const generation = ++updatePollGeneration;
       updProgressWrap.classList.remove('hidden');
       applyUpdateBtn.disabled = true;
       applyUpdateBtn.querySelector('span:last-child').textContent = 'Atualizando...';
-      if (updatePollTimer) clearInterval(updatePollTimer);
 
-      let sawRestart = false;
-      updatePollTimer = setInterval(async () => {
+      const fetchStatus = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
         try {
-          const res = await fetch('/api/studio/update/status');
-          if (!res.ok) throw new Error('restarting');
-          const data = await res.json();
-          if (sawRestart && data.current_version && data.current_version !== oldVersion) {
-            clearInterval(updatePollTimer);
-            updatePollTimer = null;
-            updProgressMsg.textContent = `Atualizado para v${data.current_version}! Recarregando...`;
-            updProgressPct.textContent = '100%';
-            updProgressBar.style.width = '100%';
-            setTimeout(() => window.location.reload(), 900);
-            return;
+          const res = await fetch('/api/studio/update/status', {
+            cache: 'no-store', signal: controller.signal
+          });
+          if (!res.ok) {
+            const error = new Error(`Falha ao consultar atualização (HTTP ${res.status}).`);
+            error.permanent = res.status === 401 || res.status === 403;
+            throw error;
           }
-          const job = data.job || {};
+          return await res.json();
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      void pollStudioUpdate({
+        oldVersion, targetVersion, fetchStatus,
+        isCurrent: () => generation === updatePollGeneration,
+        onProgress: (job) => {
           updProgressMsg.textContent = job.message || job.state || 'Atualizando...';
+          let pct = null;
           if (job.state === 'downloading' && job.bytes_total > 0) {
-            const pct = Math.min(95, Math.round((job.bytes_downloaded / job.bytes_total) * 100));
+            pct = Math.min(95, Math.round((job.bytes_downloaded / job.bytes_total) * 100));
+          } else if (job.state === 'verifying') {
+            pct = 96;
+          } else if (job.state === 'installing') {
+            pct = 98;
+          } else if (job.state === 'restarting') {
+            pct = 99;
+          }
+          if (pct !== null) {
             updProgressPct.textContent = `${pct}%`;
             updProgressBar.style.width = `${Math.max(5, pct)}%`;
-          } else if (job.state === 'verifying') {
-            updProgressPct.textContent = '96%';
-            updProgressBar.style.width = '96%';
-          } else if (job.state === 'installing') {
-            updProgressPct.textContent = '98%';
-            updProgressBar.style.width = '98%';
-          } else if (job.state === 'restarting') {
-            sawRestart = true;
-            updProgressPct.textContent = '99%';
-            updProgressBar.style.width = '99%';
-          } else if (job.state === 'error') {
-            clearInterval(updatePollTimer);
-            updatePollTimer = null;
-            updStatusBanner.className = 'p-3 rounded-xl bg-error/12 border border-error/40 text-[13px] text-error';
-            updStatusBanner.textContent = `Erro ao atualizar: ${job.error || 'falha desconhecida'}`;
-            applyUpdateBtn.disabled = false;
-            applyUpdateBtn.querySelector('span:last-child').textContent = 'Tentar novamente';
+          } else if (job.state === 'waiting') {
+            updProgressPct.textContent = '…';
           }
-        } catch {
-          // Conexão cai momentaneamente durante o restart do servidor
-          sawRestart = true;
-          updProgressMsg.textContent = 'Servidor reiniciando na nova versão...';
-          updProgressPct.textContent = '99%';
-          updProgressBar.style.width = '99%';
+        },
+        onComplete: (version) => {
+          updProgressMsg.textContent = `Atualizado para v${version}! Recarregando...`;
+          updProgressPct.textContent = '100%';
+          updProgressBar.style.width = '100%';
+          setTimeout(() => window.location.reload(), 900);
+        },
+        onError: (message) => {
+          updProgressMsg.textContent = message;
+          updProgressPct.textContent = 'Erro';
+          updStatusBanner.className = 'p-3 rounded-xl bg-error/12 border border-error/40 text-[13px] text-error';
+          updStatusBanner.textContent = message;
+          applyUpdateBtn.disabled = false;
+          applyUpdateBtn.querySelector('span:last-child').textContent = 'Tentar novamente';
         }
-      }, 900);
+      });
     }
 
     async function applySelfUpdate() {
@@ -164,7 +172,7 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         if (data.started) {
-          startUpdatePolling(oldVer);
+          startUpdatePolling(oldVer, data.target_version || '');
         } else {
           showToast(data.message || 'Nenhuma atualização pendente.');
           updProgressWrap.classList.add('hidden');

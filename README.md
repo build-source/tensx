@@ -24,6 +24,7 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 O motor Qwen4 mantém os pesos BF16 sem quantização e usa acumulação MoE em ordem estável. O perfil de inferência restrito exige chave de API e desativa automações do Studio. O pré-aquecimento reduz latência de cache frio e pode fixar dezenas de GiB de RAM.
 
 - [Benchmark e limites da comparação](reports/BENCHMARK_WMAP_2_5_0.md)
+- [Comparação local do Studio 2.4.2 e 2.5.1](reports/BENCHMARK_STUDIO_2_4_2_VS_2_5_1.md)
 - [Guia de operação e rollback](docs/RELEASE_CANDIDATE.md)
 - [Validação local do candidato](reports/release_candidate/qwen4-rc.json)
 
