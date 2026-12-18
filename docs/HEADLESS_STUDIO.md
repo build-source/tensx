@@ -1,0 +1,161 @@
+# WMap Headless e WMap Studio
+
+O WMap tem um motor e um servidor de administração compartilhados. O perfil Headless é compilado sem os recursos HTML, CSS e JavaScript do Studio. O perfil Studio adiciona o componente visual. Ambos mantêm os mesmos pesos, formatos e caminhos de inferência.
+
+## Instalação Linux
+
+A partir do código-fonte, com Rust e Cargo disponíveis
+
+```bash
+./install.sh --profile headless
+./install.sh --profile studio
+```
+
+O perfil padrão é Studio. Para uma instalação isolada, use um prefixo absoluto.
+
+```bash
+./install.sh --profile headless --prefix /tmp/wmap-test
+/tmp/wmap-test/bin/wmap doctor --json
+```
+
+No pacote portátil Headless, execute o instalador incluído. O arquivo `studio.html` distribuído no pacote permite instalar o componente posteriormente. Também é possível indicar um executável local com `--binary` e verificar seu hash com `--sha256`.
+
+```bash
+./install.sh --profile headless
+wmap component install studio --source ./studio.html
+wmap component remove studio
+```
+
+Um binário com Studio embutido também aceita `wmap component install studio` sem arquivo. Para transportar o componente a um binário Headless, exporte-o de um executável da mesma versão.
+
+```bash
+wmap component export studio --output studio.html
+wmap component install studio --source studio.html --sha256 HASH_DO_ARQUIVO
+```
+
+Instale apenas HTML de origem confiável. O componente contém JavaScript executado no navegador. A instalação valida a versão declarada do componente e pode conferir o SHA-256 informado. Use hashes obtidos de uma origem confiável.
+
+O atalho `wmap` fica em `PREFIX/bin`. Os arquivos gerenciados ficam em `PREFIX/lib/wmap` e `PREFIX/share/wmap`. A variável `WMAP_HOME` permite escolher outro diretório de componentes, configuração do serviço e logs. O instalador usa o diretório do prefixo.
+
+## Instalação Windows
+
+No PowerShell, a partir do repositório
+
+```powershell
+.\scripts\install-profile.ps1 -Profile headless
+.\scripts\install-profile.ps1 -Profile studio
+```
+
+No pacote portátil Headless, execute `install-profile.ps1` no diretório extraído. O script usa o executável e o HTML incluídos quando disponíveis. Adicione o diretório `bin` do prefixo ao PATH. Use `-Binary`, `-Sha256`, `-StudioSource` e `-ServiceConfig` para instalações não interativas.
+
+## Operação
+
+```bash
+wmap --help
+wmap doctor --json
+wmap component list
+wmap serve --headless --models-dir /caminho/modelos
+wmap admin list
+wmap admin call health
+wmap admin call ollama_tags
+wmap admin call openai_models
+wmap admin call stats
+```
+
+O servidor normal disponibiliza o Studio quando o componente está instalado. `serve --headless` desativa a página visual explicitamente e mantém a administração. `serve --inference-only` continua sendo o modo restrito de inferência existente, sem a administração. Esse último modo conserva seus requisitos próprios de chave e modelo.
+
+O catálogo administrativo reutiliza os handlers HTTP do servidor. `admin list` mostra os nomes, métodos e caminhos disponíveis. Para operações com identificadores, forneça `path`. Parâmetros de consulta ficam em `query` e o corpo JSON em `body`. O argumento `--input -` lê o objeto JSON de stdin. Respostas em streaming são encaminhadas para stdout conforme chegam.
+
+```bash
+printf '%s\n' '{"body":{"model":"meu-modelo","messages":[{"role":"user","content":"Olá"}],"stream":true}}' |
+  wmap admin call ollama_chat --input -
+wmap admin call get_conversation --input '{"path":{"id":"conversa-1"}}'
+wmap admin call list_conversations --input '{"query":{"limit":10}}'
+wmap admin terminal ID_DA_SESSAO
+```
+
+Para uma busca web explícita, quando o servidor tiver acesso à internet
+
+```bash
+wmap admin call web_search --input '{"body":{"query":"previsão do tempo em São Paulo hoje"}}'
+```
+
+O terminal conecta a uma sessão criada por `pty_create`. Ctrl+] desconecta o cliente. Envie a operação `pty_kill` para encerrar a sessão no servidor. No Unix, o cliente tenta ativar modo raw com `stty`. No Windows, a entrada segue as configurações do terminal disponível.
+
+Erros operacionais retornam código 1. Erros de argumentos do CLI retornam código 2. A saída de `admin call` reproduz o corpo HTTP, inclusive em falhas. Use o código de saída para detectar erros. A saída do MCP em stdout é reservada ao protocolo. Para acesso HTTP autenticado, defina `WMAP_API_KEY` no ambiente do cliente. URLs administrativas remotas exigem HTTPS e chave. HTTP é aceito apenas em loopback pelo cliente administrativo.
+
+## Serviço por usuário
+
+Crie um arquivo JSON de configuração em local protegido. Um exemplo está em [service.example.json](integrations/service.example.json). Campos omitidos usam valores padrão. O serviço pode iniciar sem modelo para administração do catálogo. Informe `bundle` ou `models_dir` para carregar modelos locais. A chave é opcional em loopback e obrigatória com pelo menos 24 caracteres para escuta fora dele.
+
+```bash
+wmap service configure --file service.json
+wmap service show
+wmap service install
+wmap service enable
+wmap service start
+wmap service status
+wmap service logs --lines 100
+wmap service restart
+wmap service stop
+wmap service disable
+wmap service uninstall
+```
+
+No Linux, o serviço usa systemd por usuário. No Windows, usa uma tarefa agendada no logon do usuário. `service run` executa a configuração em primeiro plano, sem exigir um gerenciador de serviços. `service show` omite o valor da chave. No Linux, o arquivo de configuração é gravado com permissão 0600. No Windows, proteja o diretório pelas ACLs do usuário. O log é local e deve ser rotacionado conforme a política do ambiente.
+
+O Studio fica disponível quando o componente está instalado e `headless` não está definido como `true` na configuração do serviço. Instalar ou remover o componente não altera o modelo nem exige reiniciar o processo. Se o serviço foi configurado para sempre desativar a interface, altere a configuração e reinicie.
+
+## Atualização e rollback
+
+Pare o serviço antes de atualizar, especialmente no Windows, onde executáveis em uso podem ficar bloqueados. Execute novamente o instalador com o perfil e os arquivos da nova versão. O instalador guarda uma versão anterior do executável e dos componentes. A configuração, os modelos e os logs são preservados.
+
+```bash
+wmap service stop
+./install.sh --profile headless --binary /caminho/novo/wmap
+./install.sh --rollback
+wmap service start
+```
+
+Se estiver migrando da instalação antiga, pare e desabilite o serviço legado antes de habilitar o novo. Os nomes das unidades são diferentes e a porta pode coincidir.
+
+No Windows, use `install-profile.ps1 -Rollback`. A operação alterna com o backup disponível. Reinicie e verifique `service status` e `admin call health` após a atualização ou rollback. O rollback cobre o executável e os componentes, sem reverter alterações de dados ou configurações. Para desinstalar, remova primeiro o serviço e use `./install.sh --uninstall` ou `install-profile.ps1 -Uninstall`. Os dados são preservados.
+
+O atualizador visual identifica instalações gerenciadas pelos instaladores de perfil e orienta a atualização pelo instalador. Instalações antigas mantêm o mecanismo anterior.
+
+## MCP e IDEs
+
+Inicie o servidor WMap antes de conectar a IDE. O comando abaixo implementa MCP por stdin/stdout e consulta o servidor HTTP local.
+
+```bash
+wmap mcp serve
+wmap mcp serve --url http://127.0.0.1:11434 --allow list_workspaces
+```
+
+Por padrão, o MCP expõe uma seleção de diagnósticos e listagens. `--allow` adiciona operações pelo nome do catálogo. `--no-default-tools` começa com uma lista vazia. Operações de escrita, execução, exclusão e acesso a arquivos exigem autorização explícita na inicialização. Revise também as aprovações da IDE. Um cliente autorizado a usar uma ferramenta recebe os privilégios da chave do servidor.
+
+Exemplos prontos em [VS Code](integrations/vscode-mcp.json) e [Codex](integrations/codex-mcp.toml). Consulte a [referência do VS Code](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) e a [documentação do Codex](https://developers.openai.com/learn/docs-mcp) para os formatos de configuração. Configure o provedor de inferência separadamente com base em `/v1` para OpenAI ou na origem do servidor para Ollama. As APIs principais incluem `/v1/chat/completions`, `/v1/models`, `/api/chat`, `/api/generate` e `/api/tags`.
+
+## Acesso remoto e console móvel
+
+O acesso remoto existente continua disponível quando habilitado. O emparelhamento usa tokens temporários e sessões revogáveis por dispositivo. Para acesso pela internet, use o túnel HTTPS configurado. HTTP na rede local não cifra o tráfego. O servidor deve permanecer em loopback quando não houver necessidade de exposição direta.
+
+O plano para um console móvel administrativo está em [MOBILE_CONSOLE_PLAN.md](MOBILE_CONSOLE_PLAN.md). O console administrativo completo e as permissões por função ainda não estão implementados.
+
+## Validação
+
+Os testes Rust verificam a lógica de componentes, operações, autorização e configuração. Os testes de integração em [test_headless_profiles.py](../tests/test_headless_profiles.py) usam diretórios temporários, servidor sem modelo e um substituto de systemctl. Eles cobrem instalação, componente posterior, remoção, rollback, autenticação, APIs, MCP e reinicialização.
+
+```bash
+cd engine
+cargo test --workspace
+cargo build -p wmap-cli --bin wmap
+cp target/debug/wmap /tmp/wmap-studio
+cargo build -p wmap-cli --no-default-features --bin wmap
+cp target/debug/wmap /tmp/wmap-headless
+cd ..
+WMAP_TEST_HEADLESS=/tmp/wmap-headless WMAP_TEST_STUDIO=/tmp/wmap-studio \
+  python3 -m unittest discover -s tests -p test_headless_profiles.py -v
+```
+
+A validação de inferência real exige GPU e modelo compatível. Os testes isolados sem GPU verificam o contrato HTTP com catálogo vazio. O gerenciamento real de serviço Windows e o instalador PowerShell precisam de validação em Windows.

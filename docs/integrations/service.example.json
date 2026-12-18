@@ -1,0 +1,10 @@
+{
+  "models_dir": "/caminho/modelos",
+  "host": "127.0.0.1",
+  "port": 11434,
+  "max_seq": 16384,
+  "expert_cache": 1050,
+  "max_queue": 8,
+  "prewarm": false,
+  "headless": false
+}

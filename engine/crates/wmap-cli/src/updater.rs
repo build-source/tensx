@@ -116,6 +116,9 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 fn detect_install_writability() -> (PathBuf, bool, String) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("wmap"));
     let parent = exe.parent().unwrap_or_else(|| Path::new("."));
+    if parent.join(".managed").is_file() || parent.parent().is_some_and(|p| p.join(".wmap-managed").is_file()) {
+        return (exe, false, "profile-installer".to_string());
+    }
     let probe = parent.join(format!(".wmap-write-probe-{}", std::process::id()));
     let writable = match std::fs::OpenOptions::new()
         .write(true)
@@ -264,10 +267,7 @@ async fn fetch_latest_release() -> UpdateCheckInfo {
 /// Baixa, verifica SHA-256, substitui o binário `wmap` atomicamente e agenda o reinício gracioso.
 pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo) -> Result<()> {
     if !info.can_self_update {
-        bail!(
-            "O binário em {} requer permissão de administrador (instalação .deb). Use sudo apt install.",
-            info.exe_path
-        );
+        bail!("Atualize a instalação gerenciada pelo instalador correspondente: {}", info.exe_path);
     }
     let asset_url = info
         .asset_url

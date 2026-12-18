@@ -1,63 +1,176 @@
 #!/usr/bin/env bash
-# Instala o executável de produção `wmap` de forma independente em ~/.local/share/wmap-runtime
-# (ZERO dependência do código-fonte ou .venv-cuda em runtime!), o comando global ~/.local/bin/wmap
-# e o serviço systemd --user (~/.config/systemd/user/wmap.service).
+# Per-user installation. Model files and service configuration are never removed.
 set -euo pipefail
-
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN_SRC="$REPO_DIR/engine/target/release/wmap"
-RUNTIME_DIR="$HOME/.local/share/wmap-runtime"
-
-if [[ ! -x "$BIN_SRC" ]]; then
-  echo "[wmap-install] Compilando binário de produção (LTO + strip)..."
-  (cd "$REPO_DIR/engine" && cargo build --release --bin wmap)
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+profile=studio
+prefix="${HOME}/.local"
+binary=""
+source_html=""
+expected=""
+action=install
+service_config=""
+cuda_dirs=()
+usage() {
+  echo "Uso: ./install.sh [--profile headless|studio] [--prefix DIR] [--binary FILE] [--sha256 HASH] [--studio-source FILE] [--cuda-lib-dir DIR] [--service-config FILE] [--rollback|--uninstall]"
+}
+while (($#)); do
+  case "$1" in
+    --profile|--prefix|--binary|--sha256|--studio-source|--service-config|--cuda-lib-dir)
+      (($# >= 2)) || { usage >&2; exit 2; }
+      case "$1" in
+        --profile) profile="$2";; --prefix) prefix="$2";; --binary) binary="$2";;
+        --sha256) expected="$2";; --studio-source) source_html="$2";; --service-config) service_config="$2";; --cuda-lib-dir) cuda_dirs+=("$2");;
+      esac
+      shift 2;;
+    --rollback) action=rollback; shift;;
+    --uninstall) action=uninstall; shift;;
+    --help|-h) usage; exit 0;;
+    *) usage >&2; exit 2;;
+  esac
+done
+[[ "$profile" == headless || "$profile" == studio ]] || { usage >&2; exit 2; }
+[[ "$prefix" == /* && "$prefix" != / ]] || { echo "Use um prefixo absoluto diferente de /." >&2; exit 2; }
+runtime="$prefix/lib/wmap"
+home_dir="$prefix/share/wmap"
+export WMAP_HOME="$home_dir"
+installed="$runtime/wmap"
+previous="$runtime/previous"
+if [[ "$action" == uninstall ]]; then
+  [[ -f "$runtime/.managed" ]] || { echo "Instalação gerenciada não encontrada." >&2; exit 1; }
+  echo "Removendo executável e atalho. Modelos, configurações e logs serão preservados."
+  rm -f -- "$prefix/bin/wmap" "$installed" "$runtime/.managed"
+  rm -rf -- "$previous"
+  exit 0
 fi
-
-mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "$RUNTIME_DIR/bin" "$RUNTIME_DIR/lib"
-
-# Instala binário compilado de produção (stripped) fora da árvore de código-fonte
-install -m 755 "$BIN_SRC" "$RUNTIME_DIR/bin/wmap-bin"
-
-# Copia as 4 bibliotecas CUDA runtime necessárias para dentro do runtime isolado
-for pat in "libnvrtc.so.12*" "libnvrtc-builtins.so*" "libcublas.so.12*" "libcublasLt.so.12*"; do
-  for f in "$REPO_DIR"/.venv-cuda/lib/python*/site-packages/nvidia/*/lib/$pat /usr/local/cuda/lib64/$pat /usr/lib/x86_64-linux-gnu/$pat; do
-    if [[ -f "$f" ]]; then
-      cp -Ln "$f" "$RUNTIME_DIR/lib/" 2>/dev/null || true
-    fi
+swap_previous() {
+  if [[ -f "$previous/legacy-wrapper" && -x "$installed" ]]; then
+    install -m 755 "$previous/legacy-wrapper" "$prefix/bin/wmap"
+    rm -f -- "$installed" "$runtime/.managed"
+    rm -rf -- "$home_dir/components"
+    if [[ -d "$previous/components" ]]; then cp -a -- "$previous/components" "$home_dir/components"; fi
+    rm -rf -- "$previous"
+    echo "Atalho legado restaurado. Reinicie o serviço se necessário."
+    return
+  fi
+  [[ -x "$installed" && -x "$previous/wmap" ]] || { echo "Backup anterior indisponível." >&2; exit 1; }
+  local swap
+  swap="$(mktemp -d "$runtime/swap.XXXXXX")"
+  cp -a -- "$installed" "$swap/wmap"
+  if [[ -d "$home_dir/components" ]]; then cp -a -- "$home_dir/components" "$swap/components"; fi
+  install -m 755 "$previous/wmap" "$runtime/wmap.new"
+  mv -f -- "$runtime/wmap.new" "$installed"
+  mkdir -p "$home_dir"
+  rm -rf -- "$home_dir/components"
+  if [[ -d "$previous/components" ]]; then cp -a -- "$previous/components" "$home_dir/components"; fi
+  rm -rf -- "$previous"
+  mv -- "$swap" "$previous"
+  echo "Versão anterior restaurada. Reinicie o serviço, se estiver ativo."
+}
+if [[ "$action" == rollback ]]; then swap_previous; exit 0; fi
+if [[ -z "$binary" && -x "$repo_dir/wmap" ]]; then binary="$repo_dir/wmap"; fi
+if [[ "$profile" == studio && -z "$source_html" && -f "$repo_dir/studio.html" ]]; then
+  source_html="$repo_dir/studio.html"
+fi
+if [[ -z "$binary" ]]; then
+  command -v cargo >/dev/null || { echo "Cargo não encontrado. Use --binary." >&2; exit 1; }
+  if [[ "$profile" == headless ]]; then
+    (cd "$repo_dir/engine" && cargo build --locked --release -p wmap-cli --no-default-features --bin wmap)
+  else
+    (cd "$repo_dir/engine" && cargo build --locked --release -p wmap-cli --bin wmap)
+  fi
+  binary="$repo_dir/engine/target/release/wmap"
+fi
+[[ -x "$binary" ]] || { echo "Executável inválido: $binary" >&2; exit 1; }
+if [[ -n "$expected" ]]; then
+  actual="$(sha256sum "$binary" | cut -d' ' -f1)"
+  [[ "${actual,,}" == "${expected,,}" ]] || { echo "SHA-256 do executável inválido." >&2; exit 1; }
+fi
+if [[ "$profile" == headless ]]; then
+  "$binary" doctor --json | grep -Eq '"bundled"[[:space:]]*:[[:space:]]*false' ||
+    { echo "O binário fornecido inclui Studio. Use uma compilação --no-default-features." >&2; exit 1; }
+fi
+mkdir -p -- "$runtime" "$prefix/bin" "$home_dir"
+legacy=0
+if [[ -e "$prefix/bin/wmap" && ! -f "$runtime/.managed" ]]; then
+  if [[ -f "$prefix/bin/wmap" ]] && grep -q 'wmap-runtime' "$prefix/bin/wmap"; then
+    legacy=1
+  else
+    echo "Atalho existente sem marca de gerenciamento. Escolha outro prefixo." >&2; exit 1
+  fi
+fi
+if [[ -e "$installed" && ! -f "$runtime/.managed" ]]; then
+  echo "Destino existente sem marca de gerenciamento." >&2; exit 1
+fi
+stage="$(mktemp -d "$runtime/stage.XXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+install -m 755 "$binary" "$stage/wmap"
+# The default source installation retains the CUDA runtime discovery of the legacy installer.
+if [[ "$prefix" == "$HOME/.local" && ${#cuda_dirs[@]} -eq 0 ]]; then
+  for dir in "$repo_dir"/.venv-cuda/lib/python*/site-packages/nvidia/*/lib; do
+    [[ ! -d "$dir" ]] || cuda_dirs+=("$dir")
+  done
+fi
+for dir in "${cuda_dirs[@]}"; do
+  [[ -d "$dir" ]] || { echo "Diretório CUDA inválido: $dir" >&2; exit 1; }
+  mkdir -p "$runtime/lib"
+  for lib in "$dir"/libnvrtc.so.12* "$dir"/libnvrtc-builtins.so* "$dir"/libcublas.so.12* "$dir"/libcublasLt.so.12*; do
+    if [[ -f "$lib" && ! -e "$runtime/lib/${lib##*/}" ]]; then cp -L -- "$lib" "$runtime/lib/"; fi
   done
 done
-
-cat > "$HOME/.local/bin/wmap" <<EOF
-#!/usr/bin/env bash
-# Executável global de produção WMap (runtime isolado em ~/.local/share/wmap-runtime)
-set -euo pipefail
-RUNTIME_DIR="$RUNTIME_DIR"
-export LD_LIBRARY_PATH="\$RUNTIME_DIR/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec "\$RUNTIME_DIR/bin/wmap-bin" "\$@"
-EOF
-chmod +x "$HOME/.local/bin/wmap"
-
-cat > "$HOME/.config/systemd/user/wmap.service" <<EOF
-[Unit]
-Description=WMap Native Rust+CUDA Inference Server (Qwen4-35B-A3B BF16 Lossless)
-After=network.target
-
-[Service]
-Type=simple
-WorkingDirectory=$REPO_DIR
-ExecStart=$HOME/.local/bin/wmap serve $REPO_DIR/data/artifacts/qwen4-35b-a3b-wmap --models-dir $REPO_DIR/data/artifacts --port 11434 --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 0 --max-queue 8 --name qwen4-35b-a3b-wmap
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-EOF
-
-echo "[wmap-install] Runtime isolado instalado em: $RUNTIME_DIR (binário $(du -h "$RUNTIME_DIR/bin/wmap-bin" | cut -f1))"
-echo "[wmap-install] Comando global instalado em: $HOME/.local/bin/wmap"
-echo "[wmap-install] Serviço systemd instalado em: $HOME/.config/systemd/user/wmap.service"
-if systemctl --user daemon-reload 2>/dev/null; then
-  echo "[wmap-install] systemd --user recarregado! Use: systemctl --user start|stop|status|restart|enable wmap"
-else
-  echo "[wmap-install] Obs.: systemd --user não disponível nesta sessão; rode diretamente 'wmap serve ...'"
+# Save the component state before changing it.
+if [[ -d "$home_dir/components" ]]; then cp -a -- "$home_dir/components" "$stage/components"; fi
+component_changed=0
+binary_replaced=0
+cleanup_stage() {
+  local code=$?
+  if ((code != 0 && binary_replaced)); then
+    if [[ -x "$previous/wmap" ]]; then
+      install -m 755 "$previous/wmap" "$runtime/wmap.restore"
+      mv -f -- "$runtime/wmap.restore" "$installed"
+    else
+      rm -f -- "$installed"
+      if [[ -f "$previous/legacy-wrapper" ]]; then install -m 755 "$previous/legacy-wrapper" "$prefix/bin/wmap"; fi
+    fi
+  fi
+  if ((code != 0 && component_changed)); then
+    rm -rf -- "$home_dir/components"
+    if [[ -d "$stage/components" ]]; then cp -a -- "$stage/components" "$home_dir/components"; fi
+  fi
+  rm -rf -- "$stage"
+}
+trap cleanup_stage EXIT
+component_changed=1
+if [[ "$profile" == studio ]]; then
+  if [[ -n "$source_html" ]]; then
+    "$stage/wmap" component install studio --source "$source_html"
+  else
+    "$stage/wmap" component install studio
+  fi
 fi
+if [[ -x "$installed" || "$legacy" == 1 ]]; then
+  rm -rf -- "$previous"
+  mkdir -p "$previous"
+  if [[ -x "$installed" ]]; then cp -a -- "$installed" "$previous/wmap"; fi
+  if [[ "$legacy" == 1 ]]; then cp -a -- "$prefix/bin/wmap" "$previous/legacy-wrapper"; fi
+  if [[ -d "$stage/components" ]]; then cp -a -- "$stage/components" "$previous/components"; fi
+fi
+if [[ "$profile" == headless ]]; then "$stage/wmap" component remove studio; fi
+mv -f -- "$stage/wmap" "$installed"
+binary_replaced=1
+cat > "$stage/wmap-wrapper" <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+prefix="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+export WMAP_HOME="${WMAP_HOME:-$prefix/share/wmap}"
+export LD_LIBRARY_PATH="$prefix/lib/wmap/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$prefix/lib/wmap/wmap" "$@"
+WRAPPER
+install -m 755 "$stage/wmap-wrapper" "$prefix/bin/wmap"
+touch "$runtime/.managed"
+component_changed=0
+if [[ -n "$service_config" ]]; then
+  "$prefix/bin/wmap" service configure --file "$service_config"
+  "$prefix/bin/wmap" service install
+fi
+echo "WMap $profile instalado em $prefix/bin/wmap"
+echo "Atualize com este instalador. Use --rollback para restaurar o executável anterior."

@@ -18,6 +18,7 @@ const PARTIAL_SIDE_PANE: &str = include_str!("studio_ui/partials/side_pane.html"
 const PARTIAL_MODALS: &str = include_str!("studio_ui/partials/modals.html");
 
 const JS_MODULES: &[(&str, &str)] = &[
+    ("00_auth.js", include_str!("studio_ui/js/00_auth.js")),
     ("01_state_helpers.js", include_str!("studio_ui/js/01_state_helpers.js")),
     ("01_sync_helpers.js", include_str!("studio_ui/js/01_sync_helpers.js")),
     ("02_conversations.js", include_str!("studio_ui/js/02_conversations.js")),
@@ -50,6 +51,7 @@ pub fn html() -> &'static str {
 
             let mut out = String::with_capacity(total_cap);
             out.push_str(HEAD_HTML);
+            out.push_str(concat!("<!-- WMAP_STUDIO_COMPONENT:", env!("CARGO_PKG_VERSION"), " -->\n"));
             out.push_str("  <style>\n");
             out.push_str(STYLES_CSS);
             out.push_str("  </style>\n");
@@ -85,7 +87,10 @@ mod tests {
         assert!(doc.contains("id=\"sp-view-schedules\""));
         assert!(doc.contains("wmap_selected_model"));
         assert!(doc.contains("Foco automático"));
-        assert_eq!(JS_MODULES.len(), 13);
+        assert!(doc.contains("WMAP_STUDIO_COMPONENT:"));
+        assert!(doc.contains("requestStudioLogin"));
+        let names: std::collections::HashSet<_> = JS_MODULES.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names.len(), JS_MODULES.len());
         for (name, src) in JS_MODULES {
             assert!(!src.trim().is_empty(), "módulo JS vazio: {}", name);
         }

@@ -3,6 +3,10 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod components;
+mod local_auth;
+mod control;
+mod service;
 mod agent_cli;
 mod agent_runtime;
 mod agent_tools;
@@ -14,6 +18,7 @@ mod remote_access;
 mod server;
 mod storage;
 mod studio_features;
+#[cfg(feature = "bundled-studio")]
 mod studio_ui;
 mod updater;
 mod workspace_ops;
@@ -35,6 +40,31 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Gerencia componentes opcionais do produto.
+    Component {
+        #[command(subcommand)]
+        action: components::ComponentCommand,
+    },
+    /// Administração do servidor por operações compartilhadas com o Studio.
+    Admin {
+        #[command(subcommand)]
+        action: control::AdminCommand,
+    },
+    /// Servidor MCP nativo via stdin/stdout (JSON-RPC).
+    Mcp {
+        #[command(subcommand)]
+        action: control::McpCommand,
+    },
+    /// Gerencia o serviço de inferência e administração em segundo plano.
+    Service {
+        #[command(subcommand)]
+        action: service::ServiceCommand,
+    },
+    /// Diagnóstico local do executável e dos componentes.
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
     /// Compila um checkpoint Safetensors (único ou sharded, denso ou MoE) para .wmap v1 em paralelo (Rust + rayon)
     Compile {
         source: PathBuf,
@@ -144,6 +174,9 @@ enum Command {
         /// Chave de API opcional (exige `Authorization: Bearer <chave>` ou `X-API-Key` em `/api/*` e `/v1/*`)
         #[arg(long)]
         api_key: Option<String>,
+        /// Desativa a interface visual, preservando a administração e as APIs.
+        #[arg(long)]
+        headless: bool,
         /// Expõe somente endpoints de inferência e desativa automações do Studio.
         #[arg(long)]
         inference_only: bool,
@@ -338,6 +371,13 @@ fn bench_qwen4(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Command::Component { action } => components::run(action)?,
+        Command::Admin { action } => control::run_admin(action).await?,
+        Command::Mcp { action } => control::run_mcp(action).await?,
+        Command::Service { action } => service::run(action)?,
+        Command::Doctor { json: _ } => {
+            println!("{}", serde_json::to_string_pretty(&components::diagnostics())?);
+        }
         Command::Compile {
             source,
             dest,
@@ -706,12 +746,18 @@ async fn main() -> Result<()> {
             expert_cache,
             prewarm,
             inference_only,
+            headless,
             api_key,
             max_queue,
             db_path,
         } => {
             let api_key = api_key.or_else(|| std::env::var("WMAP_API_KEY").ok())
                 .filter(|key| !key.trim().is_empty());
+            if headless && host != "localhost"
+                && !host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+                && !api_key.as_ref().is_some_and(|key| key.len() >= 24 && !key.chars().any(char::is_whitespace)) {
+                return Err(anyhow!("Headless fora de loopback exige WMAP_API_KEY com pelo menos 24 caracteres"));
+            }
             if inference_only && api_key.is_none() {
                 return Err(anyhow!("--inference-only exige WMAP_API_KEY ou --api-key"));
             }
@@ -739,6 +785,7 @@ async fn main() -> Result<()> {
                 expert_cache,
                 prewarm,
                 inference_only,
+                headless,
                 verify,
                 api_key,
                 max_queue,
@@ -794,6 +841,9 @@ async fn main() -> Result<()> {
             expert_cache,
             browser,
         } => {
+            if !components::studio_available() {
+                return Err(anyhow!("Studio indisponível. Execute wmap component install studio."));
+            }
             launch_studio_window(models_dir, port, max_seq, spec_k, expert_cache, browser).await?;
         }
         Command::Agent {

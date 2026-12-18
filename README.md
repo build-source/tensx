@@ -1,5 +1,7 @@
 # WMap · Compilador Reversível BF16 Sem Perdas + Motor Nativo Rust & CUDA
 
+**Perfis de instalação** — [WMap Headless e Studio](docs/HEADLESS_STUDIO.md) · [Console móvel](docs/MOBILE_CONSOLE_PLAN.md)
+
 **WMap** é um compilador de pesos **100% reversível sem perdas** (`.wmap` / codec **WXE1**) e um **motor de inferência nativo em Rust + CUDA C++** (`engine/target/release/wmap`) que executa LLMs modernos diretamente sobre pesos compactados na GPU — **sem quantização lossy, sem Python/PyTorch em runtime e sem restaurar `.safetensors` em disco**.
 
 Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`tools` / `tool_calls` + `thinking` / `reasoning_content`) e com um **Chat Web embutido** em `GET /`.

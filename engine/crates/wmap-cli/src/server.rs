@@ -149,6 +149,7 @@ pub struct ServerConfig {
     pub expert_cache: usize,
     pub prewarm: bool,
     pub inference_only: bool,
+    pub headless: bool,
     pub verify: bool,
     pub api_key: Option<String>,
     pub max_queue: usize,
@@ -260,6 +261,7 @@ pub struct ServerMetrics {
 
 pub struct AppState {
     pub cfg: ServerConfig,
+    pub local_auth: crate::local_auth::LocalAuth,
     pub catalog: RwLock<BTreeMap<String, DiscoveredModel>>,
     pub default_model: RwLock<String>,
     pub active: Mutex<ActiveModelSlot>,
@@ -1313,6 +1315,10 @@ async fn auth_middleware(
     if req.extensions().get::<crate::remote_access::RemoteSessionGuard>().is_some_and(|g| g.valid()) {
         return next.run(req).await;
     }
+    if req.uri().path() == "/api/studio/auth/login" && req.method() == Method::POST
+        || state.local_auth.valid(req.headers()) {
+        return next.run(req).await;
+    }
     let Some(expected) = &state.cfg.api_key else {
         return next.run(req).await;
     };
@@ -1358,6 +1364,7 @@ async fn auth_middleware(
     }
 }
 
+#[cfg(feature = "bundled-studio")]
 static CHAT_UI_GZIP_ETAG: OnceLock<(Vec<u8>, String)> = OnceLock::new();
 static ICON_SVG_ETAG: OnceLock<String> = OnceLock::new();
 static ICON_192_ETAG: OnceLock<String> = OnceLock::new();
@@ -1371,6 +1378,7 @@ fn compute_short_etag(bytes: &[u8]) -> String {
     format!("\"{}\"", hex::encode(&digest[..8]))
 }
 
+#[cfg(feature = "bundled-studio")]
 fn chat_ui_gzip_and_etag() -> &'static (Vec<u8>, String) {
     CHAT_UI_GZIP_ETAG.get_or_init(|| {
         let raw = crate::studio_ui::html().as_bytes();
@@ -1582,7 +1590,7 @@ async fn manifest_json_handler(headers: HeaderMap) -> Response {
 }
 
 /// Rota raiz `GET /`: navegador recebe Chat Web embutido (Gzip pré-computado + ETag/304); clientes Ollama/curl recebem "Ollama is running".
-async fn root_handler(headers: HeaderMap) -> Response {
+async fn root_handler(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let wants_html = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())
@@ -1590,6 +1598,19 @@ async fn root_handler(headers: HeaderMap) -> Response {
     if !wants_html {
         return "Ollama is running".into_response();
     }
+    if state.cfg.headless || !crate::components::studio_available() {
+        return (StatusCode::NOT_FOUND, "WMap Studio não instalado ou desativado").into_response();
+    }
+    if let Some(html) = crate::components::external_studio_html() {
+        let etag = compute_short_etag(html.as_bytes());
+        if if_none_match_matches(&headers, &etag) {
+            return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+        }
+        return ([(header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache")], html).into_response();
+    }
+    #[cfg(feature = "bundled-studio")]
+    {
     let (gz_bytes, etag) = chat_ui_gzip_and_etag();
     let etag_val = HeaderValue::from_str(etag).unwrap_or_else(|_| HeaderValue::from_static("\"wmap-ui\""));
     if if_none_match_matches(&headers, etag) {
@@ -1628,6 +1649,9 @@ async fn root_handler(headers: HeaderMap) -> Response {
         crate::studio_ui::html(),
     )
         .into_response()
+    }
+    #[cfg(not(feature = "bundled-studio"))]
+    (StatusCode::NOT_FOUND, "Studio indisponível").into_response()
 }
 
 async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
@@ -2244,7 +2268,7 @@ async fn studio_update_apply(State(state): State<Arc<AppState>>) -> Response {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({
-                "error": "Instalação de sistema (.deb em /usr/bin/wmap) requer sudo apt install para atualizar.",
+                "error": "Esta instalação deve ser atualizada pelo instalador correspondente.",
                 "info": info
             })),
         )
@@ -6129,6 +6153,7 @@ pub async fn serve_http(
 
     let state = Arc::new(AppState {
         cfg,
+        local_auth: crate::local_auth::LocalAuth::default(),
         catalog: RwLock::new(cat_map),
         default_model: RwLock::new(default_model),
         active: Mutex::new(active_slot),
@@ -6267,6 +6292,8 @@ fn build_inference_router(state: Arc<AppState>) -> Router {
 fn build_app_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/", get(root_handler))
+        .route("/api/studio/auth/login", post(crate::local_auth::login))
+        .route("/api/studio/auth/logout", post(crate::local_auth::logout))
         .route("/icon.svg", get(icon_svg_handler))
         .route("/icon-192.png", get(icon_192_handler))
         .route("/icon-512.png", get(icon_512_handler))

@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "wmap": {
+      "type": "stdio",
+      "command": "wmap",
+      "args": ["mcp", "serve"]
+    }
+  }
+}
