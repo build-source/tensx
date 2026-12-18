@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tokenizers::Tokenizer;
-use wmap_cuda::{CuDevicePtr, CudaEngine, DeviceBuf, PinnedBuf, Wxe1GpuTensor, Wxe1GpuView};
+use wmap_cuda::{CuDevicePtr, CudaEngine, CudaGraphExec, DeviceBuf, MoeExpertViews, MoeSelection, PinnedBuf, Wxe1GpuTensor, Wxe1GpuView};
 use wmap_format::{WmapBundle, Wxe1FrameIndex, Wxe1Parts};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -367,8 +367,47 @@ impl Wxe1Offsets {
 
 /// Especialista empacotado em 1 único bloco contíguo em RAM (preferencialmente Pinned para DMA zero-copy).
 enum ExpertRamBlob {
-    Pinned { buf: PinnedBuf, len: usize },
+    Pinned { slab: Arc<PinnedBuf>, offset: usize, len: usize },
+    OwnedPinned { buf: PinnedBuf, len: usize },
     Pageable(Vec<u8>),
+}
+
+/// Cada região é escrita uma única vez e permanece imutável enquanto estiver no cache.
+/// Os especialistas mantêm uma referência ao slab durante as transferências DMA.
+struct PinnedExpertPool {
+    slab: Option<Arc<PinnedBuf>>,
+    next: usize,
+    unavailable: bool,
+}
+
+impl PinnedExpertPool {
+    const SLOTS: usize = 32;
+
+    fn new() -> Self {
+        Self { slab: None, next: Self::SLOTS, unavailable: false }
+    }
+
+    fn store(&mut self, eng: &CudaEngine, data: &[u8]) -> Result<(Arc<PinnedBuf>, usize)> {
+        if data.len() > EXPERT_SLOT_STRIDE || self.unavailable {
+            bail!("Pool pinned indisponível");
+        }
+        if self.next == Self::SLOTS {
+            match eng.alloc_pinned(Self::SLOTS * EXPERT_SLOT_STRIDE) {
+                Ok(slab) => self.slab = Some(Arc::new(slab)),
+                Err(e) => {
+                    self.unavailable = true;
+                    return Err(e);
+                }
+            }
+            self.next = 0;
+        }
+        let slab = self.slab.as_ref().unwrap();
+        let offset = self.next * EXPERT_SLOT_STRIDE;
+        // Os slots nunca são reutilizados. Nenhuma outra referência lê esta região ainda.
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), slab.ptr.add(offset), data.len()) };
+        self.next += 1;
+        Ok((Arc::clone(slab), offset))
+    }
 }
 
 struct PackedExpertCpu {
@@ -421,12 +460,18 @@ impl PackedExpertCpu {
         })
     }
 
-    fn promote_to_pinned(&mut self, eng: &CudaEngine) -> Result<()> {
+    fn promote_to_pinned(&mut self, eng: &CudaEngine, pool: &mut PinnedExpertPool) -> Result<()> {
         if let ExpertRamBlob::Pageable(vec) = &self.blob {
             let len = vec.len();
-            let mut pbuf = eng.alloc_pinned(len)?;
-            pbuf.as_mut_slice()[..len].copy_from_slice(vec);
-            self.blob = ExpertRamBlob::Pinned { buf: pbuf, len };
+            self.blob = match pool.store(eng, vec) {
+                Ok((slab, offset)) => ExpertRamBlob::Pinned { slab, offset, len },
+                Err(_) => {
+                    // Uma alocação grande pode falhar mesmo quando o especialista individual cabe.
+                    let mut buf = eng.alloc_pinned(len)?;
+                    buf.as_mut_slice()[..len].copy_from_slice(vec);
+                    ExpertRamBlob::OwnedPinned { buf, len }
+                }
+            };
         }
         Ok(())
     }
@@ -434,6 +479,68 @@ impl PackedExpertCpu {
 
 /// Cache LRU verdadeiro em Slab Pool contíguo na VRAM (ZERO cuMemAlloc/cuMemFree em runtime)
 /// + Cache L2 em RAM O(1) (125 GiB) + Janela bypass anti-thrashing + Anel fixo de 32 PinnedBufs para DMA PCIe 4.0!
+struct SlotLruIndex {
+    used: std::collections::BTreeSet<(u64, usize)>,
+    free: std::collections::BTreeSet<usize>,
+}
+
+impl SlotLruIndex {
+    fn new(cap: usize) -> Self {
+        Self { used: Default::default(), free: (0..cap).collect() }
+    }
+
+    fn touch(&mut self, slot: usize, previous: Option<u64>, clock: u64) {
+        if let Some(previous) = previous {
+            self.used.remove(&(previous, slot));
+        } else {
+            self.free.remove(&slot);
+        }
+        self.used.insert((clock, slot));
+    }
+
+    fn select(&self, lo: usize, hi: usize, protected: &[usize], chosen: &[usize]) -> usize {
+        let eligible = |s: usize| !protected.contains(&s) && !chosen.contains(&s);
+        self.free.range(lo..hi).copied().find(|&s| eligible(s))
+            .or_else(|| self.used.iter().map(|&(_, s)| s)
+                .find(|&s| s >= lo && s < hi && eligible(s)))
+            .unwrap_or(lo)
+    }
+}
+
+#[cfg(test)]
+mod slot_lru_index_tests {
+    use super::SlotLruIndex;
+
+    #[test]
+    fn indexed_selection_matches_scan_with_partitions_and_ties() {
+        let cap = 71;
+        let mut index = SlotLruIndex::new(cap);
+        let mut timestamps = vec![None; cap];
+        let mut seed = 19u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as usize
+        };
+        for step in 0..20_000 {
+            let lo = random() % cap;
+            let hi = lo + 1 + random() % (cap - lo);
+            let protected = [random() % cap, random() % cap, random() % cap];
+            let chosen = [random() % cap];
+            let eligible = |s: usize| !protected.contains(&s) && !chosen.contains(&s);
+            let expected = (lo..hi).filter(|&s| eligible(s) && timestamps[s].is_none()).next()
+                .or_else(|| (lo..hi).filter(|&s| eligible(s))
+                    .min_by_key(|&s| (timestamps[s].unwrap(), s)))
+                .unwrap_or(lo);
+            assert_eq!(index.select(lo, hi, &protected, &chosen), expected);
+            let slot = random() % cap;
+            // Relógios iguais exercitam o desempate por slot.
+            let clock = (step / 4) as u64;
+            index.touch(slot, timestamps[slot], clock);
+            timestamps[slot] = Some(clock);
+        }
+    }
+}
+
 pub struct ExpertLruCache {
     pub capacity: usize,
     pub num_experts: usize,
@@ -452,9 +559,17 @@ pub struct ExpertLruCache {
     staging_cursor: usize,
     dma_ev_cursor: usize,
     key_to_slot: HashMap<(usize, usize), (usize, Wxe1Offsets, Wxe1Offsets)>,
+    // Tabelas só existem para camadas integralmente residentes.
+    resident_tables: HashMap<usize, (Vec<usize>, DeviceBuf)>,
     slot_key: Vec<Option<(usize, usize)>>,
     slot_last_used: Vec<u64>,
+    // Índice LRU por (relógio, slot), com desempate idêntico à varredura.
+    lru_index: Option<SlotLruIndex>,
+    // Frequência com envelhecimento, opcional para comparar com LRU.
+    frequencies: Option<Vec<u16>>,
+    frequency_accesses: usize,
     ram_cache: Vec<Option<PackedExpertCpu>>,
+    pinned_pool: PinnedExpertPool,
     ram_cache_count: usize,
     clock: u64,
     pub hits: u64,
@@ -462,6 +577,9 @@ pub struct ExpertLruCache {
     pub ram_hits: u64,
     pub cold_extract_ms: f64,
     pub dma_copy_ms: f64,
+    pub(crate) router_profile: bool,
+    router_wait_ms: f64,
+    router_reads: u64,
 }
 
 impl ExpertLruCache {
@@ -516,9 +634,20 @@ impl ExpertLruCache {
             staging_cursor: 0,
             dma_ev_cursor: 0,
             key_to_slot: HashMap::with_capacity(cap),
+            resident_tables: HashMap::new(),
             slot_key: vec![None; cap],
             slot_last_used: vec![0; cap],
+            lru_index: if std::env::var("WMAP_MOE_LRU_INDEX").as_deref() == Ok("1") {
+                Some(SlotLruIndex::new(cap))
+            } else {
+                None
+            },
+            frequencies: if std::env::var("WMAP_MOE_CACHE").as_deref() == Ok("1") {
+                Some(vec![0; total_ram_slots])
+            } else { None },
+            frequency_accesses: 0,
             ram_cache,
+            pinned_pool: PinnedExpertPool::new(),
             ram_cache_count: 0,
             clock: 0,
             hits: 0,
@@ -526,7 +655,17 @@ impl ExpertLruCache {
             ram_hits: 0,
             cold_extract_ms: 0.0,
             dma_copy_ms: 0.0,
+            router_profile: std::env::var("WMAP_MOE_PROFILE").as_deref() == Ok("1"),
+            router_wait_ms: 0.0,
+            router_reads: 0,
         })
+    }
+
+    pub(crate) fn record_router_wait(&mut self, start: Option<Instant>) {
+        if let Some(start) = start {
+            self.router_wait_ms += start.elapsed().as_secs_f64() * 1000.0;
+            self.router_reads += 1;
+        }
     }
 
     #[inline]
@@ -572,7 +711,7 @@ impl ExpertLruCache {
 
             for (eid, mut p) in packed_layer {
                 if pin_ok && eid < pin_per_layer && total_pinned < MAX_PINNED_RAM_EXPERTS {
-                    if p.promote_to_pinned(eng).is_ok() {
+                    if p.promote_to_pinned(eng, &mut self.pinned_pool).is_ok() {
                         total_pinned += 1;
                     } else {
                         pin_ok = false;
@@ -636,13 +775,84 @@ impl ExpertLruCache {
         (hi - lo).saturating_sub(protected_in_range)
     }
 
+    fn record_frequency(&mut self, layer: usize, eid: usize) {
+        let idx = self.ram_idx(layer, eid);
+        if let Some(freq) = self.frequencies.as_mut() {
+            freq[idx] = freq[idx].saturating_add(1);
+            self.frequency_accesses += 1;
+            if self.frequency_accesses >= 16_384 {
+                for f in freq.iter_mut() { *f >>= 1; }
+                self.frequency_accesses = 0;
+            }
+        }
+    }
+
+    fn eviction_score(&self, slot: usize) -> (u16, u64) {
+        let frequency = self.frequencies.as_ref().and_then(|f| {
+            self.slot_key[slot].map(|(layer, eid)| f[self.ram_idx(layer, eid)])
+        }).unwrap_or(0);
+        (frequency, self.slot_last_used[slot])
+    }
+
+    fn touch_slot(&mut self, slot: usize) {
+        let previous = self.slot_key[slot].map(|_| self.slot_last_used[slot]);
+        if let Some(index) = self.lru_index.as_mut() {
+            index.touch(slot, previous, self.clock);
+        }
+        self.slot_last_used[slot] = self.clock;
+    }
+
+    fn indexed_lru_slot(&self, lo: usize, hi: usize, protected: &[usize], chosen: &[usize]) -> usize {
+        if let Some(index) = &self.lru_index {
+            return index.select(lo, hi, protected, chosen);
+        }
+        let eligible = |s: usize| !protected.contains(&s) && !chosen.contains(&s);
+        (lo..hi).filter(|&s| eligible(s) && self.slot_key[s].is_none()).next()
+            .or_else(|| (lo..hi).filter(|&s| eligible(s))
+                .min_by_key(|&s| (self.slot_last_used[s], s)))
+            .unwrap_or(lo)
+    }
+
+    /// Retorna uma tabela de descritores apenas quando toda a camada está residente.
+    /// O snapshot de slots impede usar descritores antigos após uma expulsão do LRU.
+    fn resident_table(&mut self, eng: &CudaEngine, layer: usize) -> Result<Option<CuDevicePtr>> {
+        let mut slots = Vec::with_capacity(self.num_experts);
+        let mut views = Vec::with_capacity(self.num_experts);
+        for eid in 0..self.num_experts {
+            let Some(&(slot, gu, dn)) = self.key_to_slot.get(&(layer, eid)) else {
+                self.resident_tables.remove(&layer);
+                return Ok(None);
+            };
+            slots.push(slot);
+            let base = self.slot_ptr(slot);
+            views.push(MoeExpertViews::new(gu.to_view(base), dn.to_view(base), eid));
+        }
+        let changed = self.resident_tables.get(&layer).map_or(true, |(old, _)| *old != slots);
+        if changed {
+            // Os descritores são inteiramente u64 e têm o mesmo layout da estrutura CUDA.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(views.as_ptr() as *const u8, views.len() * std::mem::size_of::<MoeExpertViews>())
+            };
+            let table = eng.upload_bytes(bytes)?;
+            self.resident_tables.insert(layer, (slots.clone(), table));
+        }
+        // Sem ler os índices da GPU, conservamos a camada inteira como recentemente usada.
+        self.clock += 1;
+        for slot in slots {
+            self.touch_slot(slot);
+        }
+        self.hits += 8;
+        Ok(self.resident_tables.get(&layer).map(|(_, buf)| buf.ptr))
+    }
+
     /// Tenta obter um especialista já residente na VRAM (atualizando o relógio LRU e retornando o slot).
     pub fn try_get_hit_with_slot(&mut self, layer: usize, expert_id: usize) -> Option<(usize, Wxe1GpuView, Wxe1GpuView)> {
         let key = (layer, expert_id);
         if let Some(&(slot, gu_off, dn_off)) = self.key_to_slot.get(&key) {
             self.clock += 1;
-            self.slot_last_used[slot] = self.clock;
+            self.touch_slot(slot);
             self.hits += 1;
+            self.record_frequency(layer, expert_id);
             let base = self.slot_ptr(slot);
             return Some((slot, gu_off.to_view(base), dn_off.to_view(base)));
         }
@@ -695,7 +905,7 @@ impl ExpertLruCache {
                 .collect::<Result<Vec<_>>>()?;
             for (eid, mut p) in packed_list {
                 if self.ram_cache_count < MAX_PINNED_RAM_EXPERTS {
-                    let _ = p.promote_to_pinned(eng);
+                    let _ = p.promote_to_pinned(eng, &mut self.pinned_pool);
                 }
                 self.insert_ram_cache(layer, eid, p);
             }
@@ -747,10 +957,12 @@ impl ExpertLruCache {
                     }
                     c
                 }
+            } else if self.frequencies.is_none() {
+                self.indexed_lru_slot(slot_lo, slot_hi, protected_slots, &batch_chosen)
             } else {
                 // Encontra primeiro slot livre ou o slot LRU na partição principal (nunca despejando hits nem misses deste lote!)
                 let mut c = slot_lo;
-                let mut best_ts = u64::MAX;
+                let mut best = (u16::MAX, u64::MAX);
                 for s in slot_lo..slot_hi {
                     if protected_slots.contains(&s) || batch_chosen.contains(&s) {
                         continue;
@@ -759,8 +971,9 @@ impl ExpertLruCache {
                         c = s;
                         break;
                     }
-                    if self.slot_last_used[s] < best_ts {
-                        best_ts = self.slot_last_used[s];
+                    let score = self.eviction_score(s);
+                    if score < best {
+                        best = score;
                         c = s;
                     }
                 }
@@ -781,7 +994,10 @@ impl ExpertLruCache {
                 let gu_off = packed.gu;
                 let dn_off = packed.dn;
                 match &packed.blob {
-                    ExpertRamBlob::Pinned { buf, len } => {
+                    ExpertRamBlob::Pinned { slab, offset, len } => {
+                        eng.copy_htod_on_dma(dst, unsafe { slab.ptr.add(*offset) }, *len, ev_idx)?;
+                    }
+                    ExpertRamBlob::OwnedPinned { buf, len } => {
                         eng.copy_htod_on_dma(dst, buf.ptr, *len, ev_idx)?;
                     }
                     ExpertRamBlob::Pageable(vec) => {
@@ -801,9 +1017,10 @@ impl ExpertLruCache {
             };
 
             self.clock += 1;
+            self.touch_slot(chosen);
             self.slot_key[chosen] = Some(key);
-            self.slot_last_used[chosen] = self.clock;
             self.key_to_slot.insert(key, (chosen, gu_off, dn_off));
+            self.record_frequency(layer, eid);
             views.push((gu_off.to_view(dst), dn_off.to_view(dst), ev_idx));
         }
         self.dma_copy_ms += td.elapsed().as_secs_f64() * 1000.0;
@@ -847,7 +1064,7 @@ impl ExpertLruCache {
                 .collect::<Result<Vec<_>>>()?;
             for (eid, mut p) in packed_list {
                 if self.ram_cache_count < MAX_PINNED_RAM_EXPERTS {
-                    let _ = p.promote_to_pinned(eng);
+                    let _ = p.promote_to_pinned(eng, &mut self.pinned_pool);
                 }
                 self.insert_ram_cache(layer, eid, p);
             }
@@ -866,18 +1083,7 @@ impl ExpertLruCache {
             self.misses += 1;
 
             // Encontra primeiro slot livre ou o slot com menor `slot_last_used` (verdadeiro LRU)
-            let mut chosen = slot_lo;
-            let mut best_ts = u64::MAX;
-            for s in slot_lo..slot_hi {
-                if self.slot_key[s].is_none() {
-                    chosen = s;
-                    break;
-                }
-                if self.slot_last_used[s] < best_ts {
-                    best_ts = self.slot_last_used[s];
-                    chosen = s;
-                }
-            }
+            let chosen = self.indexed_lru_slot(slot_lo, slot_hi, &[], &[]);
             if let Some(old_k) = self.slot_key[chosen] {
                 self.key_to_slot.remove(&old_k);
             }
@@ -889,8 +1095,11 @@ impl ExpertLruCache {
                 let gu_off = packed.gu;
                 let dn_off = packed.dn;
                 match &packed.blob {
-                    ExpertRamBlob::Pinned { buf, len } => {
+                    ExpertRamBlob::Pinned { slab, offset, len } => {
                         // ZERO-COPY DMA direto da RAM page-locked para a VRAM (sem memcpy CPU!)
+                        eng.copy_htod_async(dst, unsafe { slab.ptr.add(*offset) }, *len)?;
+                    }
+                    ExpertRamBlob::OwnedPinned { buf, len } => {
                         eng.copy_htod_async(dst, buf.ptr, *len)?;
                     }
                     ExpertRamBlob::Pageable(vec) => {
@@ -908,8 +1117,8 @@ impl ExpertLruCache {
             };
 
             self.clock += 1;
+            self.touch_slot(chosen);
             self.slot_key[chosen] = Some(key);
-            self.slot_last_used[chosen] = self.clock;
             self.key_to_slot.insert(key, (chosen, gu_off, dn_off));
             views.push((gu_off.to_view(dst), dn_off.to_view(dst)));
         }
@@ -1089,6 +1298,40 @@ pub(crate) struct Qwen4Scratch {
     pub(crate) tok_out: DeviceBuf,       // [MAX_BATCH] i32
 }
 
+/// Recursos estáveis para o caminho agrupado de geração. O grafo cobre as operações
+/// CUDA entre a seleção dos descritores e a combinação dos especialistas.
+pub(crate) struct MoeDecodeWorkspace {
+    selection: DeviceBuf,
+    gate_lut: DeviceBuf,
+    graph: Option<CudaGraphExec>,
+    try_graph: bool,
+    verify: bool,
+}
+
+impl MoeDecodeWorkspace {
+    fn new(eng: &CudaEngine, cfg: &Qwen4TextConfig) -> Result<Option<Self>> {
+        let enabled = std::env::var("WMAP_MOE_FUSED").as_deref() == Ok("1");
+        // O kernel WXE1 trabalha com blocos de 256 colunas e 8 especialistas.
+        if !enabled || cfg.num_experts_per_tok != 8 || cfg.hidden_size % 256 != 0
+            || cfg.moe_intermediate_size % 256 != 0 || cfg.hidden_size < 8
+            || cfg.moe_intermediate_size * 2 < 8 || cfg.hidden_size % 2 != 0 {
+            return Ok(None);
+        }
+        // Reproduz a sigmoide f32 da referência CPU para cada entrada BF16.
+        let gate_lut: Vec<f32> = (0..=u16::MAX).map(|bits| {
+            let x = f32::from_bits((bits as u32) << 16);
+            1.0f32 / (1.0f32 + (-x).exp())
+        }).collect();
+        Ok(Some(Self {
+            selection: eng.alloc(8 * std::mem::size_of::<MoeExpertViews>())?,
+            gate_lut: eng.upload_f32(&gate_lut)?,
+            graph: None,
+            try_graph: std::env::var("WMAP_MOE_GRAPH").as_deref() == Ok("1"),
+            verify: std::env::var("WMAP_MOE_VERIFY").as_deref() == Ok("1"),
+        }))
+    }
+}
+
 pub struct Qwen4WmapModel {
     pub cfg: Qwen4TextConfig,
     pub tokenizer: Tokenizer,
@@ -1100,6 +1343,9 @@ pub struct Qwen4WmapModel {
     pub(crate) mtp: Option<crate::qwen4_mtp::MtpDraftHead>,
     pub(crate) experts: Mutex<ExpertLruCache>,
     pub(crate) moe_ws: Mutex<crate::qwen4_mtp::MoeBatchWorkspace>,
+    pub(crate) moe_decode: Option<Mutex<MoeDecodeWorkspace>>,
+    // Leitura assíncrona dos resultados do roteador em memória host pinned.
+    router_pinned: Option<Mutex<PinnedBuf>>,
     pub(crate) state: Mutex<Qwen4RuntimeState>,
     pub(crate) snaps: Mutex<Option<Vec<crate::qwen4_mtp::StateSnapshot>>>,
     pub(crate) prefix_cache: Mutex<Option<crate::qwen4_mtp::PrefixCacheState>>,
@@ -1332,6 +1578,12 @@ impl Qwen4WmapModel {
 
         let experts = ExpertLruCache::new(&bundle, &eng, &cfg, expert_cache_slots)?;
         let moe_ws = crate::qwen4_mtp::MoeBatchWorkspace::new(&eng, &cfg)?;
+        let moe_decode = MoeDecodeWorkspace::new(&eng, &cfg)?.map(Mutex::new);
+        let router_pinned = if std::env::var("WMAP_MOE_PINNED_ROUTER").as_deref() == Ok("1") {
+            Some(Mutex::new(eng.alloc_pinned(cfg.num_experts_per_tok * 8 + 2)?))
+        } else {
+            None
+        };
         let eos_id = cfg.primary_eos() as u64;
         let state = Qwen4RuntimeState {
             conv_states,
@@ -1357,6 +1609,8 @@ impl Qwen4WmapModel {
             mtp,
             experts: Mutex::new(experts),
             moe_ws: Mutex::new(moe_ws),
+            moe_decode,
+            router_pinned,
             state: Mutex::new(state),
             snaps: Mutex::new(None),
             prefix_cache: Mutex::new(None),
@@ -1515,6 +1769,171 @@ impl Qwen4WmapModel {
             &mut nt as *mut _ as *mut c_void,
         ];
         unsafe { self.eng.launch(self.eng.k_hc_inject, ((total + 255) / 256) as u32, 256, &mut params) }
+    }
+
+    fn grouped_moe_ops(&self, selection: CuDevicePtr, gate_lut: CuDevicePtr) -> Result<()> {
+        let c = &self.cfg;
+        let e = &self.eng;
+        let s = &self.sc;
+        let n = c.num_experts_per_tok;
+        e.moe_group_projection(selection, s.mixed.ptr, s.exp_gu.ptr,
+            2 * c.moe_intermediate_size, c.hidden_size, n, false)?;
+        e.moe_group_swiglu(s.exp_gu.ptr, s.exp_mid.ptr, c.moe_intermediate_size, n)?;
+        e.moe_group_projection(selection, s.exp_mid.ptr, s.exp_out.ptr,
+            c.hidden_size, c.moe_intermediate_size, n, true)?;
+        e.moe_group_reduce(s.sh_out.ptr, s.sh_scalar.ptr, s.exp_out.ptr,
+            s.top_w.ptr, selection, s.block_out.ptr, gate_lut, c.hidden_size, n)
+    }
+
+    // Diagnóstico caro, ativado apenas por WMAP_MOE_VERIFY. Compara as duas
+    // implementações sobre as mesmas entradas e os mesmos especialistas.
+    fn verify_grouped_moe(&self, layer: usize, selection: CuDevicePtr) -> Result<()> {
+        let e = &self.eng;
+        let s = &self.sc;
+        let c = &self.cfg;
+        let n = c.num_experts_per_tok;
+        let h = c.hidden_size;
+        let inter = c.moe_intermediate_size;
+        e.sync()?;
+        let actual = e.download_u16(&s.block_out, h)?;
+        let raw = e.download_bytes_range(selection, n * std::mem::size_of::<MoeExpertViews>())?;
+        let views: Vec<MoeExpertViews> = raw.chunks_exact(std::mem::size_of::<MoeExpertViews>())
+            .map(|b| unsafe { std::ptr::read_unaligned(b.as_ptr() as *const MoeExpertViews) }).collect();
+        let weights = e.download_f32(&s.top_w, n)?;
+        let gate = f32::from_bits((e.download_u16(&s.sh_scalar, 1)?[0] as u32) << 16);
+        let sig = 1.0f32 / (1.0f32 + (-gate).exp());
+        let add = |src: CuDevicePtr, weight: f32, first: i32| -> Result<()> {
+            let (mut a, mut b, mut w, mut size, mut z) = (s.block_out.ptr, src, weight, h as i32, first);
+            let mut args = [&mut a as *mut _ as *mut c_void, &mut b as *mut _ as *mut c_void,
+                &mut w as *mut _ as *mut c_void, &mut size as *mut _ as *mut c_void,
+                &mut z as *mut _ as *mut c_void];
+            unsafe { e.launch(e.k_weighted_add, ((h + 255) / 256) as u32, 256, &mut args) }
+        };
+        let view = |p: [u64; 5], rows: usize, cols: usize| Wxe1GpuView {
+            rows, cols, common: p[0], codes: p[1], escapes: p[2], table: p[3], offsets: p[4],
+        };
+        add(s.sh_out.ptr, sig, 1)?;
+        for v in views {
+            view(v.gate_up, 2 * inter, h).matvec(e, s.mixed.ptr, s.exp_gu.ptr)?;
+            let (mut g, mut m, mut i) = (s.exp_gu.ptr, s.exp_mid.ptr, inter as i32);
+            let mut args = [&mut g as *mut _ as *mut c_void, &mut m as *mut _ as *mut c_void,
+                &mut i as *mut _ as *mut c_void];
+            unsafe { e.launch(e.k_moe_gate_up_swiglu, ((inter + 255) / 256) as u32, 256, &mut args)? };
+            view(v.down, h, inter).matvec(e, s.exp_mid.ptr, s.exp_out.ptr)?;
+            add(s.exp_out.ptr, weights[v.rank as usize], 0)?;
+        }
+        e.sync()?;
+        let expected = e.download_u16(&s.block_out, h)?;
+        if let Some(i) = actual.iter().zip(&expected).position(|(a, b)| a != b) {
+            bail!("MoE agrupado diverge na camada {layer}, elemento {i}: GPU={:04x}, referência={:04x}", actual[i], expected[i]);
+        }
+        Ok(())
+    }
+
+    /// Lê os resultados do roteador após a execução dos kernels no stream de compute.
+    /// O caminho pinned agrupa as cópias antes de uma única espera na CPU.
+    fn read_router_results(&self, ids_only: bool) -> Result<(Vec<i32>, Vec<f32>, u16)> {
+        let n = self.cfg.num_experts_per_tok;
+        if let Some(pinned) = &self.router_pinned {
+            let mut pinned = pinned.lock().unwrap();
+            let queued = unsafe {
+                (|| -> Result<()> {
+                    self.eng.download_dtoh_async(pinned.ptr, self.sc.top_idx.ptr, n * 4)?;
+                    if !ids_only {
+                        self.eng.download_dtoh_async(pinned.ptr.add(n * 4), self.sc.top_w.ptr, n * 4)?;
+                        self.eng.download_dtoh_async(pinned.ptr.add(n * 8), self.sc.sh_scalar.ptr, 2)?;
+                    }
+                    Ok(())
+                })()
+            };
+            // Mesmo em caso de erro, aguarde cópias já enfileiradas antes de reutilizar o buffer.
+            let synchronized = self.eng.sync();
+            queued?;
+            synchronized?;
+            let bytes = pinned.as_mut_slice();
+            let ids = bytes[..n * 4].chunks_exact(4)
+                .map(|b| i32::from_ne_bytes(b.try_into().unwrap())).collect();
+            if ids_only {
+                return Ok((ids, Vec::new(), 0));
+            }
+            let weights = bytes[n * 4..n * 8].chunks_exact(4)
+                .map(|b| f32::from_ne_bytes(b.try_into().unwrap())).collect();
+            let gate = u16::from_ne_bytes(bytes[n * 8..n * 8 + 2].try_into().unwrap());
+            Ok((ids, weights, gate))
+        } else {
+            self.eng.sync()?;
+            let ids = self.eng.download_i32(&self.sc.top_idx, n)?;
+            if ids_only {
+                return Ok((ids, Vec::new(), 0));
+            }
+            let weights = self.eng.download_f32(&self.sc.top_w, n)?;
+            let gate = self.eng.download_u16(&self.sc.sh_scalar, 1)?[0];
+            Ok((ids, weights, gate))
+        }
+    }
+
+    pub(crate) fn run_grouped_moe(&self, layer: usize, cache: &mut ExpertLruCache, ws: &mut MoeDecodeWorkspace) -> Result<()> {
+        let n = self.cfg.num_experts_per_tok;
+        if let Some(table) = cache.resident_table(&self.eng, layer)? {
+            // Nenhuma leitura GPU -> CPU quando a camada inteira está residente.
+            self.eng.select_resident_moe(table, self.sc.top_idx.ptr, &ws.selection, n, self.cfg.num_experts)?;
+        } else {
+            // O offload para RAM ainda exige os IDs na CPU. Pesos e gate permanecem na GPU.
+            let started = cache.router_profile.then(Instant::now);
+            let (ids, _, _) = self.read_router_results(true)?;
+            cache.record_router_wait(started);
+            if ids.iter().any(|&id| id < 0 || id as usize >= self.cfg.num_experts) {
+                bail!("Roteador MoE retornou especialista inválido");
+            }
+            let mut selection = MoeSelection::default();
+            let mut protected = Vec::with_capacity(n);
+            let mut misses = Vec::with_capacity(n);
+            // A ordem fixa por ID preserva a soma BF16 da referência em lote.
+            let mut ranked: Vec<(usize, usize)> = ids.iter().enumerate().map(|(rank, &id)| (id as usize, rank)).collect();
+            ranked.sort_unstable_by_key(|&(id, _)| id);
+            for (pos, (id, rank)) in ranked.into_iter().enumerate() {
+                if let Some((slot, gu, dn)) = cache.try_get_hit_with_slot(layer, id) {
+                    protected.push(slot);
+                    selection.entries[pos] = MoeExpertViews::new(gu, dn, rank);
+                } else {
+                    misses.push((id, rank, pos));
+                }
+            }
+            if !misses.is_empty() {
+                self.eng.dma_wait_compute()?;
+                let ids: Vec<usize> = misses.iter().map(|&(id, _, _)| id).collect();
+                let views = cache.load_misses_on_dma(&self.bundle, &self.eng, layer, &ids, &protected, false)?;
+                for ((gu, dn, event), &(_, rank, pos)) in views.into_iter().zip(misses.iter()) {
+                    self.eng.compute_wait_dma(event)?;
+                    selection.entries[pos] = MoeExpertViews::new(gu, dn, rank);
+                }
+            }
+            self.eng.set_moe_selection(&ws.selection, &selection, n)?;
+        }
+        if ws.try_graph && ws.graph.is_none() {
+            // A seleção é atualizada fora do grafo. As alocações capturadas são estáveis.
+            ws.try_graph = false;
+            match self.eng.begin_graph_capture() {
+                Ok(()) => {
+                    let ops = self.grouped_moe_ops(ws.selection.ptr, ws.gate_lut.ptr);
+                    let graph = self.eng.end_graph_capture();
+                    match (ops, graph) {
+                        (Ok(()), Ok(g)) => ws.graph = Some(g),
+                        (Err(e), _) | (_, Err(e)) => eprintln!("[wmap-moe] captura indisponível: {e}"),
+                    }
+                }
+                Err(e) => eprintln!("[wmap-moe] captura indisponível: {e}"),
+            }
+        }
+        if let Some(graph) = &ws.graph {
+            self.eng.launch_graph(graph)?;
+        } else {
+            self.grouped_moe_ops(ws.selection.ptr, ws.gate_lut.ptr)?;
+        }
+        if ws.verify {
+            self.verify_grouped_moe(layer, ws.selection.ptr)?;
+        }
+        Ok(())
     }
 
     /// Executa 1 token completo através das 40 camadas do `Qwen4-35B-A3B`.
@@ -1799,10 +2218,10 @@ impl Qwen4WmapModel {
                 ];
                 unsafe { self.eng.launch(self.eng.k_moe_router_topk, 1, 256, &mut params)? };
             }
-            self.eng.sync()?;
-            let top_indices = self.eng.download_i32(&self.sc.top_idx, cfg.num_experts_per_tok)?;
-            let top_weights = self.eng.download_f32(&self.sc.top_w, cfg.num_experts_per_tok)?;
-            let sh_gate_u16 = self.eng.download_u16(&self.sc.sh_scalar, 1)?[0];
+            // O caminho serial mantém a ordem de soma do top-k original.
+            let started = exp_cache.router_profile.then(Instant::now);
+            let (top_indices, top_weights, sh_gate_u16) = self.read_router_results(false)?;
+            exp_cache.record_router_wait(started);
             let sh_gate_f = f32::from_bits((sh_gate_u16 as u32) << 16);
             let sh_sig = 1.0f32 / (1.0f32 + (-sh_gate_f).exp());
 
@@ -1918,6 +2337,23 @@ impl Qwen4WmapModel {
         (e.hits, e.misses, e.hit_rate(), e.ram_hits, e.cold_extract_ms, e.dma_copy_ms)
     }
 
+    pub(crate) fn router_profile_snapshot(&self) -> Option<(u64, f64)> {
+        let cache = self.experts.lock().unwrap();
+        cache.router_profile.then_some((cache.router_reads, cache.router_wait_ms))
+    }
+
+    pub(crate) fn report_router_profile(&self, start: Option<(u64, f64)>) {
+        if let Some((reads, ms)) = start {
+            let cache = self.experts.lock().unwrap();
+            eprintln!(
+                "[wmap-moe-profile] router_reads={} host_wait_ms={:.2} pinned={}",
+                cache.router_reads - reads,
+                cache.router_wait_ms - ms,
+                self.router_pinned.is_some()
+            );
+        }
+    }
+
     /// Gera `max_new_tokens` tokens (determinístico greedy) no `Qwen4-35B-A3B`.
     pub fn generate_greedy<F>(
         &self,
@@ -1932,6 +2368,7 @@ impl Qwen4WmapModel {
         if prompt_ids.is_empty() {
             bail!("Prompt vazio");
         }
+        let router_profile = self.router_profile_snapshot();
         self.reset_state()?;
         let eos = self.cfg.eos_ids();
 
@@ -1950,6 +2387,7 @@ impl Qwen4WmapModel {
         generated.push(next_tok);
         on_token(next_tok);
         if stop_on_eos && eos.contains(&next_tok) {
+            self.report_router_profile(router_profile);
             return Ok(GenerationResult {
                 generated_ids: generated,
                 prefill_seconds,
@@ -1974,6 +2412,7 @@ impl Qwen4WmapModel {
             }
         }
         let decode_seconds = t_dec.elapsed().as_secs_f64();
+        self.report_router_profile(router_profile);
         Ok(GenerationResult {
             generated_ids: generated,
             prefill_seconds,

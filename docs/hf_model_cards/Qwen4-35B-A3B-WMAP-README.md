@@ -80,3 +80,8 @@ wmap restore ./qwen4-35b-a3b-wmap ./restored-safetensors
 ## License & Attribution
 
 Original weights by Alibaba Cloud / Qwen Team (`Qwen/Qwen4-35B-A3B`), distributed under the **Apache-2.0** license (included in `LICENSE`). This repository only repackages the original BF16 weights into the reversible lossless `.wmap` format without modifying any weight values.
+
+
+## WMap Studio 2.5.0
+
+This BF16 bundle remains compatible with engine 2.5.0. The published shard hashes match the validated local manifest. See the [engine benchmark](https://github.com/build-source/wmap/blob/main/reports/BENCHMARK_WMAP_2_5_0.md) for measurements and test conditions.

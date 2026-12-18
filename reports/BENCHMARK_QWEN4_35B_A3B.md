@@ -5,6 +5,8 @@
 **Hardware:** NVIDIA GeForce RTX 4070 (12 GiB VRAM, SM 8.9), Intel i9-13900KS, 125 GiB RAM DDR5, NVMe.  
 **Binário:** `engine/target/release/wmap` (Rust + NVRTC + `libcuda.so.1` + `libcublas.so.12`, zero Python/PyTorch em runtime, **zero quantização lossy**).
 
+> **Atualização 2.5.0:** consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) para os resultados atuais, o protocolo e as limitações. As seções abaixo preservam medições históricas.
+
 ---
 
 ## 1. Compilação Nativa em Rust (`wmap compile` + `rayon`)

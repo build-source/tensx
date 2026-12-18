@@ -1,0 +1,5 @@
+6fe3dbe0dba8c563acb9e4f80619c7035738a33c6aa6ac1a3adf9d268d23e316  qwen4-35b-a3b-llama-bf16-moe38.json
+4decd4fdf3b3c2931279a0458356457ef53b0c8c1bb1066bd916777243a2ac36  qwen4-35b-a3b-llama-bf16-moe40.json
+dadde5813e6570ef7ebaa66f7f0b495b56feb6fbdfd1972a5d7ad03a6e43c3b6  qwen3-0.6b-llama-bf16-historical.json
+cf05bd73dc6066e003fd08d560acbe2e8cf315ade20586e7a2f8a6565dcba22f  qwen3-4b-llama-bf16-historical.json
+6e52047389bc53d366198b4ffc26c86271d7fb0e5529a0a0196cc030233f67d1  qwen3-8b-llama-bf16-historical.json

@@ -17,7 +17,15 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 | **Qwen3-4B** (`L=2048`) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.788 MiB** | **60,34 tok/s** (`k=0`) · **116,24 tok/s** (`k=7`) | PyTorch BF16 nativo dá **OOM** em GPUs de 12 GiB |
 | **Qwen3-4B** (código Rust) | 7,51 GiB → **5,29 GiB** | **-29,53%** | **5.461,5 MiB** | **87,01 tok/s** (`k=4`) · **97,47 tok/s** (`k=7`) | **2,39×** vs PyTorch Eager · **160/160 IDs idênticos** |
 | **Qwen3-8B** | 15,26 GiB → **10,81 GiB** | **-29,13%** *(4,45 GiB salvos)* | **~9,99 GiB** (-34,5% c/ `embed` em RAM) | **1.402,7 tok/s** prefill (`365 ms` TTFT) · híbrido auto em 12 GiB | Roda em BF16 puro em GPUs de 12+ GiB (onde BF16 nativo dá OOM) |
-| **Qwen4-35B-A3B** *(35B MoE + 20B N-gram + 2B MTP + ViT)* | 105,84 GiB → **74,30 GiB** | **-29,80%** *(31,54 GiB salvos)* | **3,06 GiB denso** + cache LRU MoE | **26,13–27,22 tok/s** (`MTP k=1`, 2-stream DMA) | **55B BF16 puro em GPU doméstica!** Prefill **16×** · Prefix Cache **RAM 4 conversas (21,5× mais rápido)** · **3D M-RoPE OCR** · **8k QSA GPU** |
+| **Qwen4-35B-A3B** · BF16 | 105,84 GiB → **74,30 GiB** | **−29,80%** | **3,06 GiB denso** + cache LRU MoE | **23,52–25,59 tok/s** (serviço, pré-aquecido, RTX 4070) | [Protocolo e resultados v2.5.0](reports/BENCHMARK_WMAP_2_5_0.md) |
+
+### WMap Studio 2.5.0
+
+O motor Qwen4 mantém os pesos BF16 sem quantização e usa acumulação MoE em ordem estável. O perfil de inferência restrito exige chave de API e desativa automações do Studio. O pré-aquecimento reduz latência de cache frio e pode fixar dezenas de GiB de RAM.
+
+- [Benchmark e limites da comparação](reports/BENCHMARK_WMAP_2_5_0.md)
+- [Guia de operação e rollback](docs/RELEASE_CANDIDATE.md)
+- [Validação local do candidato](reports/release_candidate/qwen4-rc.json)
 
 Relatórios detalhados, guias, releases, modelos publicados e vídeo demo:
 - **Releases (Instaladores Linux `.deb`/`.tar.gz` & Windows `.exe`/`.zip`):** [github.com/build-source/wmap/releases](https://github.com/build-source/wmap/releases)

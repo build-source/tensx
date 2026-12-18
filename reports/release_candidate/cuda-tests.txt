@@ -1,0 +1,25 @@
+   Compiling wmap-format v2.5.0 (<workspace>/engine/crates/wmap-format)
+   Compiling wmap-cuda v2.5.0 (<workspace>/engine/crates/wmap-cuda)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.26s
+     Running unittests src/lib.rs (engine/target/debug/build/wmap-cuda/3957766e21e1971a/out/wmap_cuda-3957766e21e1971a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/moe_group.rs (engine/target/debug/build/wmap-cuda/d30ca367e8570388/out/moe_group-d30ca367e8570388)
+
+running 5 tests
+test router_topk_matches_sorted_logits ... ok
+test delta_rule_is_repeatable ... ok
+test async_readback_to_pinned_offsets ... ok
+test async_upload_owns_its_host_staging ... ok
+test grouped_matches_sequential_and_graph ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+   Doc-tests wmap_cuda
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

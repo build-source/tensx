@@ -1397,6 +1397,8 @@ extern "C" __global__ void gated_delta_rule_step_f32(
 
     float kv_total = s_kv_mem[0][v_col] + s_kv_mem[1][v_col] + s_kv_mem[2][v_col] + s_kv_mem[3][v_col];
     float delta = (s_v[v_col] - kv_total) * beta;
+    // Todos os warps precisam terminar a leitura antes de reutilizar s_kv_mem.
+    __syncthreads();
 
     // Passagem B: S += k * delta, escreve S atualizado e acumula out = S * q
     float out_part = 0.0f;
@@ -1711,6 +1713,8 @@ extern "C" __global__ void qsa_attn_gated_bf16(
         if (tid == 0) red[0] = red[0] + red[1] + red[2] + red[3];
         __syncthreads();
         float s = red[0];
+        // Protege a leitura antes de reutilizar red na próxima posição de KV.
+        __syncthreads();
 
         float nm = fmaxf(m_max, s);
         float alpha = __expf(m_max - nm);
@@ -1753,6 +1757,8 @@ extern "C" __global__ void moe_router_topk_bf16(
     }
     __syncthreads();
     float p = (tid < num_experts) ? expf(v - smx[0]) : 0.0f;
+    // A redução seguinte reutiliza smx. Todos os warps devem ler o máximo antes.
+    __syncthreads();
     float sum = p;
     for (int d = 16; d > 0; d >>= 1) sum += __shfl_down_sync(0xffffffffu, sum, d);
     if ((tid & 31) == 0) smx[tid >> 5] = sum;
@@ -2186,4 +2192,172 @@ extern "C" __global__ void vit_mha_bidir_bf16(
     if (active) {
         out[q_off + tid] = f32_to_bf16(acc / fmaxf(l_sum, 1e-20f));
     }
+}
+
+// Seleção e projeções agrupadas para a geração MoE de um token.
+// O layout deve corresponder a MoeExpertViews/MoeSelection no Rust.
+struct MoeExpertViews {
+    unsigned long long gate_up[5];
+    unsigned long long down[5];
+    unsigned long long rank;
+};
+struct MoeSelection { MoeExpertViews entries[8]; };
+
+extern "C" __global__ void moe_set_selection(
+    MoeExpertViews* dst, MoeSelection selection, int count) {
+    int i = threadIdx.x;
+    if (i < count) dst[i] = selection.entries[i];
+}
+
+// Para camadas cujos especialistas estão todos residentes, a seleção permanece na GPU.
+extern "C" __global__ void moe_select_resident(
+    const MoeExpertViews* table, const int* indices, MoeExpertViews* dst,
+    int count, int num_experts) {
+    int i = threadIdx.x;
+    if (i < count) {
+        int eid = indices[i];
+        if (eid >= 0 && eid < num_experts) {
+            // A referência acumula os especialistas em ordem crescente de ID.
+            int pos = 0;
+            for (int j = 0; j < count; ++j) pos += indices[j] < eid;
+            MoeExpertViews v = table[eid];
+            v.rank = i;
+            dst[pos] = v;
+        }
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(128, 12) moe_group_w16(
+    const MoeExpertViews* selection,
+    const unsigned short* input, unsigned short* output,
+    int rows, int cols, int blocks_per_expert, int count, int down) {
+    const int lane = threadIdx.x & 31;
+    const int half = lane >> 4;
+    const int hlane = lane & 15;
+    const int warp_in_block = threadIdx.x >> 5;
+    const int half_in_block = (warp_in_block << 1) | half;
+    const int expert = blockIdx.x / blocks_per_expert;
+    const int local_block = blockIdx.x % blocks_per_expert;
+    if (expert >= count) return;
+    const unsigned long long* w = down ? selection[expert].down : selection[expert].gate_up;
+    const unsigned char* common = reinterpret_cast<const unsigned char*>(w[0]);
+    const unsigned char* codes = reinterpret_cast<const unsigned char*>(w[1]);
+    const unsigned char* escapes = reinterpret_cast<const unsigned char*>(w[2]);
+    const unsigned char* table = reinterpret_cast<const unsigned char*>(w[3]);
+    const unsigned int* offsets = reinterpret_cast<const unsigned int*>(w[4]);
+    if (down) input += (unsigned long long)expert * cols;
+    output += (unsigned long long)expert * rows;
+    const int warp_id = local_block * (blockDim.x >> 5) + warp_in_block;
+    const int row = (warp_id << 1) | half;
+    if (row >= rows) return;
+
+    const int tiles_per_row = cols >> 8;
+    __shared__ unsigned short smem[8][256];
+    const unsigned long long tbl64 = load_tbl64(table);
+
+    const int u32_0 = (6 * hlane) >> 2;
+    const int u32_1 = u32_0 + 1;
+    const int odd_h = hlane & 1;
+    const unsigned int hmask = half ? 0xffff0000u : 0x0000ffffu;
+    const uint4* common_u4 = reinterpret_cast<const uint4*>(common);
+    const uint2* codes_u2 = reinterpret_cast<const uint2*>(codes);
+
+    const unsigned long long row_tile_base = (unsigned long long)row * tiles_per_row;
+    float sum = 0.0f;
+
+    for (int t = 0; t < tiles_per_row; ++t) {
+        const unsigned long long tile = row_tile_base + t;
+        uint4 cbytes = common_u4[tile * 16ULL + hlane];
+        uint2 cw = (hlane < 12) ? codes_u2[tile * 12ULL + hlane] : make_uint2(0u, 0u);
+        unsigned int tile_off = (hlane == 0) ? offsets[tile] : 0u;
+        tile_off = __shfl_sync(hmask, tile_off, 0, 16);
+
+        unsigned int e0 = __shfl_sync(hmask, cw.x, u32_0 >> 1, 16);
+        unsigned int o0 = __shfl_sync(hmask, cw.y, u32_0 >> 1, 16);
+        unsigned int w0 = (u32_0 & 1) ? o0 : e0;
+        unsigned int e1 = __shfl_sync(hmask, cw.x, u32_1 >> 1, 16);
+        unsigned int o1 = __shfl_sync(hmask, cw.y, u32_1 >> 1, 16);
+        unsigned int w1 = (u32_1 & 1) ? o1 : e1;
+
+        unsigned int lo24 = (!odd_h) ? (w0 & 0xffffffu) : (((w0 >> 16) | (w1 << 16)) & 0xffffffu);
+        unsigned int hi24 = (!odd_h) ? (((w0 >> 24) | (w1 << 8)) & 0xffffffu) : ((w1 >> 8) & 0xffffffu);
+
+        unsigned int hits0 = lo24 & (lo24 >> 1) & (lo24 >> 2) & 0x249249u;
+        unsigned int hits1 = hi24 & (hi24 >> 1) & (hi24 >> 2) & 0x249249u;
+        unsigned int count = __popc(hits0) + __popc(hits1);
+        unsigned int prefix = count;
+        #pragma unroll
+        for (int d = 1; d < 16; d <<= 1) {
+            unsigned int prev = __shfl_up_sync(hmask, prefix, d, 16);
+            if (hlane >= d) prefix += prev;
+        }
+        unsigned int esc_ptr = tile_off + prefix - count;
+
+        unsigned int p0[4], p1[4];
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            unsigned int code = (lo24 >> (3 * i)) & 7u;
+            unsigned int ex = (code == 7u) ? (unsigned int)escapes[esc_ptr++]
+                                           : ((unsigned int)(tbl64 >> (code << 3)) & 255u);
+            unsigned int c = ((i < 4 ? cbytes.x : cbytes.y) >> (8 * (i & 3))) & 255u;
+            unsigned int word = ((c & 128u) << 8) | (ex << 7) | (c & 127u);
+            if ((i & 1) == 0) p0[i >> 1] = word; else p0[i >> 1] |= (word << 16);
+        }
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            unsigned int code = (hi24 >> (3 * i)) & 7u;
+            unsigned int ex = (code == 7u) ? (unsigned int)escapes[esc_ptr++]
+                                           : ((unsigned int)(tbl64 >> (code << 3)) & 255u);
+            unsigned int c = ((i < 4 ? cbytes.z : cbytes.w) >> (8 * (i & 3))) & 255u;
+            unsigned int word = ((c & 128u) << 8) | (ex << 7) | (c & 127u);
+            if ((i & 1) == 0) p1[i >> 1] = word; else p1[i >> 1] |= (word << 16);
+        }
+        uint4* dst4 = reinterpret_cast<uint4*>(&smem[half_in_block][hlane * 16]);
+        dst4[0] = make_uint4(p0[0], p0[1], p0[2], p0[3]);
+        dst4[1] = make_uint4(p1[0], p1[1], p1[2], p1[3]);
+        __syncwarp(hmask);
+
+        const int col_base = t << 8;
+        #pragma unroll
+        for (int g = 0; g < 16; ++g) {
+            int pos = (g << 4) + hlane;
+            sum = __fmaf_rn(bf16_to_f32(smem[half_in_block][pos]), bf16_to_f32(input[col_base + pos]), sum);
+        }
+        __syncwarp(hmask);
+    }
+    #pragma unroll
+    for (int d = 8; d; d >>= 1)
+        sum = __fadd_rn(sum, __shfl_down_sync(hmask, sum, d, 16));
+    if (hlane == 0) output[row] = f32_to_bf16(sum);
+}
+
+
+extern "C" __global__ void moe_group_swiglu(
+    const unsigned short* gate_up, unsigned short* mid, int inter, int count) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= inter * count) return;
+    int expert = idx / inter;
+    int i = idx % inter;
+    const unsigned short* gu = gate_up + (unsigned long long)expert * 2 * inter;
+    float g = bf16_to_f32(gu[i]);
+    float u = bf16_to_f32(gu[inter + i]);
+    float silu = g / (1.0f + expf(-g));
+    mid[idx] = f32_to_bf16(bf16_to_f32(f32_to_bf16(silu)) * u);
+}
+
+// Preserva o arredondamento BF16 após cada soma, na ordem dos descritores.
+extern "C" __global__ void moe_group_reduce(
+    const unsigned short* shared_out, const unsigned short* shared_gate,
+    const unsigned short* expert_out, const float* weights,
+    const MoeExpertViews* selection, unsigned short* output, const float* gate_lut,
+    int hidden, int count) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= hidden) return;
+    float gate = gate_lut[shared_gate[0]];
+    unsigned short acc = f32_to_bf16(gate * bf16_to_f32(shared_out[i]));
+    for (int k = 0; k < count; ++k) {
+        float w = weights[selection[k].rank];
+        acc = f32_to_bf16(bf16_to_f32(acc) + w * bf16_to_f32(expert_out[(unsigned long long)k * hidden + i]));
+    }
+    output[i] = acc;
 }

@@ -1,0 +1,20 @@
+{
+  "model": "Qwen4-35B-A3B",
+  "precision": "BF16 lossless",
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "prompt_tokens": 10,
+  "generated_tokens": 32,
+  "expert_cache_slots": 1050,
+  "spec_k": 0,
+  "decode_median_tok_s": 8.795000000000002,
+  "runs": [
+    {
+      "decode_tok_s": 8.63,
+      "log": "[wmap-qwen4] prompt=10 tok | gerados=32 tok | TTFT=2691.29 ms | decode=8.63 tok/s | mtp=0/0 | MoE cache=7777/11558 (67.3% hit, ram_hits=1138, cold=4774ms, dma=28ms)"
+    },
+    {
+      "decode_tok_s": 8.96,
+      "log": "[wmap-qwen4] prompt=10 tok | gerados=32 tok | TTFT=2649.34 ms | decode=8.96 tok/s | mtp=0/0 | MoE cache=7777/11558 (67.3% hit, ram_hits=1138, cold=4606ms, dma=27ms)"
+    }
+  ]
+}

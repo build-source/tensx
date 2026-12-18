@@ -1,0 +1,140 @@
+   Compiling wmap-format v2.5.0 (<workspace>/engine/crates/wmap-format)
+   Compiling wmap-cuda v2.5.0 (<workspace>/engine/crates/wmap-cuda)
+   Compiling wmap-model v2.5.0 (<workspace>/engine/crates/wmap-model)
+   Compiling wmap-cli v2.5.0 (<workspace>/engine/crates/wmap-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.36s
+     Running unittests src/main.rs (engine/target/debug/build/wmap-cli/d817e9f63e822f26/out/wmap-d817e9f63e822f26)
+
+running 76 tests
+test agent_cli::tests::test_resolve_target_model_priority ... ok
+test agent_runtime::tests::test_strip_tool_call_blocks_and_decision_normalization ... ok
+test agent_tools::tests::test_is_private_or_loopback_url ... ok
+test agent_tools::tests::test_extract_urls_from_text_trims_punctuation ... ok
+test agent_cli::tests::test_sse_reassembles_chunked_and_unindexed_tool_calls ... ok
+test agent_tools::tests::test_approval_modes_and_dangerous_command_detection ... ok
+test agent_runtime::tests::test_mcp_crud_upsert_list_toggle_delete_atomic ... ok
+test agent_runtime::tests::test_poll_events_and_stop_run_state ... ok
+test agent_runtime::tests::test_mcp_import_both_formats_and_merge ... ok
+test agent_runtime::tests::test_artifacts_save_list_read_diff_and_delete ... ok
+test agent_runtime::tests::test_mcp_templates_has_all_curated_entries ... ok
+test agent_tools::tests::test_mcp_discover_and_resolve_tool_name ... ok
+test agent_cli::tests::test_continue_config_write_backup_and_idempotency ... ok
+test agent_runtime::tests::test_agent_event_serialization_all_new_variants ... ok
+test agent_cli::tests::test_compaction_message_builder_and_replacement ... ok
+test agent_runtime::tests::test_answer_question_and_artifact_feedback_channels ... ok
+test agent_tools::tests::test_parse_duckduckgo_html_results_unwraps_uddg_and_entities ... ok
+test agent_tools::tests::test_parse_bing_rss_results_cdata_and_pubdate ... ok
+test browser_ctrl::tests::test_build_and_parse_cdp_json_rpc_messages ... ok
+test agent_tools::tests::test_sequential_thinking_steps_revisions_and_branches ... ok
+test browser_ctrl::tests::test_browser_tool_schemas_complete ... ok
+test browser_ctrl::tests::test_normalize_url_and_locator_expr ... ok
+test browser_ctrl::tests::test_parse_ws_url ... ok
+test agent_runtime::tests::test_mcp_live_test_reports_failure_for_missing_binary ... ok
+test browser_ctrl::tests::test_select_page_target_fallback_and_empty ... ok
+test browser_ctrl::tests::test_select_page_target_prefers_normal_page ... ok
+test browser_ctrl::tests::test_read_http_response_content_length_and_chunked ... ok
+test hub::tests::test_sanitize_model_name_blocks_traversal ... ok
+test remote_access::tests::test_token_and_cookie_helpers ... ok
+test hub::tests::test_safe_delete_only_allows_wmap_inside_models_dir ... ok
+test server::tests::test_format_chat_prompt_qwen4_tool_history ... ok
+test server::tests::test_parse_qwen4_xml_preserves_indentation_and_string_schema ... ok
+test server::tests::test_trim_stop_sequences_earliest_match ... ok
+test server::tests::test_streamable_content_before_tool_call_holdback ... ok
+test server::tests::test_partial_stop_suffix_holdback ... ok
+test server::tests::test_utf8_emoji_split_stream_never_panics ... ok
+test remote_access::tests::test_qr_svg_generation_valid_structure ... ok
+test updater::tests::test_semver_comparison ... ok
+test context_cache::tests::test_infer_auto_compaction_focus_code_and_general ... ok
+test browser_ctrl::tests::test_dispatch_frame_screenshot_and_input_on_mock_cdp ... ok
+test studio_features::tests::test_rules_crud_and_prompt_building ... ok
+test workspace_ops::tests::test_explorer_blocks_parent_traversal_and_reads_file ... ok
+test agent_runtime::tests::test_compact_and_select_agent_tool_schemas_lazy_mcp_discovery ... ok
+test studio_features::tests::test_schedules_crud_and_due_calculation ... ok
+test studio_features::tests::test_skills_md_discovery_priority_save_and_delete ... ok
+test studio_features::tests::test_search_and_read_workspace_files ... ok
+test studio_features::tests::test_cron_parser_validation_and_next_timestamp ... ok
+test studio_ui::tests::test_studio_ui_modular_assembly_integrity ... ok
+test context_cache::tests::test_compaction_cache_sha256_hit_and_token_savings ... ok
+test context_cache::tests::test_fts5_bm25_recall_portuguese_diacritics ... ok
+test context_cache::tests::test_auto_extract_and_index_and_like_fallback ... ok
+test storage::tests::test_export_markdown_and_json ... ok
+test context_cache::tests::test_deduplication_and_pinned_protection_on_clear_unpinned ... ok
+test context_cache::tests::test_recall_token_budget_enforcement ... ok
+test storage::tests::test_fts5_search_ptbr_accents_punctuation_and_delete_cleanup ... ok
+test workspace_ops::tests::test_workspaces_crud ... ok
+test agent_tools::tests::test_extract_uploaded_document_text_plain_pdf_and_read_file_pdf ... ok
+test studio_features::tests::test_project_rules_auto_discovery_and_prompt ... ok
+test workspace_ops::tests::test_search_workspace_content_grep ... ok
+test studio_features::tests::test_customization_bundle_export_and_import ... ok
+test agent_tools::tests::test_parallel_search_code_and_list_dir_respect_gitignore_and_order ... ok
+test workspace_ops::tests::test_search_workspace_files_respects_gitignore_and_skips_heavy_dirs ... ok
+test workspace_ops::tests::test_browse_directories_and_mkdir ... ok
+test storage::tests::test_sqlite_conversation_and_image_roundtrip ... ok
+test storage::tests::test_metadata_pin_star_tags_folder_ordering_and_upsert_preservation ... ok
+test storage::tests::test_schema_migration_idempotent_and_fts_backfill ... ok
+test studio_features::tests::test_collect_workspace_git_diff_non_git_and_git ... ok
+test studio_features::tests::test_workflows_crud_and_shell_execution ... ok
+test workspace_ops::tests::test_pty_manager_create_write_resize_and_kill ... ok
+test studio_features::tests::test_hooks_crud_matching_and_blocking ... ok
+test workspace_ops::tests::test_parse_unified_diff_hunks_and_git_review ... ok
+test browser_ctrl::tests::test_mock_cdp_websocket_roundtrip_and_large_payload ... ok
+test workspace_ops::tests::test_bg_task_manager_runs_and_captures_output ... ok
+test workspace_ops::tests::test_write_workspace_file_checkpoint_and_traversal_guard ... ok
+test studio_features::tests::test_checkpoints_capture_restore_and_delete ... ok
+test agent_tools::tests::test_builtin_filesystem_and_shell_workflow ... ok
+
+test result: ok. 76 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running unittests src/lib.rs (engine/target/debug/build/wmap-cuda/337b3c0951d95c3e/out/wmap_cuda-337b3c0951d95c3e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/moe_group.rs (engine/target/debug/build/wmap-cuda/fbbcaf60074eac2a/out/moe_group-fbbcaf60074eac2a)
+
+running 5 tests
+test async_readback_to_pinned_offsets ... ignored, requer GPU CUDA, NVRTC e cuBLAS
+test async_upload_owns_its_host_staging ... ignored, requer GPU CUDA, NVRTC e cuBLAS
+test delta_rule_is_repeatable ... ignored, requer GPU CUDA, NVRTC e cuBLAS
+test grouped_matches_sequential_and_graph ... ignored, requer GPU CUDA, NVRTC e cuBLAS
+test router_topk_matches_sorted_logits ... ignored, requer GPU CUDA, NVRTC e cuBLAS
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (engine/target/debug/build/wmap-format/79f74d8dd529c2a5/out/wmap_format-79f74d8dd529c2a5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (engine/target/debug/build/wmap-model/65373beda37fe95b/out/wmap_model-65373beda37fe95b)
+
+running 7 tests
+test qwen4::tests::test_ngram_hash_respects_eos_boundary ... ok
+test qwen4_vision::tests::test_smart_resize_multiples_of_32 ... ok
+test qwen4_vision::tests::test_mrope_positions_3d_layout ... ok
+test qwen4_vision::tests::test_axial_2d_rope_dimensions_and_symmetry ... ok
+test sampling::tests::test_greedy_and_presence_penalty ... ok
+test sampling::tests::test_top_k_top_p_sampling_valid_token ... ok
+test qwen4::slot_lru_index_tests::indexed_selection_matches_scan_with_partitions_and_ties ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+   Doc-tests wmap_cuda
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests wmap_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests wmap_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,4 @@
+WMap 2.5.0 — verificação integral
+eeb8e69671ed01970511423e06f8126a550ab11555805dcf2c466eea1062ce65  engine/target/release/wmap
+79c5a814c74e00d0c6ba467dee34eca5f877391b16f004fd53b311a2f3f34e26  data/artifacts/qwen4-35b-a3b-wmap/model.wmap.json
+VERIFICAÇÃO SHA-256 OK: 33 shard(s), 108381.96 MiB validados bit a bit em 160.45s (0.66 GiB/s)

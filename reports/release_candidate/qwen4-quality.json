@@ -1,0 +1,34 @@
+{
+  "status": "completed",
+  "tokens": 16,
+  "cpu_moe": 38,
+  "samples": [
+    {
+      "prompt": "A capital do Brasil é",
+      "wmap": " um dos destinos mais procurados por quem deseja conhecer a história e a cultura do",
+      "llama_cpp": " um dos destinos mais procurados por quem deseja conhecer a história e a cultura do",
+      "identical": true
+    },
+    {
+      "prompt": "Se uma caixa tem 12 maçãs e retiro 5, restam",
+      "wmap": " 7 maçãs. Se eu adicionar 3 maçãs, quantas maç",
+      "llama_cpp": " 7 maçãs. Se eu adicionar 3 maçãs, quantas maç",
+      "identical": true
+    },
+    {
+      "prompt": "The Python function len([1, 2, 3]) returns",
+      "wmap": " the value of 3.\n\nYes, that is correct.\n\nIn Python",
+      "llama_cpp": " the value of 3.\n\nYes, that is correct.\n\nThe Python",
+      "identical": false
+    },
+    {
+      "prompt": "Explique em uma frase por que o céu parece azul.",
+      "wmap": "\n\nO céu parece azul devido à dispersão da luz solar pelas molécul",
+      "llama_cpp": "\n\nO céu parece azul devido à dispersão da luz solar pelas molécul",
+      "identical": true
+    }
+  ],
+  "binary_sha256": "eeb8e69671ed01970511423e06f8126a550ab11555805dcf2c466eea1062ce65",
+  "manifest_sha256": "79c5a814c74e00d0c6ba467dee34eca5f877391b16f004fd53b311a2f3f34e26",
+  "identical": 3
+}

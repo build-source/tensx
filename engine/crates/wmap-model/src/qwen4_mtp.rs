@@ -856,6 +856,13 @@ impl Qwen4WmapModel {
             ];
             unsafe { self.eng.launch(self.eng.k_moe_router_topk, t as u32, 256, &mut params)? };
         }
+        // Na geração de um token, o caminho agrupado mantém pesos e gate na GPU.
+        if t == 1 {
+            if let Some(ws) = &self.moe_decode {
+                return self.run_grouped_moe(expert_layer_idx, exp_cache, &mut ws.lock().unwrap());
+            }
+        }
+        let router_started = exp_cache.router_profile.then(Instant::now);
         unsafe {
             self.eng.download_dtoh_async(moe_ws.router_pinned.ptr, self.sc.top_idx.ptr, t * top_k * 4)?;
             self.eng.download_dtoh_async(
@@ -870,6 +877,7 @@ impl Qwen4WmapModel {
             )?;
         }
         self.eng.sync()?;
+        exp_cache.record_router_wait(router_started);
 
         {
             let sh_gates = moe_ws.sh_gates_slice(t);
@@ -1039,22 +1047,34 @@ impl Qwen4WmapModel {
             Vec::new()
         };
 
-        // 3. Fase B: executa imediatamente todos os HITS na VRAM enquanto o `dma_stream` já transfere a Fase A!
-        for &(gu, dn, eid) in &moe_ws.hit_groups {
-            run_expert_group(gu, dn, &moe_ws.groups[eid])?;
-        }
-
-        // 4. Fase C: executa os misses da Fase A aguardando apenas o evento individual de cada DMA
-        for ((gu, dn, ev_idx), &eid) in first_lru_views.into_iter().zip(moe_ws.lru_miss_eids[..first_lru_n].iter()) {
-            self.eng.compute_wait_dma(ev_idx)?;
-            run_expert_group(gu, dn, &moe_ws.groups[eid])?;
-        }
-        for ((gu, dn, ev_idx), &eid) in first_bypass_views
-            .into_iter()
-            .zip(moe_ws.bypass_miss_eids[..first_bypass_n].iter())
-        {
-            self.eng.compute_wait_dma(ev_idx)?;
-            run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+        // Em um token, a ordem das somas BF16 deve independer dos hits no cache.
+        // Os misses já estão no stream DMA. Aguarde cada um na ordem dos IDs.
+        if t == 1 && first_lru_n == moe_ws.lru_miss_eids.len() {
+            for &eid in &moe_ws.active_eids {
+                if let Some(&(gu, dn, _)) = moe_ws.hit_groups.iter().find(|&&(_, _, id)| id == eid) {
+                    run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+                } else if let Some(i) = moe_ws.lru_miss_eids.iter().position(|&id| id == eid) {
+                    let (gu, dn, event) = first_lru_views[i];
+                    self.eng.compute_wait_dma(event)?;
+                    run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+                }
+            }
+        } else {
+            // Em lotes, sobrepõe os hits à transferência dos misses.
+            for &(gu, dn, eid) in &moe_ws.hit_groups {
+                run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+            }
+            for ((gu, dn, ev_idx), &eid) in first_lru_views.into_iter().zip(moe_ws.lru_miss_eids[..first_lru_n].iter()) {
+                self.eng.compute_wait_dma(ev_idx)?;
+                run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+            }
+            for ((gu, dn, ev_idx), &eid) in first_bypass_views
+                .into_iter()
+                .zip(moe_ws.bypass_miss_eids[..first_bypass_n].iter())
+            {
+                self.eng.compute_wait_dma(ev_idx)?;
+                run_expert_group(gu, dn, &moe_ws.groups[eid])?;
+            }
         }
 
         // 5. Fase D: fatias restantes de `lru_miss_eids` (em blocos seguros <= MAX_DMA_STAGING_SLOTS)
@@ -1759,6 +1779,7 @@ impl Qwen4WmapModel {
         if prompt_ids.is_empty() {
             bail!("Prompt vazio");
         }
+        let router_profile = self.router_profile_snapshot();
         let is_cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
         let eos = self.cfg.eos_ids();
         let max_seq = self.state.lock().unwrap().max_seq;
@@ -1893,6 +1914,7 @@ impl Qwen4WmapModel {
         let mut p_off = start_pos;
         while p_off < prompt_ids.len() {
             if is_cancelled() {
+                self.report_router_profile(router_profile);
                 return Ok(GenerationResult {
                     generated_ids: Vec::new(),
                     prefill_seconds: t_pre.elapsed().as_secs_f64(),
@@ -1903,6 +1925,10 @@ impl Qwen4WmapModel {
                 });
             }
             let mut take = (prompt_ids.len() - p_off).min(MAX_BATCH);
+            // Permite verificar a pré-carga token a token durante o diagnóstico.
+            if std::env::var("WMAP_QWEN4_SERIAL_PREFILL").as_deref() == Ok("1") {
+                take = 1;
+            }
             if let Some(sys_ckpt) = sys_ckpt_len {
                 if sys_ckpt > p_off && sys_ckpt < p_off + take {
                     take = sys_ckpt - p_off;
@@ -2028,6 +2054,7 @@ impl Qwen4WmapModel {
         let prefill_seconds = t_pre.elapsed().as_secs_f64();
 
         if is_cancelled() {
+            self.report_router_profile(router_profile);
             return Ok(GenerationResult {
                 generated_ids: Vec::new(),
                 prefill_seconds,
@@ -2044,6 +2071,7 @@ impl Qwen4WmapModel {
         history.push(next_tok);
         let keep_going = on_token(next_tok);
         if !keep_going || (stop_on_eos && eos.contains(&next_tok)) {
+            self.report_router_profile(router_profile);
             return Ok(GenerationResult {
                 generated_ids: generated,
                 prefill_seconds,
@@ -2189,6 +2217,7 @@ impl Qwen4WmapModel {
             }
         }
         let decode_seconds = t_dec.elapsed().as_secs_f64();
+        self.report_router_profile(router_profile);
         Ok(GenerationResult {
             generated_ids: generated,
             prefill_seconds,

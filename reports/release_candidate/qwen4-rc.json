@@ -1,0 +1,50 @@
+{
+  "status": "passed",
+  "bundle": "data/artifacts/qwen4-35b-a3b-wmap",
+  "integrity": "passed",
+  "checks": {
+    "bundle_integrity": true,
+    "health_model": true,
+    "auth_required": true,
+    "studio_disabled": true,
+    "models_endpoint": true,
+    "output_budget_bounded": true,
+    "local_image_path_rejected": true,
+    "openai_local_image_path_rejected": true,
+    "generate_0_response": true,
+    "generate_0_deterministic": true,
+    "generate_1_response": true,
+    "generate_1_deterministic": true,
+    "generate_2_response": true,
+    "generate_2_deterministic": true,
+    "stream_matches": true,
+    "concurrent_requests": true,
+    "openai_chat": true
+  },
+  "generation": [
+    {
+      "prompt_index": 0,
+      "response_sha256": "5c51494ebe4ad1d55c36fd4d637650d271ef9fba2d58a4bd47f753dfd9dc0ba5",
+      "median_decode_tok_s": 24.66413314114117
+    },
+    {
+      "prompt_index": 1,
+      "response_sha256": "b317af21cb5dfa2657bfe9f0ee6f8fad7c6c9286a58ffa1ae185287c8434e2fc",
+      "median_decode_tok_s": 25.59141453881147
+    },
+    {
+      "prompt_index": 2,
+      "response_sha256": "5c2d179e61f698dbb904ac2a756c6d907e332316773935f9d87d6cbe62265cce",
+      "median_decode_tok_s": 23.516559430477812
+    }
+  ],
+  "prewarm": true,
+  "max_seq": 2048,
+  "expert_cache": 1050,
+  "spec_k": 0,
+  "binary_sha256": "eeb8e69671ed01970511423e06f8126a550ab11555805dcf2c466eea1062ce65",
+  "manifest_sha256": "79c5a814c74e00d0c6ba467dee34eca5f877391b16f004fd53b311a2f3f34e26",
+  "integrity_seconds": 139.97940380798536,
+  "startup_seconds": 22.056505352986278,
+  "gpu": "NVIDIA GeForce RTX 4070"
+}
