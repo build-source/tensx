@@ -2693,7 +2693,9 @@ mod tests {
         let tmp = std::env::temp_dir();
         let started = mgr.start_task("echo WMAP_BG_OK", &tmp).expect("start");
         let id = started["id"].as_str().unwrap().to_string();
-        for _ in 0..200 {
+        // O PowerShell pode levar vários segundos para iniciar em runners Windows.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
             let logs = mgr.get_logs(&id, 0).unwrap();
             if logs["status"] == "exited" {
@@ -2705,11 +2707,15 @@ mod tests {
                     .filter_map(|l| l["text"].as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                assert!(joined.contains("WMAP_BG_OK"));
-                return;
+                // A leitura de stdout ocorre em uma thread independente.
+                if joined.contains("WMAP_BG_OK") {
+                    return;
+                }
             }
         }
-        panic!("bg task did not finish in time");
+        let logs = mgr.get_logs(&id, 0);
+        mgr.kill_task(&id);
+        panic!("bg task did not finish or capture output in time: {:?}", logs);
     }
 
     #[test]
