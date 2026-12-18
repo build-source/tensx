@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use wmap_format::Wxe1Parts;
 
 pub type CuResult = c_int;
@@ -331,8 +331,23 @@ fn compile_cu_to_ptx(src: &str, cc_major: i32, cc_minor: i32) -> Result<Vec<u8>>
     }
 }
 
+struct UploadSlot {
+    buffer: PinnedBuf,
+    done: CuEvent,
+}
+
+// O slot só é reutilizado sob o mutex e após a conclusão do evento CUDA.
+unsafe impl Send for UploadSlot {}
+
+#[derive(Default)]
+struct UploadStaging {
+    slots: Vec<UploadSlot>,
+    cursor: usize,
+}
+
 pub struct CudaEngine {
     pub api: Arc<DriverApi>,
+    upload_staging: Mutex<UploadStaging>,
     cublas: CublasApi,
     cublas_handle: CublasHandle,
     ctx: CuContext,
@@ -375,6 +390,11 @@ pub struct CudaEngine {
     pub k_qsa_qk_norm_mrope_kv: CuFunction,
     pub k_qsa_attn_gated: CuFunction,
     pub k_moe_router_topk: CuFunction,
+    pub k_moe_set_selection: CuFunction,
+    pub k_moe_select_resident: CuFunction,
+    pub k_moe_group_w16: CuFunction,
+    pub k_moe_group_swiglu: CuFunction,
+    pub k_moe_group_reduce: CuFunction,
     pub k_moe_gate_up_swiglu: CuFunction,
     pub k_weighted_add: CuFunction,
     pub k_qsa_attn_sparse_gated: CuFunction,
@@ -490,6 +510,11 @@ impl CudaEngine {
                 k_qsa_qk_norm_mrope_kv: get_fn("qsa_qk_norm_mrope_kv_bf16")?,
                 k_qsa_attn_gated: get_fn("qsa_attn_gated_bf16")?,
                 k_moe_router_topk: get_fn("moe_router_topk_bf16")?,
+                k_moe_set_selection: get_fn("moe_set_selection")?,
+                k_moe_select_resident: get_fn("moe_select_resident")?,
+                k_moe_group_w16: get_fn("moe_group_w16")?,
+                k_moe_group_swiglu: get_fn("moe_group_swiglu")?,
+                k_moe_group_reduce: get_fn("moe_group_reduce")?,
                 k_moe_gate_up_swiglu: get_fn("moe_gate_up_swiglu_bf16")?,
                 k_weighted_add: get_fn("weighted_add_bf16")?,
                 k_qsa_attn_sparse_gated: get_fn("qsa_attn_sparse_gated_bf16")?,
@@ -512,6 +537,7 @@ impl CudaEngine {
                 dma_stream,
                 ev_comp_done,
                 ev_dma_slots,
+                upload_staging: Mutex::new(UploadStaging::default()),
             }))
         }
     }
@@ -569,18 +595,45 @@ impl CudaEngine {
         self.upload_bytes(byte_slice)
     }
 
-    pub fn upload_i32_async(&self, dst: &DeviceBuf, data: &[i32]) -> Result<()> {
-        unsafe {
-            check_cu(
-                (self.api.cu_memcpy_htod_async)(
-                    dst.ptr,
-                    data.as_ptr() as *const c_void,
-                    data.len() * 4,
-                    self.stream,
-                ),
-                "cuMemcpyHtoDAsync",
-            )
+    // A origem de cuMemcpyHtoDAsync precisa permanecer válida até o fim da cópia.
+    // O chamador pode liberar seu slice imediatamente após este método retornar.
+    fn upload_staged(&self, dst: &DeviceBuf, data: &[u8]) -> Result<()> {
+        if data.is_empty() { return Ok(()); }
+        if data.len() > dst.bytes { bail!("Upload excede o buffer de destino"); }
+        const MAX_SLOTS: usize = 64;
+        let mut staging = self.upload_staging.lock().unwrap();
+        let idx = staging.cursor % MAX_SLOTS;
+        if idx == staging.slots.len() {
+            let buffer = self.alloc_pinned(data.len())?;
+            let mut done = ptr::null_mut();
+            unsafe { check_cu((self.api.cu_event_create)(&mut done, 2), "cuEventCreate(upload)")?; }
+            staging.slots.push(UploadSlot { buffer, done });
+        } else {
+            let slot = &mut staging.slots[idx];
+            unsafe { check_cu((self.api.cu_event_synchronize)(slot.done), "cuEventSynchronize(upload)")?; }
+            if slot.buffer.bytes < data.len() {
+                slot.buffer = self.alloc_pinned(data.len())?;
+            }
         }
+        let slot = &mut staging.slots[idx];
+        slot.buffer.as_mut_slice()[..data.len()].copy_from_slice(data);
+        unsafe {
+            check_cu((self.api.cu_memcpy_htod_async)(dst.ptr, slot.buffer.ptr as *const c_void,
+                data.len(), self.stream), "cuMemcpyHtoDAsync(staged)")?;
+            let recorded = (self.api.cu_event_record)(slot.done, self.stream);
+            if recorded != 0 {
+                // Não permita reutilizar o slot enquanto uma cópia estiver pendente.
+                let _ = (self.api.cu_stream_synchronize)(self.stream);
+                check_cu(recorded, "cuEventRecord(upload)")?;
+            }
+        }
+        staging.cursor = (idx + 1) % MAX_SLOTS;
+        Ok(())
+    }
+
+    pub fn upload_i32_async(&self, dst: &DeviceBuf, data: &[i32]) -> Result<()> {
+        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4) };
+        self.upload_staged(dst, bytes)
     }
 
     pub fn download_i32(&self, src: &DeviceBuf, count: usize) -> Result<Vec<i32>> {
@@ -686,20 +739,8 @@ impl CudaEngine {
     }
 
     pub fn upload_u16_async(&self, dst: &DeviceBuf, data: &[u16]) -> Result<()> {
-        if data.is_empty() {
-            return Ok(());
-        }
-        unsafe {
-            check_cu(
-                (self.api.cu_memcpy_htod_async)(
-                    dst.ptr,
-                    data.as_ptr() as *const c_void,
-                    data.len() * 2,
-                    self.stream,
-                ),
-                "cuMemcpyHtoDAsync(u16)",
-            )
-        }
+        let bytes = unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2) };
+        self.upload_staged(dst, bytes)
     }
 
     pub fn upload_f32(&self, data: &[f32]) -> Result<DeviceBuf> {
@@ -897,6 +938,13 @@ impl CudaEngine {
 impl Drop for CudaEngine {
     fn drop(&mut self) {
         unsafe {
+            // Libera as origens pinned antes de destruir o contexto.
+            let _ = (self.api.cu_stream_synchronize)(self.stream);
+            let staging = self.upload_staging.get_mut().unwrap();
+            for slot in staging.slots.drain(..) {
+                let _ = (self.api.cu_event_destroy)(slot.done);
+                drop(slot.buffer);
+            }
             let _ = (self.cublas.destroy)(self.cublas_handle);
             let _ = (self.api.cu_module_unload)(self.module);
             let _ = (self.api.cu_event_destroy)(self.ev_comp_done);
@@ -969,6 +1017,93 @@ pub struct Wxe1GpuView {
     pub escapes: CuDevicePtr,
     pub table: CuDevicePtr,
     pub offsets: CuDevicePtr,
+}
+
+/// Descritores WXE1 usados pelo despacho agrupado MoE. Layout compartilhado com CUDA.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MoeExpertViews {
+    pub gate_up: [CuDevicePtr; 5],
+    pub down: [CuDevicePtr; 5],
+    pub rank: u64,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MoeSelection {
+    pub entries: [MoeExpertViews; 8],
+}
+
+impl MoeExpertViews {
+    pub fn new(gu: Wxe1GpuView, dn: Wxe1GpuView, rank: usize) -> Self {
+        fn ptrs(v: Wxe1GpuView) -> [CuDevicePtr; 5] {
+            [v.common, v.codes, v.escapes, v.table, v.offsets]
+        }
+        Self { gate_up: ptrs(gu), down: ptrs(dn), rank: rank as u64 }
+    }
+}
+
+impl CudaEngine {
+    pub fn set_moe_selection(&self, dst: &DeviceBuf, selection: &MoeSelection, count: usize) -> Result<()> {
+        let mut d = dst.ptr;
+        let mut v = *selection;
+        let mut n = count as i32;
+        let mut params = [
+            &mut d as *mut _ as *mut c_void,
+            &mut v as *mut _ as *mut c_void,
+            &mut n as *mut _ as *mut c_void,
+        ];
+        unsafe { self.launch(self.k_moe_set_selection, 1, 32, &mut params) }
+    }
+
+    pub fn select_resident_moe(&self, table: CuDevicePtr, indices: CuDevicePtr, dst: &DeviceBuf, count: usize, experts: usize) -> Result<()> {
+        let (mut t, mut i, mut d) = (table, indices, dst.ptr);
+        let (mut n, mut e) = (count as i32, experts as i32);
+        let mut params = [
+            &mut t as *mut _ as *mut c_void, &mut i as *mut _ as *mut c_void,
+            &mut d as *mut _ as *mut c_void, &mut n as *mut _ as *mut c_void,
+            &mut e as *mut _ as *mut c_void,
+        ];
+        unsafe { self.launch(self.k_moe_select_resident, 1, 32, &mut params) }
+    }
+
+    pub fn moe_group_projection(&self, selection: CuDevicePtr, input: CuDevicePtr, output: CuDevicePtr,
+        rows: usize, cols: usize, count: usize, down: bool) -> Result<()> {
+        let (mut s, mut x, mut y) = (selection, input, output);
+        let blocks = (rows + 7) / 8;
+        let (mut r, mut c, mut b, mut n, mut d) = (rows as i32, cols as i32, blocks as i32, count as i32, down as i32);
+        let mut params = [
+            &mut s as *mut _ as *mut c_void, &mut x as *mut _ as *mut c_void,
+            &mut y as *mut _ as *mut c_void, &mut r as *mut _ as *mut c_void,
+            &mut c as *mut _ as *mut c_void, &mut b as *mut _ as *mut c_void,
+            &mut n as *mut _ as *mut c_void, &mut d as *mut _ as *mut c_void,
+        ];
+        unsafe { self.launch(self.k_moe_group_w16, (blocks * count) as u32, 128, &mut params) }
+    }
+
+    pub fn moe_group_swiglu(&self, gu: CuDevicePtr, mid: CuDevicePtr, inter: usize, count: usize) -> Result<()> {
+        let (mut g, mut m) = (gu, mid);
+        let (mut i, mut n) = (inter as i32, count as i32);
+        let mut params = [
+            &mut g as *mut _ as *mut c_void, &mut m as *mut _ as *mut c_void,
+            &mut i as *mut _ as *mut c_void, &mut n as *mut _ as *mut c_void,
+        ];
+        unsafe { self.launch(self.k_moe_group_swiglu, ((inter * count + 255) / 256) as u32, 256, &mut params) }
+    }
+
+    pub fn moe_group_reduce(&self, shared: CuDevicePtr, gate: CuDevicePtr, outputs: CuDevicePtr,
+        weights: CuDevicePtr, selection: CuDevicePtr, output: CuDevicePtr, gate_lut: CuDevicePtr,
+        hidden: usize, count: usize) -> Result<()> {
+        let (mut s, mut g, mut o, mut w, mut v, mut y, mut lut) = (shared, gate, outputs, weights, selection, output, gate_lut);
+        let (mut h, mut n) = (hidden as i32, count as i32);
+        let mut params = [
+            &mut s as *mut _ as *mut c_void, &mut g as *mut _ as *mut c_void,
+            &mut o as *mut _ as *mut c_void, &mut w as *mut _ as *mut c_void,
+            &mut v as *mut _ as *mut c_void, &mut y as *mut _ as *mut c_void,
+            &mut lut as *mut _ as *mut c_void, &mut h as *mut _ as *mut c_void, &mut n as *mut _ as *mut c_void,
+        ];
+        unsafe { self.launch(self.k_moe_group_reduce, ((hidden + 255) / 256) as u32, 256, &mut params) }
+    }
 }
 
 impl Wxe1GpuView {

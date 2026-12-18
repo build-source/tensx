@@ -35,7 +35,8 @@ jobs:
         run: |
           mkdir -p release-stage/wmap-linux-x86_64
           install -m 0755 engine/target/release/wmap release-stage/wmap-linux-x86_64/wmap
-          install -m 0644 docs/GUIA_DE_USO.md LICENSE release-stage/wmap-linux-x86_64/
+          install -m 0755 scripts/run_inference_production.sh release-stage/wmap-linux-x86_64/wmap-inference
+          install -m 0644 docs/GUIA_DE_USO.md docs/RELEASE_CANDIDATE.md LICENSE release-stage/wmap-linux-x86_64/
           tar -C release-stage -czf wmap-linux-x86_64.tar.gz wmap-linux-x86_64
           sha256sum wmap-linux-x86_64.tar.gz > wmap-linux-x86_64.sha256
       - name: Package Debian/Ubuntu installer (.deb with WMap Studio Desktop App)
@@ -51,12 +52,14 @@ jobs:
             "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps" \
             "${DEB_ROOT}/usr/share/doc/wmap"
           install -m 0755 engine/target/release/wmap "${DEB_ROOT}/usr/bin/wmap"
+          install -m 0755 scripts/run_inference_production.sh "${DEB_ROOT}/usr/bin/wmap-inference"
           install -m 0755 packaging/linux/wmap-studio "${DEB_ROOT}/usr/bin/wmap-studio"
           install -m 0644 packaging/linux/wmap-studio.desktop "${DEB_ROOT}/usr/share/applications/wmap-studio.desktop"
           install -m 0644 packaging/linux/wmap-studio.svg "${DEB_ROOT}/usr/share/icons/hicolor/scalable/apps/wmap-studio.svg"
           install -m 0644 packaging/icons/icon-192.png "${DEB_ROOT}/usr/share/icons/hicolor/192x192/apps/wmap-studio.png"
           install -m 0644 packaging/icons/icon-512.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/wmap-studio.png"
           install -m 0644 docs/GUIA_DE_USO.md "${DEB_ROOT}/usr/share/doc/wmap/GUIA_DE_USO.md"
+          install -m 0644 docs/RELEASE_CANDIDATE.md packaging/linux/wmap-inference.service packaging/linux/inference.env.example "${DEB_ROOT}/usr/share/doc/wmap/"
           install -m 0644 LICENSE "${DEB_ROOT}/usr/share/doc/wmap/copyright"
           INSTALLED_KB=$(du -sk "${DEB_ROOT}/usr" | awk '{print $1}')
           cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
@@ -164,14 +167,22 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - name: Locate release notes
+        id: notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          file="docs/RELEASE_NOTES_${version//./_}.md"
+          if [[ -f "$file" ]]; then echo "path=$file" >> "$GITHUB_OUTPUT"; fi
       - name: Publish assets to Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.path }}
           files: |
             artifacts/wmap_*_amd64.deb
             artifacts/wmap_*_amd64.deb.sha256

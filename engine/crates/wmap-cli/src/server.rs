@@ -76,7 +76,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/wmap-stu
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.4.2';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'wmap-studio-v2.5.0';
 const STATIC_ASSETS = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -144,6 +144,7 @@ pub struct ServerConfig {
     pub max_seq: usize,
     pub expert_cache: usize,
     pub prewarm: bool,
+    pub inference_only: bool,
     pub verify: bool,
     pub api_key: Option<String>,
     pub max_queue: usize,
@@ -1234,6 +1235,19 @@ fn encode_prompt_and_images(
     Ok((ids, all_embeds, img_grids))
 }
 
+// Inference clients may supply image bytes, but cannot read server-local paths.
+fn restrict_image_sources(cfg: &ServerConfig, mut sources: Vec<String>) -> Vec<String> {
+    if cfg.inference_only {
+        for source in &mut sources {
+            let trimmed = source.trim();
+            if !trimmed.starts_with("data:") {
+                *source = format!("data:;base64,{}", trimmed);
+            }
+        }
+    }
+    sources
+}
+
 fn check_context_limit(prompt_len: usize, max_seq: usize) -> std::result::Result<(), (StatusCode, String)> {
     if prompt_len >= max_seq {
         return Err((
@@ -1245,6 +1259,20 @@ fn check_context_limit(prompt_len: usize, max_seq: usize) -> std::result::Result
         ));
     }
     Ok(())
+}
+
+fn validate_output_budget(cfg: &ServerConfig, requested: usize) -> Option<Response> {
+    if cfg.inference_only && (requested == 0 || requested >= cfg.max_seq) {
+        return Some((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": {"message": "Limite de geração fora do contexto configurado"}})),
+        ).into_response());
+    }
+    None
+}
+
+fn default_output_budget(cfg: &ServerConfig, default: usize) -> usize {
+    if cfg.inference_only { default.min(cfg.max_seq.saturating_sub(1)) } else { default }
 }
 
 async fn add_cors(req: axum::http::Request<axum::body::Body>, next: Next) -> Response {
@@ -4967,7 +4995,8 @@ async fn api_generate(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
         Ok(g) => g,
         Err(resp) => return resp,
     };
-    let max_tokens = extract_num_predict(&req.options, 512);
+    let max_tokens = extract_num_predict(&req.options, default_output_budget(&state.cfg, 512));
+    if let Some(resp) = validate_output_budget(&state.cfg, max_tokens) { return resp; }
     let sampling = extract_sampling_ollama(&req.options);
     let stops = extract_stop_sequences(req.options.as_ref().and_then(|o| o.get("stop")));
     let spec_k = state.cfg.spec_k;
@@ -5238,8 +5267,11 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         Err(resp) => return resp,
     };
     let enable_thinking = req.think.unwrap_or(false);
-    let image_sources: Vec<String> = req.messages.iter().flat_map(|m| m.image_sources()).collect();
-    let max_tokens = extract_num_predict(&req.options, 2048);
+    let image_sources = restrict_image_sources(
+        &state.cfg, req.messages.iter().flat_map(|m| m.image_sources()).collect(),
+    );
+    let max_tokens = extract_num_predict(&req.options, default_output_budget(&state.cfg, 2048));
+    if let Some(resp) = validate_output_budget(&state.cfg, max_tokens) { return resp; }
     let sampling = extract_sampling_ollama(&req.options);
     let stops = extract_stop_sequences(req.options.as_ref().and_then(|o| o.get("stop")));
     let spec_k = state.cfg.spec_k;
@@ -5592,8 +5624,12 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
         .and_then(|v| v.get("type"))
         .and_then(|v| v.as_str())
         .is_some_and(|t| t == "json_object" || t == "json_schema");
-    let image_sources: Vec<String> = req.messages.iter().flat_map(|m| m.image_sources()).collect();
-    let max_tokens = req.max_completion_tokens.or(req.max_tokens).unwrap_or(2048);
+    let image_sources = restrict_image_sources(
+        &state.cfg, req.messages.iter().flat_map(|m| m.image_sources()).collect(),
+    );
+    let max_tokens = req.max_completion_tokens.or(req.max_tokens)
+        .unwrap_or_else(|| default_output_budget(&state.cfg, 2048));
+    if let Some(resp) = validate_output_budget(&state.cfg, max_tokens) { return resp; }
     let sampling = extract_sampling_openai(&req);
     let stops = extract_stop_sequences(req.stop.as_ref());
     let spec_k = state.cfg.spec_k;
@@ -6063,66 +6099,74 @@ pub async fn serve_http(
         shutdown_tx: shutdown_tx.clone(),
     });
 
-    // Scheduler de automações locais em background (verifica a cada 30s)
-    let sched_state = Arc::clone(&state);
-    tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-        interval.tick().await;
-        loop {
+    if !state.cfg.inference_only {
+        // Scheduler de automações locais em background (verifica a cada 30s)
+        let sched_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
             interval.tick().await;
-            let due = due_schedules();
-            for task in due {
-                eprintln!("[wmap-schedule] Disparando automação '{}' ({})", task.name, task.id);
-                let _ = spawn_scheduled_task_execution(Arc::clone(&sched_state), task);
+            loop {
+                interval.tick().await;
+                let due = due_schedules();
+                for task in due {
+                    eprintln!("[wmap-schedule] Disparando automação '{}' ({})", task.name, task.id);
+                    let _ = spawn_scheduled_task_execution(Arc::clone(&sched_state), task);
+                }
             }
-        }
-    });
+        });
+    }
 
-    let app = build_app_router(Arc::clone(&state));
+    let app = if state.cfg.inference_only {
+        build_inference_router(Arc::clone(&state))
+    } else {
+        build_app_router(Arc::clone(&state))
+    };
 
-    if state.remote.should_auto_enable() {
+    if !state.cfg.inference_only && state.remote.should_auto_enable() {
         let remote_router = build_app_router(Arc::clone(&state));
         if let Err(e) = state.remote.enable(None, remote_router).await {
             eprintln!("[wmap-remote] Aviso ao auto-ativar acesso remoto: {}", e);
         }
     }
 
-    // Pré-aquecimento automático do McpPool em background (2s após subir o servidor)
-    let mcp_warmup_state = Arc::clone(&state);
-    tokio::spawn(async move {
-        let mut srx = mcp_warmup_state.shutdown_tx.subscribe();
-        tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
-            _ = srx.changed() => {
-                if *srx.borrow() {
-                    return;
+    if !state.cfg.inference_only {
+        // Pré-aquecimento automático do McpPool em background (2s após subir o servidor)
+        let mcp_warmup_state = Arc::clone(&state);
+        tokio::spawn(async move {
+            let mut srx = mcp_warmup_state.shutdown_tx.subscribe();
+            tokio::select! {
+                _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                _ = srx.changed() => {
+                    if *srx.borrow() {
+                        return;
+                    }
                 }
             }
-        }
-        if *srx.borrow() {
-            return;
-        }
-        let pool = Arc::clone(&mcp_warmup_state.mcp_pool);
-        let _ = tokio::task::spawn_blocking(move || {
-            let Ok((cfg_path, servers)) = list_mcp_servers() else {
-                return;
-            };
-            let enabled_count = servers.iter().filter(|s| !s.disabled).count();
-            if enabled_count == 0 {
+            if *srx.borrow() {
                 return;
             }
-            if let Ok(mut guard) = pool.lock() {
-                let _ = guard.ensure_loaded(&cfg_path);
-                let st = guard.status_json();
-                let tools = st["tools_count"].as_u64().unwrap_or(0);
-                eprintln!(
-                    "[wmap-mcp] Pool pré-aquecido em background: {} servidor(es) ativo(s), {} ferramenta(s) prontas.",
-                    enabled_count, tools
-                );
-            }
-        })
-        .await;
-    });
+            let pool = Arc::clone(&mcp_warmup_state.mcp_pool);
+            let _ = tokio::task::spawn_blocking(move || {
+                let Ok((cfg_path, servers)) = list_mcp_servers() else {
+                    return;
+                };
+                let enabled_count = servers.iter().filter(|s| !s.disabled).count();
+                if enabled_count == 0 {
+                    return;
+                }
+                if let Ok(mut guard) = pool.lock() {
+                    let _ = guard.ensure_loaded(&cfg_path);
+                    let st = guard.status_json();
+                    let tools = st["tools_count"].as_u64().unwrap_or(0);
+                    eprintln!(
+                        "[wmap-mcp] Pool pré-aquecido em background: {} servidor(es) ativo(s), {} ferramenta(s) prontas.",
+                        enabled_count, tools
+                    );
+                }
+            })
+            .await;
+        });
+    }
 
     println!(
         "WMap Server v6 pronto em http://{} (modelos: [{}], spec_k={}, max_queue={}, auth={}, sqlite={}, /health, /metrics)",
@@ -6143,6 +6187,22 @@ pub async fn serve_http(
         m.shutdown();
     }
     Ok(())
+}
+
+fn build_inference_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/health", get(health_handler))
+        .route("/metrics", get(metrics_handler))
+        .route("/api/tags", get(api_tags))
+        .route("/api/ps", get(api_ps))
+        .route("/api/show", post(api_show))
+        .route("/api/generate", post(api_generate))
+        .route("/api/chat", post(api_chat))
+        .route("/v1/models", get(v1_models))
+        .route("/v1/chat/completions", post(v1_chat_completions))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
+        .layer(middleware::from_fn_with_state(Arc::clone(&state), auth_middleware))
+        .with_state(state)
 }
 
 fn build_app_router(state: Arc<AppState>) -> Router {

@@ -109,6 +109,12 @@ enum Command {
         no_graph: bool,
         #[arg(long, default_value_t = 0)]
         spec_k: usize,
+        /// Número de slots de especialistas no cache GPU do Qwen4.
+        #[arg(long, default_value_t = 1200)]
+        expert_cache: usize,
+        /// Prepara o cache de especialistas na RAM antes das medições do Qwen4.
+        #[arg(long)]
+        prewarm: bool,
         #[arg(long)]
         output: Option<PathBuf>,
     },
@@ -138,6 +144,9 @@ enum Command {
         /// Chave de API opcional (exige `Authorization: Bearer <chave>` ou `X-API-Key` em `/api/*` e `/v1/*`)
         #[arg(long)]
         api_key: Option<String>,
+        /// Expõe somente endpoints de inferência e desativa automações do Studio.
+        #[arg(long)]
+        inference_only: bool,
         /// Limite máximo de requisições simultâneas na fila antes de retornar HTTP 503
         #[arg(long, default_value_t = 8)]
         max_queue: usize,
@@ -235,6 +244,94 @@ fn percentile(mut xs: Vec<f64>, p: f64) -> f64 {
     xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
     let idx = ((p / 100.0) * (xs.len().saturating_sub(1) as f64)).round() as usize;
     xs[idx.min(xs.len() - 1)]
+}
+
+fn emit_bench_report(report: serde_json::Value, output: Option<PathBuf>) -> Result<()> {
+    let pretty = serde_json::to_string_pretty(&report)?;
+    println!("{}", pretty);
+    if let Some(path) = output {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, pretty + "\n")?;
+    }
+    Ok(())
+}
+
+fn bench_qwen4(
+    bundle: &std::path::Path,
+    length: usize,
+    tokens: usize,
+    warmups: usize,
+    repeats: usize,
+    verify: bool,
+    spec_k: usize,
+    expert_cache: usize,
+    prewarm: bool,
+) -> Result<serde_json::Value> {
+    let max_seq = length.checked_add(tokens).and_then(|n| n.checked_add(16))
+        .ok_or_else(|| anyhow!("Contexto excede o limite"))?;
+    let model = wmap_model::qwen4::Qwen4WmapModel::load(bundle, max_seq, expert_cache, verify)?;
+    let prep_start = std::time::Instant::now();
+    let prewarm_stats = if prewarm { Some(model.prewarm_ram()?) } else { None };
+    let preparation_seconds = prep_start.elapsed().as_secs_f64();
+    let (free, total) = model.eng.mem_info()?;
+    let rich = "A engenharia de compiladores para redes neurais busca explorar padrões estruturais dos pesos sem alterar a semântica numérica da inferência. Em GPUs modernas, o gargalo durante a decodificação unitária está na largura de banda entre DRAM e multiprocessadores. ";
+    let base = model.tokenizer.encode(rich, false).map_err(|e| anyhow!("{}", e))?.get_ids().to_vec();
+    if base.is_empty() { return Err(anyhow!("Tokenizer retornou prompt vazio")); }
+    let mut ids = Vec::with_capacity(length);
+    while ids.len() < length { ids.extend_from_slice(&base); }
+    ids.truncate(length);
+
+    for _ in 0..warmups {
+        model.generate_mtp_greedy(&ids, tokens, false, spec_k, |_| {})?;
+    }
+    let mut pre_ms = Vec::with_capacity(repeats);
+    let mut dec_s = Vec::with_capacity(repeats);
+    let mut lats = Vec::new();
+    let mut last_ids = Vec::new();
+    let mut first_ids: Option<Vec<u32>> = None;
+    let mut all_generated_match = true;
+    let mut proposed = 0usize;
+    let mut accepted = 0usize;
+    let mut generated_counts = Vec::with_capacity(repeats);
+    for _ in 0..repeats {
+        let r = model.generate_mtp_greedy(&ids, tokens, false, spec_k, |_| {})?;
+        pre_ms.push(r.prefill_seconds * 1000.0);
+        dec_s.push(r.decode_seconds);
+        lats.extend_from_slice(&r.token_latencies_ms);
+        proposed += r.spec_proposed;
+        accepted += r.spec_accepted;
+        generated_counts.push(r.generated_ids.len());
+        if let Some(first) = &first_ids {
+            all_generated_match &= *first == r.generated_ids;
+        } else {
+            first_ids = Some(r.generated_ids.clone());
+        }
+        last_ids = r.generated_ids;
+    }
+    let ttft = median(pre_ms);
+    let decode_seconds = median(dec_s);
+    let generated = generated_counts.iter().copied().min().unwrap_or(0);
+    let decode_tps = generated.saturating_sub(1) as f64 / decode_seconds.max(f64::MIN_POSITIVE);
+    let p95 = if lats.is_empty() { 0.0 } else { percentile(lats, 95.0) };
+    let (hits, misses, hit_rate, ram_hits, cold_ms, dma_ms) = model.expert_cache_stats();
+    Ok(json!({
+        "engine": "wmap-rust-cuda", "family": "qwen4_moe", "bundle": bundle.display().to_string(),
+        "gpu": model.eng.device_name, "cc": [model.eng.cc.0, model.eng.cc.1],
+        "spec_k": spec_k, "spec_accepted": accepted, "spec_proposed": proposed,
+        "load_seconds": model.load_seconds, "prewarm": prewarm, "preparation_seconds": preparation_seconds,
+        "prewarm_stats": prewarm_stats, "expert_cache_slots": expert_cache,
+        "dense_vram_bytes": model.dense_vram_bytes, "free_vram_bytes": free, "total_vram_bytes": total,
+        "length": length, "tokens": tokens, "generated_counts": generated_counts, "warmups": warmups, "repeats": repeats,
+        "generated_ids_match_across_repeats": all_generated_match,
+        "prefill_may_use_prefix_cache": true,
+        "ttft_median_ms": ttft, "prefill_tokens_per_second": length as f64 / (ttft / 1000.0),
+        "decode_tokens_per_second": decode_tps, "token_p95_ms": p95,
+        "cache_hits": hits, "cache_misses": misses, "cache_hit_rate": hit_rate,
+        "ram_hits": ram_hits, "cold_extract_ms": cold_ms, "dma_copy_ms": dma_ms,
+        "generated_ids_sample": &last_ids[..last_ids.len().min(32)]
+    }))
 }
 
 #[tokio::main]
@@ -506,8 +603,24 @@ async fn main() -> Result<()> {
             verify,
             no_graph,
             spec_k,
+            expert_cache,
+            prewarm,
             output,
         } => {
+            if length == 0 || tokens < 2 || repeats == 0 {
+                return Err(anyhow!("length e repeats devem ser positivos e tokens deve ser pelo menos 2"));
+            }
+            if wmap_model::detect_model_type(&bundle)? == "qwen4_moe" {
+                if no_graph {
+                    return Err(anyhow!("--no-graph se aplica ao Qwen3; no Qwen4 o grafo experimental é controlado por WMAP_MOE_GRAPH"));
+                }
+                let report = bench_qwen4(&bundle, length, tokens, warmups, repeats, verify, spec_k, expert_cache, prewarm)?;
+                emit_bench_report(report, output)?;
+                return Ok(());
+            }
+            if prewarm {
+                return Err(anyhow!("--prewarm se aplica ao Qwen4 MoE"));
+            }
             let max_seq = length + tokens + 16;
             let model = Qwen3WmapModel::load(&bundle, max_seq, verify, !no_graph)?;
             let (free, total) = model.eng.mem_info()?;
@@ -592,10 +705,22 @@ async fn main() -> Result<()> {
             spec_k,
             expert_cache,
             prewarm,
+            inference_only,
             api_key,
             max_queue,
             db_path,
         } => {
+            let api_key = api_key.or_else(|| std::env::var("WMAP_API_KEY").ok())
+                .filter(|key| !key.trim().is_empty());
+            if inference_only && api_key.is_none() {
+                return Err(anyhow!("--inference-only exige WMAP_API_KEY ou --api-key"));
+            }
+            if inference_only && spec_k != 0 {
+                return Err(anyhow!("--inference-only exige --spec-k 0 nesta versão"));
+            }
+            if inference_only && (bundle.is_none() || models_dir.is_some() || max_seq < 2) {
+                return Err(anyhow!("--inference-only exige um bundle explícito, sem --models-dir, e --max-seq >= 2"));
+            }
             let effective_models_dir = models_dir
                 .clone()
                 .or_else(|| bundle.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf())))
@@ -613,6 +738,7 @@ async fn main() -> Result<()> {
                 max_seq,
                 expert_cache,
                 prewarm,
+                inference_only,
                 verify,
                 api_key,
                 max_queue,
@@ -620,8 +746,10 @@ async fn main() -> Result<()> {
                 models_dir: effective_models_dir.clone(),
             };
             let mut catalog: Vec<server::DiscoveredModel> = Vec::new();
-            if let Ok(found) = server::discover_models_in_dir(&effective_models_dir) {
-                catalog.extend(found);
+            if !inference_only {
+                if let Ok(found) = server::discover_models_in_dir(&effective_models_dir) {
+                    catalog.extend(found);
+                }
             }
             let initial_model = if let Some(b_path) = bundle {
                 let model_name = name.unwrap_or_else(|| {

@@ -1,4 +1,6 @@
-# Guia Completo do WMap Studio (`v2.4.2`)
+# Guia Completo do WMap Studio (`v2.5.0`)
+
+Para servir um único modelo com autenticação obrigatória, consulte o [guia de operação e rollback](RELEASE_CANDIDATE.md). No Linux, o pacote inclui o comando `wmap-inference`. Os resultados atuais estão no [benchmark 2.5.0](../reports/BENCHMARK_WMAP_2_5_0.md).
 
 O **WMap** é uma plataforma local e privada de inferência e engenharia assistida por IA composta por três camadas integradas em um **binário único em Rust + CUDA**:
 
