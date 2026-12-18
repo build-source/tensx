@@ -1,5 +1,8 @@
 # Etapa 3 — resultados da projeção CUDA
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 O protótipo fundido reconstrói pesos BF16 na GPU e acumula em FP32. As três disposições testadas restauraram os pesos integralmente. Os resultados fundidos foram idênticos bit a bit ao kernel nativo com a mesma ordem de soma nos casos reais testados.
 
 A aprovação de velocidade permanece pendente. Nas projeções pequenas, a reconstrução custou mais tempo. Na fatia de 64 MiB da cabeça de saída, a variante de três bits ficou próxima da velocidade nativa.

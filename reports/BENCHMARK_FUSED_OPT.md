@@ -1,5 +1,8 @@
 # Benchmarks WMap · Variantes `fused_opt` e `fused_opt_tied` (P0, P1 e P2)
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 **Data:** 16 de dezembro de 2026  
 **Ambiente:** NVIDIA GeForce RTX 4070 (12 GiB, SM 8.9, driver `620.73.04`, CUDA `12.9`, cuBLAS `120903`), PyTorch `2.13.0+cu129`, CuPy `14.2.0`, Transformers `4.57.6`, Python `3.14.8`, `CUBLAS_WORKSPACE_CONFIG=:4096:8`, `torch.use_deterministic_algorithms(True)`, `allow_tf32=False`, `attn_implementation="eager"`.  
 **Estado da placa:** GPU compartilhada com processo de usuário `llama-server` (6,68 GiB ocupados; ~2,8–3,0 GiB livres). Por isso, o Qwen3-4B foi medido em projeções isoladas (6 camadas alternadas em cache L2 frio) e o Qwen3-0.6B foi medido residente ponta a ponta.

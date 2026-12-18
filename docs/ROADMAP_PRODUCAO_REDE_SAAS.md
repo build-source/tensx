@@ -1,6 +1,6 @@
 # Roadmap Futuro · WMap em Rede, Equipe, Nuvem & SaaS
 
-> **Estado atual (v6 — Produção Local):** o motor nativo **WMap** (Rust + CUDA, BF16 100% sem perdas) já está completo e em produção local via `systemd --user` (`Linger=yes`) na porta `11434`, substituindo o Ollama de forma drop-in para Chat Web, IDEs, MCP e scripts na própria máquina.
+> **Estado atual.** O WMap oferece inferência local Rust/CUDA e um perfil restrito com autenticação. Consulte o [guia de operação](RELEASE_CANDIDATE.md) para configurar o serviço.
 >
 > Este documento registra o plano de evolução caso o WMap passe a atender **múltiplos usuários em rede local, equipe, VM GPU na nuvem ou operação SaaS**.
 

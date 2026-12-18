@@ -1,11 +1,11 @@
-# Guia Completo do WMap Studio (`v2.5.0`)
+# Guia Completo do WMap Studio (`v2.5.1`)
 
-Para servir um único modelo com autenticação obrigatória, consulte o [guia de operação e rollback](RELEASE_CANDIDATE.md). No Linux, o pacote inclui o comando `wmap-inference`. Os resultados atuais estão no [benchmark 2.5.0](../reports/BENCHMARK_WMAP_2_5_0.md).
+Para servir um único modelo com autenticação obrigatória, consulte o [guia de operação e rollback](RELEASE_CANDIDATE.md). No Linux, o pacote inclui o comando `wmap-inference`. Os resultados atuais estão no [benchmark 2.5.1](../reports/BENCHMARK_WMAP_2_5_0.md).
 
 O **WMap** é uma plataforma local e privada de inferência e engenharia assistida por IA composta por três camadas integradas em um **binário único em Rust + CUDA**:
 
 1. **Formato `.wmap` (BF16 100% Sem Perdas):** compactação reversível bit a bit de pesos HuggingFace (`safetensors`) com verificação SHA-256.
-2. **Motor Nativo Rust + CUDA:** servidor HTTP/WebSocket de alta performance compatível com as APIs **OpenAI (`/v1`)** e **Ollama (`/api`)**, com **Prefix Cache (VRAM + RAM LRU)** e **MTP (`spec-k`)**.
+2. **Motor Nativo Rust + CUDA:** servidor HTTP/WebSocket de alta performance compatível com as APIs **OpenAI (`/v1`)** e **Ollama (`/api`)**, com **Prefix Cache (VRAM + RAM LRU)** e **MTP experimental (`spec-k`)**.
 3. **WMap Studio (Interface Web & PWA):** ambiente completo de **Chat com Internet**, **Projetos**, **Skills (`SKILL.md`)**, **Modo Agente**, **Terminal PTY**, **Navegador Chrome CDP**, **Review Git** e **Controle Remoto Mobile**.
 
 ---
@@ -31,7 +31,7 @@ O **WMap** é uma plataforma local e privada de inferência e engenharia assisti
 
 1. **Inicie o servidor** (ou verifique se o serviço está ativo):
    ```bash
-   wmap serve --models-dir ~/.local/share/wmap/models --port 11434 --max-seq 16384 --prewarm --spec-k 1
+   wmap serve --models-dir ~/.local/share/wmap/models --port 11434 --max-seq 16384 --prewarm --spec-k 0
    ```
 2. **Abra o WMap Studio** no navegador em `http://127.0.0.1:11434/` (ou clique em **Guia do WMap** na barra lateral a qualquer momento).
 3. **Baixe ou selecione um modelo `.wmap`:**
@@ -196,7 +196,7 @@ wmap serve --models-dir ./models         # Sobe servidor HTTP + WMap Studio
 
 ## 10. Boas Práticas e Dicas de Produção
 
-- **Temperatura `0.0` vs Criativa:** use `0.0` para código, ferramentas do Agente e respostas determinísticas com máxima velocidade (MTP); use `0.6–0.8` para escrita criativa.
+- **Temperatura `0.0` vs Criativa:** use `0.0` para código, ferramentas do Agente e respostas determinísticas com geração greedy; use `0.6–0.8` para escrita criativa.
 - **Mantenha o Prefix Cache ativo:** evite editar a Persona ou Regras globais no meio de conversas longas quando quiser TTFT mínimo; use **Ramificar** para testar ideias alternativas a partir de um ponto intermediário.
 - **Busca Web Privada:** se quiser total controle dos resultados de busca, suba uma instância local de SearXNG e defina `WMAP_SEARCH_URL=http://127.0.0.1:8888`.
 - **Segurança no Modo Agente:** prefira o modo `workspace` no dia a dia — todas as edições criam **Checkpoints** restauráveis em 1 clique.

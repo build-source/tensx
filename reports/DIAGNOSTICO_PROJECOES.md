@@ -1,5 +1,8 @@
 # Projeções reais do Qwen3 e leitura vetorizada
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 **Decisão.** Manter a multiplicação de referência do PyTorch para uso exato. A variante vetorizada é experimental. A meta de acelerar a geração em 10% continua aberta.
 
 ## Origem da divergência

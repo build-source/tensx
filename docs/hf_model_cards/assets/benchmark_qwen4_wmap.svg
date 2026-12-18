@@ -44,18 +44,18 @@
   <!-- Card 2: Single Consumer GPU Decode -->
   <rect x="574" y="94" width="510" height="176" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
   <text x="596" y="124" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">2. Pure BF16 Throughput on a Single Consumer GPU</text>
-  <text x="596" y="143" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Higher is better · 2-Stream PCIe DMA + Native MTP (k=1)</text>
+  <text x="596" y="143" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">Higher is better · Prewarmed · 32 tokens · spec-k=0</text>
 
-  <text x="596" y="176" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">Standard BF16 Runtime</text>
+  <text x="596" y="176" fill="#cbd5e1" font-family="Inter, system-ui, sans-serif" font-size="12.5">GPU-only BF16</text>
   <rect x="752" y="162" width="228" height="20" rx="6" fill="#3f1d27" stroke="#f43f5e" stroke-opacity="0.55" stroke-dasharray="4 3"/>
   <text x="764" y="176" fill="#fda4af" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="600">OOM — needs &gt;106 GiB VRAM</text>
 
   <text x="596" y="216" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="12.5" font-weight="600">WMap Rust + CUDA</text>
   <rect x="752" y="202" width="212" height="20" rx="6" fill="url(#wmapBar)"/>
-  <text x="972" y="217" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">27.2 tok/s</text>
+  <text x="972" y="217" fill="#38bdf8" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700">26.74 tok/s</text>
 
   <rect x="596" y="236" width="350" height="22" rx="11" fill="#1e293b" stroke="#38bdf8" stroke-opacity="0.4"/>
-  <text x="610" y="251" fill="#bae6fd" font-family="JetBrains Mono, monospace" font-size="11.5">3.06 GiB dense + dynamic MoE LRU · 558 ms TTFT</text>
+  <text x="610" y="251" fill="#bae6fd" font-family="JetBrains Mono, monospace" font-size="11.5">3.06 GiB dense + MoE LRU · 17.55 s prewarm</text>
 
   <!-- Card 3: Multi-Turn Prefix Cache -->
   <rect x="36" y="290" width="510" height="176" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
@@ -76,12 +76,12 @@
   <!-- Card 4: Fidelity & Vision -->
   <rect x="574" y="290" width="510" height="176" rx="14" fill="#161d2b" stroke="#263147" stroke-width="1"/>
   <text x="596" y="320" fill="#f8fafc" font-family="Inter, system-ui, sans-serif" font-size="15" font-weight="700">4. Accuracy, Vision &amp; Lossless Guarantees</text>
-  <text x="596" y="339" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">100% identical accuracy to official Qwen/Qwen4-35B-A3B</text>
+  <text x="596" y="339" fill="#94a3b8" font-family="Inter, system-ui, sans-serif" font-size="12">3 of 4 short BF16 responses matched llama.cpp</text>
 
   <text x="596" y="372" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#34d399">100% Bit-Exact Weights:</tspan> 33/33 shards SHA-256 verified</text>
-  <text x="596" y="398" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">13 Qwen4 CUDA Kernels:</tspan> 0.000000 max diff vs PyTorch</text>
+  <text x="596" y="398" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#38bdf8">CUDA kernel checks:</tspan> tested against PyTorch</text>
   <text x="596" y="424" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#a5b4fc">Native ViT + 3D M-RoPE:</tspan> 0 permanent VRAM, 280 ms encode</text>
-  <text x="596" y="450" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#f8fafc">Zero Quantization Loss:</tspan> preserves 100% of Qwen4 quality</text>
+  <text x="596" y="450" fill="#e2e8f0" font-family="Inter, system-ui, sans-serif" font-size="13">✓ <tspan font-weight="700" fill="#f8fafc">No quantization:</tspan> broader quality evaluation pending</text>
 
   <!-- Footer -->
   <text x="36" y="498" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="11">github.com/build-source/wmap · huggingface.co/buildsource/Qwen4-35B-A3B-WMAP · WMap Rust + CUDA Engine</text>

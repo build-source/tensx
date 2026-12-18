@@ -22,7 +22,7 @@ pipeline_tag: text-generation
 
 **100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) using the **WXE1** exponent-packing codec and fused Rust + CUDA kernels. Loads via zero-copy `mmap` in **0.58 s** and runs at nearly **300 tok/s** in pure BF16.
 
-> **100% Official Accuracy Preserved:** Across `602,832` fused kernel calls, WMap produces **0 bit divergence** from PyTorch BF16. The benchmark below directly compares **Original Qwen3-0.6B BF16 (PyTorch)** vs **Qwen3-0.6B-WMAP (Rust + CUDA)**.
+> Weight preservation is verified by SHA-256. The kernel comparisons and performance measurements below cover the tested inputs. They do not establish identical accuracy on every benchmark.
 
 ## Benchmark: Original Qwen3-0.6B (PyTorch BF16) vs WMap BF16 Lossless
 

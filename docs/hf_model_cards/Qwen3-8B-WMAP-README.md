@@ -22,7 +22,7 @@ pipeline_tag: text-generation
 
 **100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen3-8B`](https://huggingface.co/Qwen/Qwen3-8B) using the **WXE1** exponent-packing codec and fused Rust + CUDA kernels. Saves **4.45 GiB on disk**, keeps untied `embed_tokens` in zero-copy RAM (`mmap`), and runs **100% resident with CUDA Graph** on 16+ GB GPUs or in **automatic hybrid VRAM + Pinned RAM mode** on 12 GB desktop GPUs where native BF16 crashes with OOM.
 
-> **100% Official Accuracy Preserved:** Every weight bit is verified SHA-256 identical (`5/5` shards, `15,622.63 MiB`). The benchmark below directly compares **Original Qwen3-8B BF16** vs **Qwen3-8B-WMAP (Rust + CUDA)**.
+> Weight preservation is verified by SHA-256. The kernel comparisons and performance measurements below cover the tested inputs. They do not establish identical accuracy on every benchmark.
 
 ## Benchmark: Original Qwen3-8B (BF16) vs WMap BF16 Lossless
 

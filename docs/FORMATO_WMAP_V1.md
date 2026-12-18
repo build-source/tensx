@@ -1,4 +1,4 @@
-# WMap experimental v1
+# Formato WMap v1
 
 O formato armazena um arquivo Safetensors e recursos auxiliares opcionais. A restauração preserva os bytes do arquivo original, incluindo cabeçalho, preenchimento e dados não BF16.
 
@@ -27,4 +27,4 @@ O compilador conta os expoentes de cada tensor e escolhe a representação bruta
 
 O leitor verifica limites, sobreposição de regiões, versões e hashes dos dados reconstruídos. A restauração de pesos é publicada somente após validar o arquivo completo. Os comandos recusam destinos existentes. Os hashes detectam corrupção acidental e não autenticam o autor do arquivo.
 
-O formato ainda não especifica um grafo executável de operações, páginas MoE para GPU ou uma ABI de kernel. A integração com execução será desenvolvida na etapa 3.
+O formato v1 descreve os pesos e recursos. A execução em GPU é implementada separadamente pelo motor Rust/CUDA, que interpreta a arquitetura do modelo. O formato não define uma ABI de kernel.

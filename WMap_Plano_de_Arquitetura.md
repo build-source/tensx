@@ -1,5 +1,8 @@
 # WMap · Compilador de pesos sem perdas para modelos densos e MoE
 
+> Documento histórico de pesquisa. Para o estado atual, consulte o [README](README.md) e o [guia de uso](docs/GUIA_DE_USO.md).
+
+
 **Plano de pesquisa e engenharia · Revisão 1.0 · 16 de dezembro de 2026**
 
 ## 1. Decisão de produto

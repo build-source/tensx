@@ -1,5 +1,8 @@
 # Benchmark Oficial · Motor Nativo WMap em Rust + CUDA (Qwen3-4B e Qwen3-0.6B)
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 **Data:** 16 de dezembro de 2026  
 **Hardware:** NVIDIA GeForce RTX 4070 (12 GiB VRAM, SM 8.9, driver `620.73.04`, CUDA `12.9`), Intel i9-13900KS, 125 GiB RAM.  
 **Binário:** `engine/target/release/wmap` (Rust 1.100.1 + NVRTC + `libcuda.so.1` + `libcublas.so.12`, zero Python e zero PyTorch em tempo de execução).

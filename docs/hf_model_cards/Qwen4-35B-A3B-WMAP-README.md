@@ -25,7 +25,7 @@ pipeline_tag: image-text-to-text
 
 This package is a **100% lossless, bit-exact reversible** `.wmap` compilation of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) (35B MoE A3B + 20B N-gram PLE + 2B MTP + 27-block ViT Vision Encoder). Unlike GGUF / AWQ / GPTQ quantization, **not a single weight bit is altered** (`33/33` shards SHA-256 identical on restore) — **31.54 GiB saved (-29.80%)** while running natively on consumer NVIDIA GPUs via the zero-Python **WMap Rust + CUDA** engine.
 
-> **100% Official Accuracy Preserved:** Every benchmark score of [`Qwen/Qwen4-35B-A3B`](https://huggingface.co/Qwen/Qwen4-35B-A3B) carries over identically with zero quantization degradation. The comparison below measures **Original Qwen4-35B-A3B BF16** directly against **Qwen4-35B-A3B-WMAP**.
+> The original weights are preserved bit for bit. In a small BF16 comparison, 3 of 4 short responses matched llama.cpp exactly. Broader accuracy equivalence remains unverified.
 
 ## Benchmark: Original Qwen4-35B-A3B (BF16) vs WMap BF16 Lossless
 
@@ -35,7 +35,7 @@ This package is a **100% lossless, bit-exact reversible** `.wmap` compilation of
 |---|---:|---:|
 | **Disk size (33 shards, 1,466 tensors)** | 105.84 GiB | **74.30 GiB (-29.80% / -31.54 GiB saved)** |
 | **Pure BF16 on a single consumer GPU** | OOM (requires >106 GiB VRAM) | **3.06 GiB dense + dynamic MoE LRU cache** |
-| **Sustained decode (`--prewarm --spec-k 1`)** | Cannot run in pure BF16 | **Up to 27.2 tok/s** (2-stream PCIe DMA + native MTP) |
+| **Decode (`--prewarm --spec-k 0`)** | llama.cpp BF16: 15.30 tok/s, different offload and protocol | **26.74 tok/s** on RTX 4070 |
 | **First-token latency (warm prefill)** | — | **558.6 ms** (**59× faster** than cold streaming) |
 | **Multi-conversation Prefix Cache (4× RAM)** | 18.39 s cold prefill | **0.86 s TTFT (21.5× faster, 0 extra VRAM)** |
 | **Long Context (8k QSA Indexer on GPU)** | — | Validated at 2,782+ tokens (`max-seq 8192`) |
@@ -71,7 +71,7 @@ wmap verify ./qwen4-35b-a3b-wmap
 
 # 3. Launch WMap Server (WMap Studio Web UI + Ollama + OpenAI + MCP + SQLite)
 wmap serve ./qwen4-35b-a3b-wmap \
-  --port 11434 --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 1 --name qwen4-35b-a3b-wmap
+  --port 11434 --max-seq 4096 --expert-cache 1220 --prewarm --spec-k 0 --name qwen4-35b-a3b-wmap
 
 # 4. Restore back to exact original Safetensors anytime (100% SHA-256)
 wmap restore ./qwen4-35b-a3b-wmap ./restored-safetensors
@@ -82,6 +82,6 @@ wmap restore ./qwen4-35b-a3b-wmap ./restored-safetensors
 Original weights by Alibaba Cloud / Qwen Team (`Qwen/Qwen4-35B-A3B`), distributed under the **Apache-2.0** license (included in `LICENSE`). This repository only repackages the original BF16 weights into the reversible lossless `.wmap` format without modifying any weight values.
 
 
-## WMap Studio 2.5.0
+## WMap Studio 2.5.1
 
-This BF16 bundle remains compatible with engine 2.5.0. The published shard hashes match the validated local manifest. See the [engine benchmark](https://github.com/build-source/wmap/blob/main/reports/BENCHMARK_WMAP_2_5_0.md) for measurements and test conditions.
+This BF16 bundle remains compatible with engine 2.5.1. The published shard hashes match the validated local manifest. See the [engine benchmark](https://github.com/build-source/wmap/blob/main/reports/BENCHMARK_WMAP_2_5_0.md) for measurements and test conditions.

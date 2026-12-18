@@ -1,5 +1,8 @@
 # Decisão inicial
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 A codificação de expoentes com três bits é a candidata prioritária para a etapa 2. Os resultados são estimativas amostrais e ainda não incluem a estrutura final do contêiner.
 
 | Método | Qwen3-0.6B | Qwen3-30B-A3B |

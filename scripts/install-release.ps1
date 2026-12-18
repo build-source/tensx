@@ -89,7 +89,7 @@ try {
 
     if ($AutoStart) {
         $TaskName = "WMapServer"
-        $ArgsStr = "serve --models-dir `"$ModelsDir`" --port $Port --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 1 --max-queue 8"
+        $ArgsStr = "serve --models-dir `"$ModelsDir`" --port $Port --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 0 --max-queue 8"
         $Action = New-ScheduledTaskAction -Execute $ExeDest -Argument $ArgsStr
         $Trigger = New-ScheduledTaskTrigger -AtLogOn
         $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)

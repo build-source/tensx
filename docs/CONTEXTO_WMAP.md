@@ -1,4 +1,6 @@
-# WMap · resumo para retomada e plano de aceleração
+# WMap · resumo histórico de pesquisa
+
+Para o estado atual do produto, consulte o [README](../README.md), o [guia de uso](GUIA_DE_USO.md) e o [benchmark de lançamento](../reports/BENCHMARK_WMAP_2_5_0.md). As etapas abaixo preservam o histórico experimental.
 
 **Etapa 4 aberta.** Preservar BF16, pesos, logits, cache KV e IDs de tokens bit a bit. O [plano original](../WMap_Plano_de_Arquitetura.md) exige simultaneamente pelo menos 20% de economia no pacote e nos pesos residentes, 15% no pico de VRAM, 10% a mais em tokens/s e até 5% de regressão no tempo até o primeiro token e na latência p95.
 

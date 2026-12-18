@@ -1,5 +1,8 @@
 # Análise CUDA densa
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 Modelo `data/Qwen3-0.6B`.
 
 ## Fidelidade

@@ -19,7 +19,7 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 | **Qwen3-8B** | 15,26 GiB → **10,81 GiB** | **-29,13%** *(4,45 GiB salvos)* | **~9,99 GiB** (-34,5% c/ `embed` em RAM) | **1.402,7 tok/s** prefill (`365 ms` TTFT) · híbrido auto em 12 GiB | Roda em BF16 puro em GPUs de 12+ GiB (onde BF16 nativo dá OOM) |
 | **Qwen4-35B-A3B** · BF16 | 105,84 GiB → **74,30 GiB** | **−29,80%** | **3,06 GiB denso** + cache LRU MoE | **23,52–25,59 tok/s** (serviço, pré-aquecido, RTX 4070) | [Protocolo e resultados v2.5.0](reports/BENCHMARK_WMAP_2_5_0.md) |
 
-### WMap Studio 2.5.0
+### WMap Studio 2.5.1
 
 O motor Qwen4 mantém os pesos BF16 sem quantização e usa acumulação MoE em ordem estável. O perfil de inferência restrito exige chave de API e desativa automações do Studio. O pré-aquecimento reduz latência de cache frio e pode fixar dezenas de GiB de RAM.
 
@@ -65,9 +65,9 @@ Todos os kernels em [wmap_kernels.cu](engine/crates/wmap-cuda/cuda/wmap_kernels.
 - **RAM do Sistema (Zero-Copy `mmap` + `PinnedBuf`):**
   - **Tabela N-gram PLE (20B parâmetros, 128 shards) + `embed_tokens`:** **0 bytes de VRAM**, acesso O(1) por linha direto do `.wmap` mapeado via `mmap` (~20 µs na CPU).
   - **Pré-aquecimento `--prewarm`:** empacota e pina **100% dos especialistas MoE** em `PinnedBuf` page-locked em paralelo via `rayon`, habilitando **DMA zero-copy PCIe** direto RAM → VRAM.
-- **Especulação 100% sem perdas:**
+- **Especulação:**
   - **Qwen3:** especulação por n-grama de contexto (`--spec-k 4..7`, até **97,5 tok/s** em código e **116,2 tok/s** em contexto longo com **0 tokens divergentes**).
-  - **Qwen4:** **MTP nativo (`mtp.layers.0`)** (`--spec-k 1..2`, **73,5% de aceitação** em `k=1`) com agrupamento de especialistas compartilhados entre tokens do lote e **snapshot/rollback DtoD assíncrono** (~0,12 ms) dos estados DeltaNet/PLE.
+  - **Qwen4:** MTP experimental, desativado no perfil validado. O **MTP nativo (`mtp.layers.0`)** (`--spec-k 1..2`, experimental) com agrupamento de especialistas compartilhados entre tokens do lote e **snapshot/rollback DtoD assíncrono** (~0,12 ms) dos estados DeltaNet/PLE.
 
 ---
 
@@ -278,10 +278,10 @@ cd engine && cargo build --release && cd ..
 
 ### 3. Inferência direta no terminal (`wmap run`) e benchmark (`wmap bench`)
 ```bash
-# Qwen4-35B-A3B (BF16 sem perdas, --prewarm 100% Pinned + MTP k=1)
+# Qwen4-35B-A3B (BF16 sem perdas, pré-aquecimento, geração sem MTP)
 ./engine/target/release/wmap run data/artifacts/qwen4-35b-a3b-wmap \
   --prompt "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>user\nExplique como funciona a memória RAM.<|im_end|>\n<|im_start|>assistant\n<think></think>" \
-  --tokens 256 --max-seq 2048 --expert-cache 1350 --prewarm --spec-k 1
+  --tokens 256 --max-seq 2048 --expert-cache 1350 --prewarm --spec-k 0
 
 # Qwen3-4B (BF16 sem perdas com especulação n-grama)
 ./engine/target/release/wmap run data/artifacts/qwen3-4b-wmap \
@@ -297,10 +297,10 @@ cd engine && cargo build --release && cd ..
 Após rodar `./install.sh`, você pode chamar `wmap` de **qualquer diretório** (ou gerenciar pelo `systemd --user`):
 
 ```bash
-# Produção multi-modelo com Qwen4-35B-A3B carregado na largada + troca sob demanda (--models-dir, contexto 16k)
+# Servidor multi-modelo com Qwen4-35B-A3B carregado na largada + troca sob demanda (--models-dir, contexto 16k)
 wmap serve ./models/qwen4-35b-a3b-wmap \
   --models-dir ./models \
-  --port 11434 --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
+  --port 11434 --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 0 --max-queue 8 --name qwen4-35b-a3b-wmap
 
 # Ou com autenticação obrigatória (Bearer / X-API-Key):
 wmap serve ... --api-key "sua-chave-secreta"

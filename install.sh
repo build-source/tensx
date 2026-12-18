@@ -45,7 +45,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=$REPO_DIR
-ExecStart=$HOME/.local/bin/wmap serve $REPO_DIR/data/artifacts/qwen4-35b-a3b-wmap --models-dir $REPO_DIR/data/artifacts --port 11434 --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 1 --max-queue 8 --name qwen4-35b-a3b-wmap
+ExecStart=$HOME/.local/bin/wmap serve $REPO_DIR/data/artifacts/qwen4-35b-a3b-wmap --models-dir $REPO_DIR/data/artifacts --port 11434 --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 0 --max-queue 8 --name qwen4-35b-a3b-wmap
 Restart=on-failure
 RestartSec=5
 

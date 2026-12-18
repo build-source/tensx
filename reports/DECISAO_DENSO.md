@@ -1,5 +1,8 @@
 # Etapa 4 — estado da validação
 
+> Relatório histórico de pesquisa. Para os resultados atuais, consulte o [benchmark de lançamento](BENCHMARK_WMAP_2_5_0.md) e o [guia de uso](../docs/GUIA_DE_USO.md).
+
+
 A validação inicial de fidelidade foi concluída em CPU para os modelos de 0,6B e 4B. Os pesos foram restaurados dos pacotes WMap e carregados pelo Transformers em BF16.
 
 No Qwen3-0.6B, seis casos cobriram português, código, matemática, JSON e entradas de 512 e 2.048 tokens. No Qwen3-4B, dois casos curtos verificaram logits completos e geração determinística. Todos os hashes de logits e os IDs gerados coincidiram.
