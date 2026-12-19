@@ -1,0 +1,527 @@
+      <!-- 2.5. Antigravity Multi-Tab Side Pane (Full-Screen Sheet on Mobile/Tablet · Docked 500-540px on Desktop) -->
+      <aside id="studio-side-pane" class="hidden fixed inset-0 z-40 lg:static lg:inset-auto lg:z-20 lg:w-[500px] xl:w-[540px] shrink-0 h-full bg-surface-container-low/98 backdrop-blur-xl lg:border-l border-outline-variant/70 flex-col overflow-hidden">
+        <!-- Side Pane Tab Bar -->
+        <div class="flex items-center justify-between gap-1 px-2.5 py-2 border-b border-outline-variant/60 bg-surface-container/90 shrink-0 max-w-full overflow-hidden">
+          <div id="side-pane-tabs" class="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0 max-w-full flex-1">
+            <button type="button" data-sp-tab="browser" data-side-tab="browser" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-secondary/15 border border-secondary/40 text-secondary shrink-0">
+              <span class="material-symbols-outlined text-[14px]">language</span><span>Navegador</span>
+            </button>
+            <button type="button" data-sp-tab="terminal" data-side-tab="terminal" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">terminal</span><span>Terminal</span>
+            </button>
+            <button type="button" data-sp-tab="files" data-side-tab="files" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">folder_open</span><span>Arquivos</span>
+            </button>
+            <button type="button" data-sp-tab="artifacts" data-side-tab="artifacts" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">description</span><span>Artifacts</span>
+            </button>
+            <button type="button" data-sp-tab="review" data-side-tab="review" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">difference</span><span>Review</span>
+            </button>
+            <button type="button" data-sp-tab="workflows" data-side-tab="workflows" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">account_tree</span><span>Workflows</span>
+            </button>
+            <button type="button" data-sp-tab="swarm" data-side-tab="swarm" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">groups</span><span>Swarm</span>
+            </button>
+            <button type="button" data-sp-tab="schedules" data-side-tab="schedules" class="sp-tab-btn flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-surface-container-low border border-outline-variant/50 text-on-surface-variant hover:text-on-surface shrink-0">
+              <span class="material-symbols-outlined text-[14px]">schedule</span><span>Agendamentos</span>
+              <span id="sp-schedules-badge" class="hidden px-1.5 py-0.2 rounded-full bg-secondary/20 text-secondary font-mono text-[9.5px] shrink-0">0</span>
+            </button>
+          </div>
+          <button type="button" id="close-sidepane-btn" class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface shrink-0" title="Fechar painel lateral">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+
+        <!-- Tab 1: Navegador Interno ao Vivo (Chrome CDP) -->
+        <div id="sp-view-browser" class="flex-1 flex flex-col min-h-0">
+          <form id="ib-nav-form" class="flex items-center gap-1 p-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <button type="button" id="ib-back-btn" class="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Voltar"><span class="material-symbols-outlined text-[16px]">arrow_back</span></button>
+            <button type="button" id="ib-fwd-btn" class="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Avançar"><span class="material-symbols-outlined text-[16px]">arrow_forward</span></button>
+            <button type="button" id="ib-reload-btn" class="p-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Recarregar"><span class="material-symbols-outlined text-[16px]">refresh</span></button>
+            <input id="ib-url-input" type="text" placeholder="https://..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface" />
+            <button type="submit" class="px-2.5 py-1 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Ir</button>
+          </form>
+
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-surface-container-low border-b border-outline-variant/40 text-[11px] shrink-0">
+            <span id="ib-status-text" class="text-on-surface-variant truncate">Navegador pronto · digite uma URL ou peça ao Agente</span>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" id="ib-send-vision-btn" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary/15 hover:bg-primary/25 border border-primary/35 text-primary font-medium" title="Capturar tela atual e anexar ao chat para Visão Qwen4">
+                <span class="material-symbols-outlined text-[13px]">photo_camera</span><span>Visão</span>
+              </button>
+              <button type="button" id="ib-close-chrome-btn" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error" title="Encerrar processo do Chrome">
+                <span class="material-symbols-outlined text-[13px]">power_settings_new</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="ib-viewport-wrap" class="flex-1 relative bg-[#070a12] flex items-center justify-center overflow-hidden select-none">
+            <div id="ib-empty" class="flex flex-col items-center gap-3 p-6 text-center max-w-xs">
+              <div class="w-12 h-12 rounded-2xl bg-secondary/10 border border-secondary/30 flex items-center justify-center text-secondary">
+                <span class="material-symbols-outlined text-[26px]">language</span>
+              </div>
+              <div class="text-[13px] font-semibold text-on-surface">Navegador Interno TensX</div>
+              <p class="text-[11.5px] text-on-surface-variant leading-relaxed">Compartilhado em tempo real com o Agente Local. Clique, role, digite ou deixe o modelo controlar e enxergar a tela.</p>
+              <div class="flex flex-wrap justify-center gap-1.5">
+                <button type="button" class="ib-quick-url px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/50 text-[11px] text-on-surface" data-url="https://github.com/build-source/tensx">GitHub TensX</button>
+                <button type="button" class="ib-quick-url px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/50 text-[11px] text-on-surface" data-url="https://huggingface.co/buildsource">Hugging Face</button>
+                <button type="button" class="ib-quick-url px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/50 text-[11px] text-on-surface" data-url="https://www.google.com">Google</button>
+              </div>
+            </div>
+            <img id="ib-canvas-img" class="hidden max-w-full max-h-full object-contain cursor-crosshair shadow-2xl" alt="Navegador Interno" draggable="false" />
+          </div>
+
+          <form id="ib-key-form" class="flex items-center gap-1.5 p-2 border-t border-outline-variant/50 bg-surface-container-lowest/80 shrink-0">
+            <input id="ib-key-input" type="text" placeholder="Digitar texto na página focada + Enter..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 focus:border-secondary focus:ring-0 text-[11.5px] text-on-surface" />
+            <button type="submit" class="px-2 py-1 rounded-lg bg-surface-container-high hover:bg-secondary/20 text-secondary text-[11px] font-medium">Enviar</button>
+            <button type="button" class="ib-special-key px-2 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-mono text-[10.5px]" data-key="Enter">↵</button>
+            <button type="button" class="ib-special-key px-2 py-1 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant font-mono text-[10.5px]" data-key="Backspace">⌫</button>
+          </form>
+        </div>
+
+        <!-- Tab 2: Terminal Integrado (PTY Interativo & Tarefas em Segundo Plano) -->
+        <div id="sp-view-terminal" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+          <!-- Mode Switch Pill -->
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-outline-variant/50 bg-surface-container-low/90 shrink-0">
+            <div class="inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/60">
+              <button type="button" id="btn-term-mode-pty" class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-primary/15 border border-primary/35 text-primary transition-colors">
+                <span class="material-symbols-outlined text-[13px]">terminal</span>
+                <span>PTY Interativo</span>
+              </button>
+              <button type="button" id="btn-term-mode-tasks" class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-on-surface-variant hover:text-on-surface transition-colors">
+                <span class="material-symbols-outlined text-[13px]">manufacturing</span>
+                <span>Tarefas em Background</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- PTY Interactive View -->
+          <div id="term-pty-view" class="flex-1 flex flex-col min-h-0 overflow-hidden">
+            <div class="flex flex-wrap items-center gap-1.5 px-2.5 py-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+              <button type="button" id="btn-pty-new" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[11px] font-semibold shrink-0" title="Criar nova sessão PTY">
+                <span class="material-symbols-outlined text-[14px]">add</span>
+                <span>Nova Sessão</span>
+              </button>
+              <select id="pty-session-select" class="flex-1 min-w-[110px] h-7 rounded-lg bg-surface-container border border-outline-variant/70 focus:border-primary focus:ring-0 font-mono text-[11px] text-on-surface py-0 pl-2 pr-6 truncate">
+                <option value="">Sem sessão ativa</option>
+              </select>
+              <span id="pty-status-badge" class="px-2 py-0.5 rounded-full bg-surface-container-high border border-outline-variant/60 text-outline font-mono text-[10px] shrink-0">Inativo</span>
+              <button type="button" id="btn-pty-kill" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-error/15 hover:bg-error/25 border border-error/35 text-error text-[11px] font-semibold shrink-0" title="Encerrar sessão PTY selecionada">
+                <span class="material-symbols-outlined text-[13px]">close</span>
+                <span>Encerrar</span>
+              </button>
+            </div>
+            <div id="pty-terminal-screen" tabindex="0" class="pty-screen flex-1 min-h-0 overflow-y-auto overflow-x-hidden"></div>
+            <div class="flex items-center gap-1.5 p-2 border-t border-outline-variant/50 bg-surface-container-lowest/85 shrink-0">
+              <input id="pty-quick-input" type="text" placeholder="Comando rápido para o PTY + Enter..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 focus:border-primary focus:ring-0 font-mono text-[11.5px] text-on-surface" />
+              <button type="button" id="btn-pty-send" class="px-2.5 py-1 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[11px] font-semibold shrink-0">Enviar</button>
+              <button type="button" id="btn-pty-ctrlc" class="px-2 py-1 rounded-lg bg-error/15 hover:bg-error/25 border border-error/35 text-error font-mono text-[10.5px] font-semibold shrink-0" title="Enviar SIGINT (Ctrl+C)">Ctrl+C</button>
+            </div>
+          </div>
+
+          <!-- Background Tasks View (all existing IDs preserved) -->
+          <div id="term-tasks-view" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+            <form id="term-run-form" class="flex items-center gap-1.5 p-2.5 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+              <span class="font-mono text-secondary text-[12px] font-bold">$</span>
+              <input id="term-cmd-input" type="text" placeholder="Executar comando em background (ex: npm run dev, cargo test, ls -la)..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface" />
+              <button type="submit" class="px-3 py-1 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Rodar</button>
+            </form>
+            <div id="term-tasks-list" class="max-h-40 overflow-y-auto p-2 border-b border-outline-variant/50 flex flex-col gap-1.5 bg-surface-container-low/50 shrink-0">
+              <div class="text-[11.5px] text-outline text-center py-2">Nenhuma tarefa em segundo plano ainda.</div>
+            </div>
+            <div class="flex-1 flex flex-col min-h-0 bg-[#070a12]">
+              <div class="flex items-center justify-between px-3 py-1.5 border-b border-outline-variant/40 text-[11px] bg-surface-container/60 shrink-0">
+                <span id="term-active-title" class="font-mono text-on-surface-variant truncate">Selecione uma tarefa para ver logs ao vivo</span>
+                <button type="button" id="term-kill-btn" class="hidden px-2 py-0.5 rounded bg-error/15 border border-error/40 text-error text-[10.5px] font-semibold">Parar Processo</button>
+              </div>
+              <pre id="term-log-output" class="flex-1 overflow-y-auto p-3 font-mono text-[11.5px] leading-relaxed text-emerald-200/90 whitespace-pre-wrap"></pre>
+              <form id="term-stdin-form" class="hidden flex items-center gap-1.5 p-2 border-t border-outline-variant/40 bg-surface-container-lowest/80 shrink-0">
+                <input id="term-stdin-input" type="text" placeholder="Enviar entrada para stdin do processo..." class="flex-1 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/60 font-mono text-[11.5px] text-on-surface" />
+                <button type="submit" class="px-2.5 py-1 rounded-lg bg-primary/20 text-primary text-[11px] font-semibold">Enviar</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Explorador de Arquivos, Busca Global & Editor -->
+        <div id="sp-view-files" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+          <!-- Mode Toggle Bar: Explorar vs Buscar -->
+          <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-outline-variant/50 bg-surface-container-low/90 shrink-0">
+            <div class="inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/60">
+              <button type="button" id="btn-files-mode-tree" class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-primary/15 border border-primary/35 text-primary transition-colors">
+                <span class="material-symbols-outlined text-[13px]">account_tree</span>
+                <span>Explorar</span>
+              </button>
+              <button type="button" id="btn-files-mode-grep" class="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-on-surface-variant hover:text-on-surface transition-colors">
+                <span class="material-symbols-outlined text-[13px]">manage_search</span>
+                <span>Buscar (Ctrl+Shift+F)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Tree Mode Section -->
+          <div id="files-tree-view" class="flex flex-col shrink-0">
+            <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <button type="button" id="exp-up-btn" class="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Pasta anterior"><span class="material-symbols-outlined text-[16px]">arrow_upward</span></button>
+                <span id="exp-cur-path" class="font-mono text-[11.5px] text-secondary truncate">/</span>
+              </div>
+              <button type="button" id="exp-refresh-btn" class="p-1 rounded hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface" title="Atualizar"><span class="material-symbols-outlined text-[16px]">refresh</span></button>
+            </div>
+            <div id="exp-tree-list" class="max-h-52 overflow-y-auto p-2 border-b border-outline-variant/50 flex flex-col gap-0.5 shrink-0"></div>
+          </div>
+
+          <!-- Grep Mode Section (hidden by default) -->
+          <div id="files-grep-view" class="hidden flex flex-col border-b border-outline-variant/50 bg-surface-container-lowest/60 shrink-0">
+            <div class="flex items-center gap-1.5 p-2 border-b border-outline-variant/40">
+              <input id="files-grep-input" type="text" placeholder="Buscar texto ou regex no workspace..." class="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-surface-container border border-outline-variant/70 focus:border-primary focus:ring-0 font-mono text-[11.5px] text-on-surface" />
+              <button type="button" id="btn-files-grep-run" class="px-2.5 py-1 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[11px] font-semibold shrink-0">Buscar</button>
+            </div>
+            <div id="files-grep-results" class="max-h-52 overflow-y-auto p-2 flex flex-col gap-1 text-[11.5px]">
+              <div class="text-outline text-center py-3">Digite um termo para pesquisar no workspace.</div>
+            </div>
+          </div>
+
+          <!-- File Viewer & Inline Editor -->
+          <div class="flex-1 flex flex-col min-h-0 bg-[#070a12] overflow-hidden">
+            <div class="flex items-center justify-between gap-1.5 px-3 py-1.5 border-b border-outline-variant/40 bg-surface-container/60 text-[11px] shrink-0">
+              <div class="flex items-center gap-2 min-w-0">
+                <span id="exp-viewer-name" class="font-mono text-on-surface-variant truncate">Clique em um arquivo para visualizar</span>
+                <span id="file-save-status" class="font-mono text-[10px] text-tertiary truncate"></span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" id="btn-file-edit-toggle" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-primary font-medium transition-colors" title="Alternar edição direta do arquivo">
+                  <span class="material-symbols-outlined text-[13px]">edit</span><span>Editar</span>
+                </button>
+                <button type="button" id="btn-file-save" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/45 text-tertiary font-semibold transition-colors" title="Salvar alterações (Ctrl+S)">
+                  <span class="material-symbols-outlined text-[13px]">save</span><span>Salvar</span>
+                </button>
+                <button type="button" id="exp-attach-btn" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary font-medium">
+                  <span class="material-symbols-outlined text-[13px]">alternate_email</span><span>Enviar ao Chat</span>
+                </button>
+              </div>
+            </div>
+            <pre id="exp-viewer-code" class="flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-on-surface/90 whitespace-pre"></pre>
+            <textarea id="file-editor-textarea" spellcheck="false" class="hidden code-editor-textarea flex-1 w-full min-h-0"></textarea>
+          </div>
+        </div>
+
+        <!-- Tab 4: Orquestrador Multi-Agente Visual (Swarm) -->
+        <div id="sp-view-swarm" class="hidden flex-1 flex flex-col min-h-0 overflow-y-auto p-3 gap-3">
+          <div class="p-3 rounded-xl bg-surface-container border border-outline-variant/60 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[12.5px] font-semibold text-on-surface flex items-center gap-1.5"><span class="material-symbols-outlined text-[17px] text-primary">groups</span>Equipe Multi-Agente (Swarm Local)</span>
+              <span id="swarm-status-pill" class="px-2 py-0.5 rounded-full bg-surface-container-high text-outline font-mono text-[10px]">Pronto</span>
+            </div>
+            <textarea id="swarm-goal-input" rows="3" placeholder="Descreva a tarefa complexa para a equipe de agentes (ex: Crie uma API REST em Python com testes, revise a segurança e valide no navegador)..." class="w-full rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 text-[12px] text-on-surface p-2"></textarea>
+            <div class="flex flex-wrap gap-2 text-[11.5px]">
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-primary" value="planner" checked /><span>Planejador</span></label>
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-primary" value="coder" checked /><span>Implementador</span></label>
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-primary" value="reviewer" checked /><span>Revisor</span></label>
+              <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/60 cursor-pointer"><input type="checkbox" class="swarm-role-cb rounded text-secondary" value="qa" /><span>QA Navegador</span></label>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 pt-1 border-t border-outline-variant/40 text-[11.5px] text-on-surface-variant">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input type="checkbox" id="swarm-parallel" checked class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-0" />
+                <span>Paralelo</span>
+              </label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                <input type="checkbox" id="swarm-worktrees" class="rounded bg-surface-container-lowest border-outline-variant text-tertiary focus:ring-0" />
+                <span>Git Worktrees</span>
+              </label>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" id="swarm-start-btn" class="flex-1 py-1.5 rounded-lg bg-gradient-to-r from-primary-container to-secondary-container text-[#070a14] font-semibold text-[12px]">Iniciar Equipe Swarm</button>
+              <button type="button" id="swarm-stop-btn" class="hidden px-3 py-1.5 rounded-lg bg-error/20 border border-error/45 text-error font-semibold text-[12px]">Parar</button>
+            </div>
+          </div>
+          <div id="swarm-agents-cards" class="flex flex-col gap-2"></div>
+          <div id="swarm-board-box" class="hidden p-2.5 rounded-xl bg-surface-container-lowest border border-outline-variant/50 flex flex-col gap-1.5">
+            <span class="text-[10.5px] font-semibold uppercase tracking-wider text-outline">Quadro Compartilhado da Equipe</span>
+            <div id="swarm-board-log" class="flex flex-col gap-1 text-[11px] text-on-surface-variant"></div>
+          </div>
+        </div>
+
+        <!-- Tab 5: Agendamentos & Automações Recorrentes -->
+        <div id="sp-view-schedules" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div class="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="material-symbols-outlined text-[17px] text-secondary shrink-0">schedule</span>
+              <div class="min-w-0">
+                <div class="text-[12.5px] font-semibold text-on-surface truncate">Agendamentos Locais</div>
+                <div id="sp-schedules-summary" class="text-[10.5px] font-mono text-outline truncate">Carregando...</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="sp-sched-refresh-btn" class="p-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface transition-colors" title="Atualizar lista">
+                <span class="material-symbols-outlined text-[15px]">refresh</span>
+              </button>
+              <button type="button" id="sp-sched-toggle-form-btn" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/45 text-secondary text-[11.5px] font-semibold transition-colors">
+                <span class="material-symbols-outlined text-[15px]">add</span>
+                <span>Novo</span>
+              </button>
+            </div>
+          </div>
+
+          <form id="sp-sched-form" class="hidden p-3 border-b border-outline-variant/60 bg-surface-container/70 flex flex-col gap-2 shrink-0">
+            <div class="flex items-center justify-between">
+              <span class="text-[11.5px] font-semibold text-on-surface">+ Novo Agendamento</span>
+              <button type="button" id="sp-sched-cancel-form-btn" class="text-[11px] text-outline hover:text-on-surface">Fechar</button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input id="sp-sched-name" type="text" placeholder="Nome (ex: Resumo diário)" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 text-[12px] text-on-surface" />
+              <div class="flex items-center gap-1.5 min-w-0">
+                <input id="sp-sched-interval" type="number" min="1" value="60" placeholder="Minutos" class="w-24 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 text-[12px] text-on-surface font-mono" />
+                <select id="sp-sched-mode" class="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 text-[11.5px] text-on-surface">
+                  <option value="workspace">Projeto</option>
+                  <option value="full">Autônomo</option>
+                </select>
+              </div>
+            </div>
+            <input id="sched-cron" type="text" placeholder="Cron opcional (ex: 0 8 * * 1-5)" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline" />
+            <textarea id="sp-sched-prompt" rows="2" placeholder="Prompt da tarefa recorrente que o agente executará..." class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 text-[12px] text-on-surface"></textarea>
+            <div class="flex items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-1.5 text-[11.5px] text-on-surface-variant cursor-pointer">
+                <input id="sp-sched-browser" type="checkbox" class="rounded text-secondary" />
+                <span>Permitir Chrome CDP</span>
+              </label>
+              <button type="submit" class="px-3 py-1.5 rounded-lg bg-secondary/20 hover:bg-secondary/30 border border-secondary/45 text-secondary text-[11.5px] font-semibold">Salvar Agendamento</button>
+            </div>
+          </form>
+
+          <div id="sp-schedules-list" class="flex-1 overflow-y-auto p-3 flex flex-col gap-2 min-h-0">
+            <div class="py-8 text-center text-[12px] text-outline">Carregando agendamentos...</div>
+          </div>
+        </div>
+
+        <!-- Tab 6: Artifacts (Planos, Specs, Relatórios Versionados) -->
+        <div id="side-panel-artifacts" data-sp-panel="artifacts" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-primary shrink-0">description</span>
+              <span class="text-[12.5px] font-semibold text-on-surface truncate">Artifacts</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" id="btn-refresh-artifacts" class="p-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface transition-colors" title="Atualizar artifacts">
+                <span class="material-symbols-outlined text-[15px]">refresh</span>
+              </button>
+              <button type="button" id="btn-new-artifact" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/40 text-primary text-[11px] font-semibold transition-colors">
+                <span class="material-symbols-outlined text-[14px]">add</span>
+                <span>Novo</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Artifact List -->
+          <div id="artifacts-list" class="max-h-40 overflow-y-auto p-2 border-b border-outline-variant/50 flex flex-col gap-1 bg-surface-container-low/50 shrink-0">
+            <div class="text-[11.5px] text-outline text-center py-3">Nenhum artifact salvo ainda.</div>
+          </div>
+
+          <!-- Artifact Detail Viewer / Editor / Diff -->
+          <div id="artifact-detail-box" class="flex-1 flex flex-col min-h-0 overflow-hidden bg-[#070a12]">
+            <div class="flex flex-wrap items-center justify-between gap-1.5 px-3 py-1.5 border-b border-outline-variant/40 bg-surface-container/70 shrink-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span id="artifact-meta-badge" class="px-2 py-0.5 rounded bg-primary/15 border border-primary/35 text-primary font-mono text-[10.5px] truncate">Selecione um artifact</span>
+                <select id="artifact-version-select" class="h-6 rounded-md bg-surface-container-lowest border border-outline-variant/70 font-mono text-[10.5px] text-on-surface py-0 pl-1.5 pr-6">
+                  <option value="">v1</option>
+                </select>
+              </div>
+              <div class="inline-flex items-center p-0.5 rounded-md bg-surface-container-lowest border border-outline-variant/60 shrink-0">
+                <button type="button" id="btn-artifact-view-mode" class="px-2 py-0.5 rounded text-[10.5px] font-semibold bg-primary/15 text-primary">Ver</button>
+                <button type="button" id="btn-artifact-edit-mode" class="px-2 py-0.5 rounded text-[10.5px] font-medium text-on-surface-variant hover:text-on-surface">Editar</button>
+                <button type="button" id="btn-artifact-diff-mode" class="px-2 py-0.5 rounded text-[10.5px] font-medium text-on-surface-variant hover:text-on-surface">Diff</button>
+              </div>
+            </div>
+
+            <div id="artifact-render-view" class="flex-1 overflow-y-auto overflow-x-hidden p-3 text-[12.5px] text-on-surface/90 md-body"></div>
+            <textarea id="artifact-editor-textarea" spellcheck="false" class="hidden code-editor-textarea flex-1 w-full min-h-0" placeholder="# Título do Artifact..."></textarea>
+            <pre id="artifact-diff-view" class="hidden flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap"></pre>
+
+            <div class="flex flex-wrap items-center justify-between gap-1.5 px-3 py-2 border-t border-outline-variant/50 bg-surface-container-low/90 shrink-0">
+              <button type="button" id="btn-artifact-delete" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 hover:border-error/40 text-on-surface-variant hover:text-error text-[11px] font-medium transition-colors">
+                <span class="material-symbols-outlined text-[14px]">delete</span>
+                <span>Excluir</span>
+              </button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="btn-artifact-save" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-surface-container-high hover:bg-primary/20 border border-outline-variant/70 hover:border-primary/40 text-on-surface hover:text-primary text-[11px] font-semibold transition-colors">
+                  <span class="material-symbols-outlined text-[14px]">save</span>
+                  <span>Salvar</span>
+                </button>
+                <button type="button" id="btn-artifact-approve" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/45 text-tertiary text-[11px] font-semibold transition-colors">
+                  <span class="material-symbols-outlined text-[14px]">check_circle</span>
+                  <span>Aprovar &amp; Executar</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 7: Review (Git Status & Diff Hunks Interativos) -->
+        <div id="side-panel-review" data-sp-panel="review" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-secondary shrink-0">difference</span>
+              <span id="review-branch-badge" class="px-2 py-0.5 rounded bg-secondary/15 border border-secondary/35 text-secondary font-mono text-[10.5px] truncate">main</span>
+              <span id="review-count-badge" class="px-1.5 py-0.5 rounded-full bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[10px] shrink-0">0 arquivos</span>
+            </div>
+            <button type="button" id="btn-refresh-review" class="p-1 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant hover:text-on-surface transition-colors shrink-0" title="Atualizar status Git e diffs">
+              <span class="material-symbols-outlined text-[15px]">refresh</span>
+            </button>
+          </div>
+          <div id="review-files-list" class="flex-1 overflow-y-auto overflow-x-hidden p-2.5 flex flex-col gap-2 min-h-0">
+            <div class="py-8 text-center text-[12px] text-outline">Clique em atualizar para carregar alterações Git do workspace.</div>
+          </div>
+        </div>
+
+        <!-- Tab 8: Workflows (Pipelines Reutilizáveis) -->
+        <div id="side-panel-workflows" data-sp-panel="workflows" class="hidden flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div class="flex items-center justify-between gap-2 px-3 py-2 border-b border-outline-variant/50 bg-surface-container-lowest/70 shrink-0">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="material-symbols-outlined text-[16px] text-tertiary shrink-0">account_tree</span>
+              <span class="text-[12.5px] font-semibold text-on-surface truncate">Workflows</span>
+            </div>
+            <button type="button" id="btn-toggle-wf-form" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-tertiary/15 hover:bg-tertiary/25 border border-tertiary/40 text-tertiary text-[11px] font-semibold transition-colors shrink-0">
+              <span class="material-symbols-outlined text-[14px]">add</span>
+              <span>Novo Workflow</span>
+            </button>
+          </div>
+
+          <form id="workflow-create-form" class="hidden p-3 border-b border-outline-variant/60 bg-surface-container/75 flex flex-col gap-2 shrink-0">
+            <input id="wf-name" type="text" placeholder="Nome do workflow (ex: Build & Test)" class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-tertiary focus:ring-0 text-[12px] text-on-surface" />
+            <input id="wf-desc" type="text" placeholder="Descrição curta do pipeline..." class="w-full min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-tertiary focus:ring-0 text-[11.5px] text-on-surface" />
+            <textarea id="wf-steps-json" rows="4" spellcheck="false" placeholder='Etapas (1 comando/prompt por linha ou JSON [{"name":"Test","command":"cargo test"}])' class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-tertiary focus:ring-0 font-mono text-[11.5px] text-on-surface"></textarea>
+            <div class="flex justify-end">
+              <button type="button" id="btn-save-workflow" class="px-3 py-1.5 rounded-lg bg-tertiary/20 hover:bg-tertiary/30 border border-tertiary/45 text-tertiary text-[11.5px] font-semibold">Salvar Workflow</button>
+            </div>
+          </form>
+
+          <div id="workflows-list" class="flex-1 overflow-y-auto overflow-x-hidden p-2.5 flex flex-col gap-2 min-h-0">
+            <div class="py-6 text-center text-[12px] text-outline">Nenhum workflow encontrado.</div>
+          </div>
+
+          <div class="border-t border-outline-variant/50 bg-[#070a12] flex flex-col max-h-48 shrink-0">
+            <div class="px-3 py-1 border-b border-outline-variant/40 bg-surface-container/60 text-[10.5px] font-semibold uppercase tracking-wider text-outline">Log de Execução</div>
+            <pre id="workflow-run-output" class="flex-1 overflow-y-auto p-2.5 font-mono text-[11px] leading-relaxed text-on-surface-variant whitespace-pre-wrap">Aguardando execução...</pre>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 3. Right-Side Parameters & Live Telemetry Drawer (Slide-Over Sheet on Mobile · Docked 320px on Desktop) -->
+      <aside id="right-drawer" class="hidden fixed inset-y-0 right-0 z-40 w-[min(20rem,90vw)] shadow-2xl lg:static lg:inset-auto lg:z-20 lg:w-80 lg:shadow-none shrink-0 h-full bg-surface-container-low/98 backdrop-blur-xl border-l border-outline-variant/70 flex-col justify-between p-4 overflow-y-auto">
+        <div class="flex flex-col gap-5">
+          <div class="flex items-center justify-between pb-3 border-b border-outline-variant/50">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-primary">tune</span>
+              <h2 class="text-[15px] font-semibold text-on-surface">Parâmetros &amp; Telemetria</h2>
+            </div>
+            <button type="button" id="close-drawer-btn" class="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" title="Fechar painel">
+              <span class="material-symbols-outlined text-[18px]">close</span>
+            </button>
+          </div>
+
+          <!-- Sliders -->
+          <div class="flex flex-col gap-4">
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label class="text-[12px] font-medium text-on-surface-variant" for="temp-slider">Temperatura</label>
+                <span id="temp-val" class="font-mono text-[12px] text-primary bg-primary-container/15 px-2 py-0.5 rounded">0.0</span>
+              </div>
+              <input id="temp-slider" type="range" min="0.0" max="1.2" step="0.1" value="0.0" class="w-full" />
+              <div class="flex justify-between text-[10.5px] text-outline">
+                <span>0.0 (Greedy MTP)</span><span>1.2 (Criativo)</span>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label class="text-[12px] font-medium text-on-surface-variant" for="topp-slider">Top-P</label>
+                <span id="topp-val" class="font-mono text-[12px] text-primary bg-primary-container/15 px-2 py-0.5 rounded">0.90</span>
+              </div>
+              <input id="topp-slider" type="range" min="0.1" max="1.0" step="0.05" value="0.90" class="w-full" />
+              <div class="flex justify-between text-[10.5px] text-outline"><span>0.1</span><span>1.0</span></div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div class="flex items-center justify-between">
+                <label class="text-[12px] font-medium text-on-surface-variant" for="tokens-slider">Max Tokens</label>
+                <span id="tokens-val" class="font-mono text-[12px] text-primary bg-primary-container/15 px-2 py-0.5 rounded">1024</span>
+              </div>
+              <input id="tokens-slider" type="range" min="128" max="4096" step="128" value="1024" class="w-full" />
+              <div class="flex justify-between text-[10.5px] text-outline"><span>128</span><span>4096</span></div>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="text-[12px] font-medium text-on-surface-variant">Stop Sequences</label>
+              <div id="stop-chips-wrap" class="flex flex-wrap items-center gap-1.5 p-2 rounded-lg bg-surface-container-lowest border border-outline-variant/60">
+                <input id="stop-input" type="text" placeholder="+ Enter p/ adicionar" class="flex-1 min-w-[110px] bg-transparent border-0 focus:ring-0 p-0 font-mono text-[12px] text-on-surface placeholder:text-outline" />
+              </div>
+            </div>
+
+            <!-- Per-Conversation System Prompt / Personas -->
+            <div class="flex flex-col gap-1.5 pt-2 border-t border-outline-variant/40">
+              <div class="flex items-center justify-between gap-2">
+                <label class="text-[12px] font-medium text-on-surface-variant flex items-center gap-1.5" for="conv-system-prompt">
+                  <span class="material-symbols-outlined text-[15px] text-primary">psychology_alt</span>
+                  <span>Persona / System Prompt</span>
+                </label>
+                <button type="button" id="clear-system-prompt-btn" class="text-[10.5px] font-mono text-outline hover:text-error transition-colors" title="Remover persona desta conversa">Limpar</button>
+              </div>
+              <div id="persona-presets-wrap" class="flex flex-wrap gap-1"></div>
+              <textarea id="conv-system-prompt" rows="3" placeholder="Instruções específicas para esta conversa..." class="w-full px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-primary focus:ring-0 text-[12px] text-on-surface placeholder:text-outline leading-relaxed resize-y"></textarea>
+              <span class="text-[10.5px] text-outline">Aplicado apenas a esta conversa (preserva Prefix Cache).</span>
+            </div>
+
+            <div class="flex flex-col gap-1.5 pt-2 border-t border-outline-variant/40">
+              <label class="text-[12px] font-medium text-on-surface-variant flex items-center gap-1.5" for="agent-cwd-input">
+                <span class="material-symbols-outlined text-[15px] text-secondary">folder_open</span>
+                <span>Pasta do Agente Local</span>
+              </label>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <input id="agent-cwd-input" type="text" placeholder="Diretório padrão do servidor" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 font-mono text-[11.5px] text-on-surface placeholder:text-outline" title="Pasta raiz usada pelo Modo Agente para ler/editar arquivos e executar comandos" />
+                <button type="button" id="agent-cwd-browse-btn" class="p-1.5 rounded-lg bg-surface-container-high hover:bg-primary/15 border border-outline-variant/70 hover:border-primary/45 text-on-surface-variant hover:text-primary transition-colors shrink-0" title="Procurar pasta no PC">
+                  <span class="material-symbols-outlined text-[16px]">folder_open</span>
+                </button>
+              </div>
+              <span class="text-[10.5px] text-outline">Usada no modo Projeto (workspace) e como diretório inicial de comandos.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Telemetry Stats -->
+        <div class="mt-6 pt-4 border-t border-outline-variant/50 flex flex-col gap-2">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-[11px] font-medium text-outline uppercase tracking-wider">Telemetria ao Vivo</span>
+            <span id="drawer-status-dot" class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">Prefix Cache Hits</span>
+            <span id="stat-prefix" class="font-mono text-[12px] text-tertiary">0 (0 tok)</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">MoE VRAM Hit-Rate</span>
+            <span id="stat-moe" class="font-mono text-[12px] text-secondary">--</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">Fila / Gerados</span>
+            <span id="stat-queue" class="font-mono text-[12px] text-on-surface">0 / 8</span>
+          </div>
+          <div class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex items-center justify-between">
+            <span class="text-[12.5px] text-on-surface-variant">Tokens / Cancelados</span>
+            <span id="stat-tokens" class="font-mono text-[12px] text-on-surface-variant">0 · 0</span>
+          </div>
+          <div id="stat-db-card" class="p-2.5 rounded-lg bg-surface-container/90 border border-outline-variant/50 flex flex-col gap-1" title="Banco SQLite local">
+            <div class="flex items-center justify-between">
+              <span class="text-[12.5px] text-on-surface-variant flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[14px] text-tertiary">database</span>
+                SQLite Local
+              </span>
+              <span id="stat-db" class="font-mono text-[11.5px] text-tertiary">--</span>
+            </div>
+            <span id="stat-db-path" class="font-mono text-[10px] text-outline truncate"></span>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+

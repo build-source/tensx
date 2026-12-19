@@ -2215,6 +2215,90 @@ dependencies = [
 ]
 
 [[package]]
+name = "tensx-architectures"
+version = "3.0.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tensx-cli"
+version = "3.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "clap",
+ "flate2",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "ignore",
+ "libc",
+ "lopdf",
+ "mimalloc",
+ "portable-pty",
+ "rayon",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tensx-architectures",
+ "tensx-cuda",
+ "tensx-format",
+ "tensx-model",
+ "tokenizers",
+ "tokio",
+ "tokio-stream",
+ "tokio-tungstenite",
+ "tungstenite",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tensx-cuda"
+version = "3.0.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "libloading",
+ "sha2",
+ "tensx-format",
+]
+
+[[package]]
+name = "tensx-format"
+version = "3.0.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "memmap2",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "tensx-model"
+version = "3.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "image",
+ "rayon",
+ "serde",
+ "serde_json",
+ "tensx-architectures",
+ "tensx-cuda",
+ "tensx-format",
+ "tokenizers",
+]
+
+[[package]]
 name = "termios"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2945,77 +3029,6 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "wmap-cli"
-version = "2.6.3"
-dependencies = [
- "anyhow",
- "axum",
- "base64 0.22.1",
- "clap",
- "flate2",
- "futures-util",
- "getrandom 0.2.17",
- "hex",
- "ignore",
- "lopdf",
- "mimalloc",
- "portable-pty",
- "rayon",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
- "tokio-stream",
- "tokio-tungstenite",
- "tungstenite",
- "windows-sys 0.61.2",
- "wmap-cuda",
- "wmap-format",
- "wmap-model",
-]
-
-[[package]]
-name = "wmap-cuda"
-version = "2.6.3"
-dependencies = [
- "anyhow",
- "hex",
- "libloading",
- "sha2",
- "wmap-format",
-]
-
-[[package]]
-name = "wmap-format"
-version = "2.6.3"
-dependencies = [
- "anyhow",
- "hex",
- "memmap2",
- "rayon",
- "serde",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "wmap-model"
-version = "2.6.3"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "image",
- "rayon",
- "serde",
- "serde_json",
- "tokenizers",
- "wmap-cuda",
- "wmap-format",
-]
 
 [[package]]
 name = "writeable"

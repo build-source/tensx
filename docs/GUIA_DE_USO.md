@@ -1,29 +1,29 @@
-# Guia Completo do WMap Studio (`v2.5.1`)
+# Guia Completo do TensX Studio (`v2.5.1`)
 
-Para servir um único modelo com autenticação obrigatória, consulte o [guia de operação e rollback](RELEASE_CANDIDATE.md). No Linux, o pacote inclui o comando `wmap-inference`. Os resultados atuais estão no [benchmark 2.5.1](../reports/BENCHMARK_WMAP_2_5_0.md).
+Para servir um único modelo com autenticação obrigatória, consulte o [guia de operação e rollback](RELEASE_CANDIDATE.md). No Linux, o pacote inclui o comando `tensx-inference`. Os resultados atuais estão no [benchmark 2.5.1](../reports/BENCHMARK_WMAP_2_5_0.md).
 
-O **WMap** é uma plataforma local e privada de inferência e engenharia assistida por IA composta por três camadas integradas em um **binário único em Rust + CUDA**:
+O **TensX** é uma plataforma local e privada de inferência e engenharia assistida por IA composta por três camadas integradas em um **binário único em Rust + CUDA**:
 
-1. **Formato `.wmap` (BF16 100% Sem Perdas):** compactação reversível bit a bit de pesos HuggingFace (`safetensors`) com verificação SHA-256.
+1. **Formato `.tensx` (BF16 100% Sem Perdas):** compactação reversível bit a bit de pesos HuggingFace (`safetensors`) com verificação SHA-256.
 2. **Motor Nativo Rust + CUDA:** servidor HTTP/WebSocket de alta performance compatível com as APIs **OpenAI (`/v1`)** e **Ollama (`/api`)**, com **Prefix Cache (VRAM + RAM LRU)** e **MTP experimental (`spec-k`)**.
-3. **WMap Studio (Interface Web & PWA):** ambiente completo de **Chat com Internet**, **Projetos**, **Skills (`SKILL.md`)**, **Modo Agente**, **Terminal PTY**, **Navegador Chrome CDP**, **Review Git** e **Controle Remoto Mobile**.
+3. **TensX Studio (Interface Web & PWA):** ambiente completo de **Chat com Internet**, **Projetos**, **Skills (`SKILL.md`)**, **Modo Agente**, **Terminal PTY**, **Navegador Chrome CDP**, **Review Git** e **Controle Remoto Mobile**.
 
 ---
 
-## 1. Como o WMap Funciona (Arquitetura)
+## 1. Como o TensX Funciona (Arquitetura)
 
 ### Modelo Offline × Orquestrador Studio
-- Um modelo de linguagem local (`.wmap`) processa apenas tokens na GPU — ele não possui placa de rede nem relógio próprio.
-- Quem fornece **acesso à internet**, **data/hora atual**, **leitura de arquivos**, **terminal**, **Chrome** e **MCPs** é o **WMap Studio** (orquestrador em Rust), injetando contexto verificado ou executando ferramentas em tempo real.
+- Um modelo de linguagem local (`.tensx`) processa apenas tokens na GPU — ele não possui placa de rede nem relógio próprio.
+- Quem fornece **acesso à internet**, **data/hora atual**, **leitura de arquivos**, **terminal**, **Chrome** e **MCPs** é o **TensX Studio** (orquestrador em Rust), injetando contexto verificado ou executando ferramentas em tempo real.
 
 ### Prefix Cache (VRAM + RAM LRU) e o Selo `RAM`
 - Nas conversas do **Chat**, o sistema mantém as instruções estáticas (Persona + Regras + Skills) no topo. O contexto dinâmico de cada turno é preservado no histórico enviado ao modelo para permitir a reutilização do prefixo.
 - Isso preserva o **Prefix Cache**: as 4 conversas mais recentes elegíveis ficam com o selo **`RAM`** na barra lateral, reduzindo drasticamente o tempo até o primeiro token (TTFT) ao alternar entre conversas.
 
 ### Persistência Local 100% Privada
-- **Conversas, anexos, histórico e busca FTS5:** `~/.local/share/wmap/studio.db` (SQLite com modo WAL e indexação textual tolerante a acentos).
-- **Cache inteligente de contexto e compactação:** `~/.local/share/wmap/context_cache.db`.
-- **Regras, Skills, Hooks, MCPs e Workspaces:** `~/.config/wmap/` (ou `%APPDATA%\wmap\` no Windows).
+- **Conversas, anexos, histórico e busca FTS5:** `~/.local/share/tensx/studio.db` (SQLite com modo WAL e indexação textual tolerante a acentos).
+- **Cache inteligente de contexto e compactação:** `~/.local/share/tensx/context_cache.db`.
+- **Regras, Skills, Hooks, MCPs e Workspaces:** `~/.config/tensx/` (ou `%APPDATA%\tensx\` no Windows).
 
 ---
 
@@ -31,10 +31,10 @@ O **WMap** é uma plataforma local e privada de inferência e engenharia assisti
 
 1. **Inicie o servidor** (ou verifique se o serviço está ativo):
    ```bash
-   wmap serve --models-dir ~/.local/share/wmap/models --port 11434 --max-seq 16384 --prewarm --spec-k 0
+   tensx serve --models-dir ~/.local/share/tensx/models --port 11434 --max-seq 16384 --prewarm --spec-k 0
    ```
-2. **Abra o WMap Studio** no navegador em `http://127.0.0.1:11434/` (ou clique em **Guia do WMap** na barra lateral a qualquer momento).
-3. **Baixe ou selecione um modelo `.wmap`:**
+2. **Abra o TensX Studio** no navegador em `http://127.0.0.1:11434/` (ou clique em **Guia do TensX** na barra lateral a qualquer momento).
+3. **Baixe ou selecione um modelo `.tensx`:**
    - Clique em **Modelos** na barra lateral para baixar pacotes direto do Hugging Face e alternar entre modelos sob demanda pelo seletor no topo.
 4. **Escolha um Projeto (opcional):**
    - No topo da barra lateral esquerda, clique no botão de pasta (**Abrir pasta do PC**) ou em **Projetos** para navegar pelas pastas do computador e ativar seu repositório.
@@ -67,7 +67,7 @@ O modo **Chat** é otimizado para conversa direta, análise multimodal e pesquis
 
 ## 4. Projetos & Navegador Visual de Pastas
 
-O seletor de **Projetos** no topo da barra lateral conecta todo o WMap Studio à pasta do seu código:
+O seletor de **Projetos** no topo da barra lateral conecta todo o TensX Studio à pasta do seu código:
 
 - **Navegador de Pastas do PC (`/project`):** navegue pelas pastas reais do computador, suba diretórios (`..`), use atalhos rápidos (`Home`, `Documentos`, `Projetos`), filtre subpastas, veja indicadores **`Git`** e **`Skills`** e crie novas pastas sem digitar caminhos manualmente.
 - **Sincronização Global:** ao abrir um projeto, `@arquivos`, `Ctrl+Shift+F` (busca global no código), Explorador, Editor Inline, Review Git, Terminal PTY, Regras (`AGENTS.md` / `CLAUDE.md` / `.cursorrules`) e Skills do Projeto passam a apontar automaticamente para essa pasta.
@@ -80,8 +80,8 @@ Compatível com o padrão **`SKILL.md`** de frontmatter YAML:
 
 | Nível | Onde fica | Como funciona |
 | :--- | :--- | :--- |
-| **Global** | `~/.config/wmap/skills/<nome>/SKILL.md` *(ou `%APPDATA%\wmap\skills\`)* | Disponível em qualquer projeto e conversa |
-| **Projeto** | `.wmap/skills/`, `.agents/skills/` ou `.claude/skills/` | Descoberta automática quando o projeto está aberto; tem prioridade sobre a Global |
+| **Global** | `~/.config/tensx/skills/<nome>/SKILL.md` *(ou `%APPDATA%\tensx\skills\`)* | Disponível em qualquer projeto e conversa |
+| **Projeto** | `.tensx/skills/`, `.agents/skills/` ou `.claude/skills/` | Descoberta automática quando o projeto está aberto; tem prioridade sobre a Global |
 | **Conversa** | Salva no SQLite por conversa | Ative ou desative no botão **Skills** do compositor (`/skills`) sem poluir o contexto das outras conversas |
 
 Exemplo de arquivo `SKILL.md`:
@@ -129,13 +129,13 @@ Alterne para **Agente** no cabeçalho para liberar execução autônoma local co
 2. Acesse pelo celular na rede Wi-Fi local, Tailscale ou **Túnel HTTPS (Cloudflare)** com sincronização em tempo real entre computador e telefone (SSE). Para acesso pela internet, use HTTPS. O Wi-Fi local por HTTP não criptografa o tráfego; prefira uma rede confiável ou Tailscale.
 3. Em **Dispositivos conectados**, atualize a lista e use **Desconectar** para revogar uma sessão. No celular, a opção **Encerrar sessão** também revoga seu acesso. Desativar o remoto revoga todas as sessões. Após a atualização para este sistema de pareamento, será necessário parear novamente.
    Os dois dispositivos precisam acessar a mesma instância do servidor. A sincronização reconcilia o histórico periodicamente se o fluxo de eventos estiver indisponível. Alterações concorrentes são verificadas por revisão para evitar sobrescritas silenciosas.
-4. Instale o WMap Studio como aplicativo (**PWA**) no desktop ou celular e ative o sino de **Notificações** na barra lateral para ser avisado quando agentes longos terminarem ou aguardarem aprovação.
+4. Instale o TensX Studio como aplicativo (**PWA**) no desktop ou celular e ative o sino de **Notificações** na barra lateral para ser avisado quando agentes longos terminarem ou aguardarem aprovação.
 
 ---
 
 ## 8. APIs Compatíveis (OpenAI & Ollama), IDEs & CLI
 
-O WMap expõe simultaneamente endpoints **OpenAI-compatible** e **Ollama-compatible** na porta `11434`:
+O TensX expõe simultaneamente endpoints **OpenAI-compatible** e **Ollama-compatible** na porta `11434`:
 
 - **OpenAI Base URL (Cursor, Cline, Continue, Roo Code, SDKs):** `http://127.0.0.1:11434/v1`
 - **Ollama URL (Open WebUI, Continue, scripts Ollama):** `http://127.0.0.1:11434`
@@ -145,7 +145,7 @@ O WMap expõe simultaneamente endpoints **OpenAI-compatible** e **Ollama-compati
 curl http://127.0.0.1:11434/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "seu-modelo-wmap",
+    "model": "seu-modelo-tensx",
     "temperature": 0.0,
     "messages": [{"role": "user", "content": "Explique Prefix Cache em 3 linhas."}]
   }'
@@ -155,21 +155,21 @@ curl http://127.0.0.1:11434/health
 curl http://127.0.0.1:11434/metrics
 ```
 
-### Comandos CLI Principais (`wmap`)
+### Comandos CLI Principais (`tensx`)
 ```bash
-wmap compile ./modelo-hf ./modelo-wmap   # Compila .safetensors -> .wmap (BF16 sem perdas)
-wmap inspect ./modelo-wmap               # Lista metadados e tensores
-wmap verify ./modelo-wmap                # Valida checksums SHA-256 bit a bit
-wmap restore ./modelo-wmap ./restaurado  # Restaura .safetensors originais bit a bit
-wmap bench ./modelo-wmap                 # Benchmark de TTFT, tok/s e VRAM
-wmap serve --models-dir ./models         # Sobe servidor HTTP + WMap Studio
+tensx compile ./modelo-hf ./modelo-tensx   # Compila .safetensors -> .tensx (BF16 sem perdas)
+tensx inspect ./modelo-tensx               # Lista metadados e tensores
+tensx verify ./modelo-tensx                # Valida checksums SHA-256 bit a bit
+tensx restore ./modelo-tensx ./restaurado  # Restaura .safetensors originais bit a bit
+tensx bench ./modelo-tensx                 # Benchmark de TTFT, tok/s e VRAM
+tensx serve --models-dir ./models         # Sobe servidor HTTP + TensX Studio
 ```
 
 ### Variáveis de Ambiente Úteis
-- `WMAP_SEARCH_URL`: URL do seu SearXNG privado (ex.: `http://127.0.0.1:8888`) para priorizá-lo na busca web.
-- `WMAP_BRAVE_API_KEY` / `BRAVE_API_KEY`: chave opcional da Brave Search API.
-- `WMAP_TAVILY_API_KEY` / `TAVILY_API_KEY`: chave opcional da Tavily Search API.
-- `WMAP_REMOTE_TUNNEL_HOST` / `WMAP_CLOUDFLARED_TUNNEL`: hostname/túnel nomeado Cloudflare para acesso remoto HTTPS fixo.
+- `TENSX_SEARCH_URL`: URL do seu SearXNG privado (ex.: `http://127.0.0.1:8888`) para priorizá-lo na busca web.
+- `TENSX_BRAVE_API_KEY` / `BRAVE_API_KEY`: chave opcional da Brave Search API.
+- `TENSX_TAVILY_API_KEY` / `TAVILY_API_KEY`: chave opcional da Tavily Search API.
+- `TENSX_REMOTE_TUNNEL_HOST` / `TENSX_CLOUDFLARED_TUNNEL`: hostname/túnel nomeado Cloudflare para acesso remoto HTTPS fixo.
 
 ---
 
@@ -177,7 +177,7 @@ wmap serve --models-dir ./models         # Sobe servidor HTTP + WMap Studio
 
 | Comando / Atalho | Ação |
 | :--- | :--- |
-| `/guia` ou `/help` | Abre este Guia interativo dentro do WMap Studio |
+| `/guia` ou `/help` | Abre este Guia interativo dentro do TensX Studio |
 | `/web [consulta]` | Alterna Web no Chat ou força pesquisa imediata na internet |
 | `/project` | Abre o Seletor de Projetos e Navegador Visual de Pastas |
 | `/skills` | Abre o Gerenciador de Skills (Conversa, Projeto e Global) |
@@ -200,5 +200,5 @@ wmap serve --models-dir ./models         # Sobe servidor HTTP + WMap Studio
 
 - **Temperatura `0.0` vs Criativa:** use `0.0` para código, ferramentas do Agente e respostas determinísticas com geração greedy; use `0.6–0.8` para escrita criativa.
 - **Mantenha o Prefix Cache ativo:** evite editar a Persona ou Regras globais no meio de conversas longas quando quiser TTFT mínimo; use **Ramificar** para testar ideias alternativas a partir de um ponto intermediário.
-- **Busca Web Privada:** se quiser total controle dos resultados de busca, suba uma instância local de SearXNG e defina `WMAP_SEARCH_URL=http://127.0.0.1:8888`.
+- **Busca Web Privada:** se quiser total controle dos resultados de busca, suba uma instância local de SearXNG e defina `TENSX_SEARCH_URL=http://127.0.0.1:8888`.
 - **Segurança no Modo Agente:** prefira o modo `workspace` no dia a dia — todas as edições criam **Checkpoints** restauráveis em 1 clique.

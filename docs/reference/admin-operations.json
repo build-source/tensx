@@ -2431,6 +2431,95 @@
       "method": "GET",
       "path": "/health"
     },
+    "hf_inspect": {
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "additionalProperties": true,
+            "properties": {
+              "repo_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo_id"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "method": "GET",
+      "path": "/api/studio/models/hf/inspect"
+    },
+    "hf_install": {
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "additionalProperties": true,
+            "properties": {
+              "repo_id": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "repo_id",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "query": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "method": "POST",
+      "path": "/api/studio/models/hf/install"
+    },
+    "hf_search": {
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "additionalProperties": true,
+            "properties": {
+              "q": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "q"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "method": "GET",
+      "path": "/api/studio/models/hf/search"
+    },
     "import_mcp_json": {
       "inputSchema": {
         "additionalProperties": false,

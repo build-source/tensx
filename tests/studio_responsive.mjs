@@ -1,5 +1,5 @@
-// Build wmap first, then run with Node >= 22 and Chrome installed.
-// WMAP_BINARY=/path/to/wmap CHROME_BIN=google-chrome node tests/studio_responsive.mjs
+// Build tensx first, then run with Node >= 22 and Chrome installed.
+// TENSX_BINARY=/path/to/tensx CHROME_BIN=google-chrome node tests/studio_responsive.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,14 +8,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const temp = await mkdtemp(join(tmpdir(), 'wmap-responsive-'));
+const temp = await mkdtemp(join(tmpdir(), 'tensx-responsive-'));
 const models = join(temp, 'models');
 await mkdir(models);
 const socket = createServer();
 await new Promise(r => socket.listen(0, '127.0.0.1', r));
 const port = socket.address().port;
 await new Promise(r => socket.close(r));
-const binary = process.env.WMAP_BINARY || resolve('engine/target/debug/wmap');
+const binary = process.env.TENSX_BINARY || resolve('engine/target/debug/tensx');
 const server = spawn(binary, ['serve', '--models-dir', models, '--port', String(port),
   '--db-path', join(temp, 'studio.db')], {
   env: { ...process.env, HOME: temp, XDG_CONFIG_HOME: join(temp, 'config'), XDG_DATA_HOME: join(temp, 'data') },
@@ -25,12 +25,12 @@ let chrome, ws;
 try {
   let ready = false;
   for (let i = 0; i < 150; i++) {
-    if (server.exitCode !== null) throw Error('WMap exited before serving the test UI');
+    if (server.exitCode !== null) throw Error('TensX exited before serving the test UI');
     try { ready = (await (await fetch('http://127.0.0.1:' + port, {headers:{Accept:'text/html'}})).text()).includes('id="studio-header"'); } catch {}
     if (ready) break;
     await sleep(100);
   }
-  assert.ok(ready, 'WMap Studio did not start');
+  assert.ok(ready, 'TensX Studio did not start');
   const profile = join(temp, 'chrome');
   const flags = ['--headless=new', '--disable-dev-shm-usage', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, '--no-first-run', 'about:blank'];
@@ -85,7 +85,7 @@ try {
     await sleep(200);
   }
   assert.ok(ready, 'Studio or its CSS did not load (Tailwind CDN must be reachable)');
-  await evaluate(`document.getElementById('selected-model-name').textContent = 'qwen4-35b-a3b-wmap-long-model-name';
+  await evaluate(`document.getElementById('selected-model-name').textContent = 'qwen4-35b-a3b-tensx-long-model-name';
     document.getElementById('header-update-btn').classList.remove('hidden');
     document.getElementById('header-update-btn').classList.add('flex');
     document.getElementById('header-update-label').textContent = 'Atualizar v2.6.0';`);
@@ -145,7 +145,7 @@ try {
     document.getElementById('apply-update-btn').disabled = true;
     document.querySelector('#apply-update-btn span:last-child').textContent = 'Atualizando...';
     document.getElementById('upd-progress-wrap').classList.remove('hidden');
-    document.getElementById('upd-progress-msg').textContent = 'Reiniciando WMap para v2.6.2...';
+    document.getElementById('upd-progress-msg').textContent = 'Reiniciando TensX para v2.6.2...';
     document.getElementById('upd-progress-pct').textContent = '99%';`);
   for (const [width, height] of [[280, 500], [320, 568], [360, 640], [393, 873], [412, 915], [600, 700], [768, 500], [1024, 768]]) {
     await viewport(width, height);

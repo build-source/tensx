@@ -10,15 +10,15 @@ import sys
 
 MODES = {
     "reference": {},
-    "cache_only": {"WMAP_MOE_CACHE": "1"},
-    "grouped": {"WMAP_MOE_FUSED": "1"},
-    "graph": {"WMAP_MOE_FUSED": "1", "WMAP_MOE_GRAPH": "1"},
-    "cache": {"WMAP_MOE_FUSED": "1", "WMAP_MOE_GRAPH": "1", "WMAP_MOE_CACHE": "1"},
-    "pinned": {"WMAP_MOE_FUSED": "1", "WMAP_MOE_PINNED_ROUTER": "1"},
-    "pinned_graph": {"WMAP_MOE_PINNED_ROUTER": "1", "WMAP_MOE_FUSED": "1", "WMAP_MOE_GRAPH": "1"},
+    "cache_only": {"TENSX_MOE_CACHE": "1"},
+    "grouped": {"TENSX_MOE_FUSED": "1"},
+    "graph": {"TENSX_MOE_FUSED": "1", "TENSX_MOE_GRAPH": "1"},
+    "cache": {"TENSX_MOE_FUSED": "1", "TENSX_MOE_GRAPH": "1", "TENSX_MOE_CACHE": "1"},
+    "pinned": {"TENSX_MOE_FUSED": "1", "TENSX_MOE_PINNED_ROUTER": "1"},
+    "pinned_graph": {"TENSX_MOE_PINNED_ROUTER": "1", "TENSX_MOE_FUSED": "1", "TENSX_MOE_GRAPH": "1"},
     "mtp1": {},
     "mtp2": {},
-    "lru_index": {"WMAP_MOE_LRU_INDEX": "1"},
+    "lru_index": {"TENSX_MOE_LRU_INDEX": "1"},
 }
 
 MODE_SPEC_K = {"mtp1": 1, "mtp2": 2}
@@ -27,7 +27,7 @@ MODE_SPEC_K = {"mtp1": 1, "mtp2": 2}
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle")
-    parser.add_argument("--binary", default="engine/target/release/wmap")
+    parser.add_argument("--binary", default="engine/target/release/tensx")
     parser.add_argument("--prompt", default="Explique a diferença entre memória RAM e SSD.")
     parser.add_argument("--tokens", type=int, default=16)
     parser.add_argument("--max-seq", type=int, default=256)
@@ -52,14 +52,14 @@ def main():
         order = args.modes if repeat % 2 == 0 else list(reversed(args.modes))
         for mode in order:
             env = os.environ.copy()
-            for key in ("WMAP_MOE_FUSED", "WMAP_MOE_GRAPH", "WMAP_MOE_CACHE",
-                        "WMAP_MOE_VERIFY", "WMAP_QWEN4_SERIAL_PREFILL",
-                        "WMAP_MOE_PINNED_ROUTER", "WMAP_MOE_PROFILE", "WMAP_MOE_LRU_INDEX"):
+            for key in ("TENSX_MOE_FUSED", "TENSX_MOE_GRAPH", "TENSX_MOE_CACHE",
+                        "TENSX_MOE_VERIFY", "TENSX_QWEN4_SERIAL_PREFILL",
+                        "TENSX_MOE_PINNED_ROUTER", "TENSX_MOE_PROFILE", "TENSX_MOE_LRU_INDEX"):
                 env.pop(key, None)
             if args.serial_prefill:
-                env["WMAP_QWEN4_SERIAL_PREFILL"] = "1"
+                env["TENSX_QWEN4_SERIAL_PREFILL"] = "1"
             if args.profile:
-                env["WMAP_MOE_PROFILE"] = "1"
+                env["TENSX_MOE_PROFILE"] = "1"
             env.update(MODES[mode])
             command = [args.binary, "run", args.bundle, "--prompt", args.prompt,
                        "--tokens", str(args.tokens), "--max-seq", str(args.max_seq),
@@ -69,7 +69,7 @@ def main():
             if run.returncode:
                 print(run.stderr[-5000:], file=sys.stderr)
                 return run.returncode
-            if "[wmap-moe] captura indisponível" in run.stderr:
+            if "[tensx-moe] captura indisponível" in run.stderr:
                 print(run.stderr[-5000:], file=sys.stderr)
                 return 1
             speed = re.search(r"decode=([\d.]+) tok/s", run.stderr)
@@ -83,7 +83,7 @@ def main():
                 sample.update(mtp_accepted=int(mtp[1]), mtp_proposed=int(mtp[2]))
             if args.profile:
                 profile = re.search(
-                    r"\[wmap-moe-profile\] router_reads=(\d+) host_wait_ms=([\d.]+) pinned=(true|false)",
+                    r"\[tensx-moe-profile\] router_reads=(\d+) host_wait_ms=([\d.]+) pinned=(true|false)",
                     run.stderr,
                 )
                 if not profile:

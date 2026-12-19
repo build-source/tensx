@@ -1,7 +1,7 @@
 # Operações administrativas
 
 Referência gerada. Consulte o [JSON completo](admin-operations.json) para os schemas dos campos.
-Use `wmap admin describe NOME` para consultar a versão instalada.
+Use `tensx admin describe NOME` para consultar a versão instalada.
 
 | Operação | HTTP | Caminho | Campos de entrada |
 | --- | --- | --- | --- |
@@ -63,6 +63,9 @@ Use `wmap admin describe NOME` para consultar a versão instalada.
 | `git_revert_file` | POST | `/api/studio/git/revert-file` | `body.cwd, file` |
 | `git_review` | GET | `/api/studio/git/review` | `query.cwd, path` |
 | `health` | GET | `/health` | — |
+| `hf_inspect` | GET | `/api/studio/models/hf/inspect` | `query.repo_id` |
+| `hf_install` | POST | `/api/studio/models/hf/install` | `body.repo_id, revision` |
+| `hf_search` | GET | `/api/studio/models/hf/search` | `query.q` |
 | `import_mcp_json` | POST | `/api/studio/mcps/import` | `body.raw_json` |
 | `list_artifacts` | GET | `/api/studio/artifacts` | `query.conv_id` |
 | `list_checkpoints` | GET | `/api/studio/checkpoints` | — |

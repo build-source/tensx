@@ -1,5 +1,5 @@
 [project]
-name = "wmap-research"
+name = "tensx-research"
 version = "0.1.0"
 description = "Experimentos reversíveis de representação de pesos BF16"
 requires-python = ">=3.11"
@@ -9,4 +9,4 @@ dependencies = ["numpy>=2.3,<3"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-wmap = ["cuda/*.cu"]
+tensx = ["cuda/*.cu"]

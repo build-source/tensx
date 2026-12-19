@@ -30,21 +30,21 @@ while (($#)); do
 done
 [[ "$profile" == headless || "$profile" == studio ]] || { usage >&2; exit 2; }
 [[ "$prefix" == /* && "$prefix" != / ]] || { echo "Use um prefixo absoluto diferente de /." >&2; exit 2; }
-runtime="$prefix/lib/wmap"
-home_dir="$prefix/share/wmap"
-export WMAP_HOME="$home_dir"
-installed="$runtime/wmap"
+runtime="$prefix/lib/tensx"
+home_dir="$prefix/share/tensx"
+export TENSX_HOME="$home_dir"
+installed="$runtime/tensx"
 previous="$runtime/previous"
 if [[ "$action" == uninstall ]]; then
   [[ -f "$runtime/.managed" ]] || { echo "Instalação gerenciada não encontrada." >&2; exit 1; }
   echo "Removendo executável e atalho. Modelos, configurações e logs serão preservados."
-  rm -f -- "$prefix/bin/wmap" "$installed" "$runtime/.managed"
+  rm -f -- "$prefix/bin/tensx" "$installed" "$runtime/.managed"
   rm -rf -- "$previous"
   exit 0
 fi
 swap_previous() {
   if [[ -f "$previous/legacy-wrapper" && -x "$installed" ]]; then
-    install -m 755 "$previous/legacy-wrapper" "$prefix/bin/wmap"
+    install -m 755 "$previous/legacy-wrapper" "$prefix/bin/tensx"
     rm -f -- "$installed" "$runtime/.managed"
     rm -rf -- "$home_dir/components"
     if [[ -d "$previous/components" ]]; then cp -a -- "$previous/components" "$home_dir/components"; fi
@@ -52,13 +52,13 @@ swap_previous() {
     echo "Atalho legado restaurado. Reinicie o serviço se necessário."
     return
   fi
-  [[ -x "$installed" && -x "$previous/wmap" ]] || { echo "Backup anterior indisponível." >&2; exit 1; }
+  [[ -x "$installed" && -x "$previous/tensx" ]] || { echo "Backup anterior indisponível." >&2; exit 1; }
   local swap
   swap="$(mktemp -d "$runtime/swap.XXXXXX")"
-  cp -a -- "$installed" "$swap/wmap"
+  cp -a -- "$installed" "$swap/tensx"
   if [[ -d "$home_dir/components" ]]; then cp -a -- "$home_dir/components" "$swap/components"; fi
-  install -m 755 "$previous/wmap" "$runtime/wmap.new"
-  mv -f -- "$runtime/wmap.new" "$installed"
+  install -m 755 "$previous/tensx" "$runtime/tensx.new"
+  mv -f -- "$runtime/tensx.new" "$installed"
   mkdir -p "$home_dir"
   rm -rf -- "$home_dir/components"
   if [[ -d "$previous/components" ]]; then cp -a -- "$previous/components" "$home_dir/components"; fi
@@ -67,18 +67,18 @@ swap_previous() {
   echo "Versão anterior restaurada. Reinicie o serviço, se estiver ativo."
 }
 if [[ "$action" == rollback ]]; then swap_previous; exit 0; fi
-if [[ -z "$binary" && -x "$repo_dir/wmap" ]]; then binary="$repo_dir/wmap"; fi
+if [[ -z "$binary" && -x "$repo_dir/tensx" ]]; then binary="$repo_dir/tensx"; fi
 if [[ "$profile" == studio && -z "$source_html" && -f "$repo_dir/studio.html" ]]; then
   source_html="$repo_dir/studio.html"
 fi
 if [[ -z "$binary" ]]; then
   command -v cargo >/dev/null || { echo "Cargo não encontrado. Use --binary." >&2; exit 1; }
   if [[ "$profile" == headless ]]; then
-    (cd "$repo_dir/engine" && cargo build --locked --release -p wmap-cli --no-default-features --bin wmap)
+    (cd "$repo_dir/engine" && cargo build --locked --release -p tensx-cli --no-default-features --bin tensx)
   else
-    (cd "$repo_dir/engine" && cargo build --locked --release -p wmap-cli --bin wmap)
+    (cd "$repo_dir/engine" && cargo build --locked --release -p tensx-cli --bin tensx)
   fi
-  binary="$repo_dir/engine/target/release/wmap"
+  binary="$repo_dir/engine/target/release/tensx"
 fi
 [[ -x "$binary" ]] || { echo "Executável inválido: $binary" >&2; exit 1; }
 if [[ -n "$expected" ]]; then
@@ -91,8 +91,8 @@ if [[ "$profile" == headless ]]; then
 fi
 mkdir -p -- "$runtime" "$prefix/bin" "$home_dir"
 legacy=0
-if [[ -e "$prefix/bin/wmap" && ! -f "$runtime/.managed" ]]; then
-  if [[ -f "$prefix/bin/wmap" ]] && grep -q 'wmap-runtime' "$prefix/bin/wmap"; then
+if [[ -e "$prefix/bin/tensx" && ! -f "$runtime/.managed" ]]; then
+  if [[ -f "$prefix/bin/tensx" ]] && grep -q 'tensx-runtime' "$prefix/bin/tensx"; then
     legacy=1
   else
     echo "Atalho existente sem marca de gerenciamento. Escolha outro prefixo." >&2; exit 1
@@ -103,7 +103,7 @@ if [[ -e "$installed" && ! -f "$runtime/.managed" ]]; then
 fi
 stage="$(mktemp -d "$runtime/stage.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
-install -m 755 "$binary" "$stage/wmap"
+install -m 755 "$binary" "$stage/tensx"
 # The default source installation retains the CUDA runtime discovery of the legacy installer.
 if [[ "$prefix" == "$HOME/.local" && ${#cuda_dirs[@]} -eq 0 ]]; then
   for dir in "$repo_dir"/.venv-cuda/lib/python*/site-packages/nvidia/*/lib; do
@@ -124,12 +124,12 @@ binary_replaced=0
 cleanup_stage() {
   local code=$?
   if ((code != 0 && binary_replaced)); then
-    if [[ -x "$previous/wmap" ]]; then
-      install -m 755 "$previous/wmap" "$runtime/wmap.restore"
-      mv -f -- "$runtime/wmap.restore" "$installed"
+    if [[ -x "$previous/tensx" ]]; then
+      install -m 755 "$previous/tensx" "$runtime/tensx.restore"
+      mv -f -- "$runtime/tensx.restore" "$installed"
     else
       rm -f -- "$installed"
-      if [[ -f "$previous/legacy-wrapper" ]]; then install -m 755 "$previous/legacy-wrapper" "$prefix/bin/wmap"; fi
+      if [[ -f "$previous/legacy-wrapper" ]]; then install -m 755 "$previous/legacy-wrapper" "$prefix/bin/tensx"; fi
     fi
   fi
   if ((code != 0 && component_changed)); then
@@ -142,35 +142,35 @@ trap cleanup_stage EXIT
 component_changed=1
 if [[ "$profile" == studio ]]; then
   if [[ -n "$source_html" ]]; then
-    "$stage/wmap" component install studio --source "$source_html"
+    "$stage/tensx" component install studio --source "$source_html"
   else
-    "$stage/wmap" component install studio
+    "$stage/tensx" component install studio
   fi
 fi
 if [[ -x "$installed" || "$legacy" == 1 ]]; then
   rm -rf -- "$previous"
   mkdir -p "$previous"
-  if [[ -x "$installed" ]]; then cp -a -- "$installed" "$previous/wmap"; fi
-  if [[ "$legacy" == 1 ]]; then cp -a -- "$prefix/bin/wmap" "$previous/legacy-wrapper"; fi
+  if [[ -x "$installed" ]]; then cp -a -- "$installed" "$previous/tensx"; fi
+  if [[ "$legacy" == 1 ]]; then cp -a -- "$prefix/bin/tensx" "$previous/legacy-wrapper"; fi
   if [[ -d "$stage/components" ]]; then cp -a -- "$stage/components" "$previous/components"; fi
 fi
-if [[ "$profile" == headless ]]; then "$stage/wmap" component remove studio; fi
-mv -f -- "$stage/wmap" "$installed"
+if [[ "$profile" == headless ]]; then "$stage/tensx" component remove studio; fi
+mv -f -- "$stage/tensx" "$installed"
 binary_replaced=1
-cat > "$stage/wmap-wrapper" <<'WRAPPER'
+cat > "$stage/tensx-wrapper" <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 prefix="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-export WMAP_HOME="${WMAP_HOME:-$prefix/share/wmap}"
-export LD_LIBRARY_PATH="$prefix/lib/wmap/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$prefix/lib/wmap/wmap" "$@"
+export TENSX_HOME="${TENSX_HOME:-$prefix/share/tensx}"
+export LD_LIBRARY_PATH="$prefix/lib/tensx/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$prefix/lib/tensx/tensx" "$@"
 WRAPPER
-install -m 755 "$stage/wmap-wrapper" "$prefix/bin/wmap"
+install -m 755 "$stage/tensx-wrapper" "$prefix/bin/tensx"
 touch "$runtime/.managed"
 component_changed=0
 if [[ -n "$service_config" ]]; then
-  "$prefix/bin/wmap" service configure --file "$service_config"
-  "$prefix/bin/wmap" service install
+  "$prefix/bin/tensx" service configure --file "$service_config"
+  "$prefix/bin/tensx" service install
 fi
-echo "WMap $profile instalado em $prefix/bin/wmap"
+echo "TensX $profile instalado em $prefix/bin/tensx"
 echo "Atualize com este instalador. Use --rollback para restaurar o executável anterior."

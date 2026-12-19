@@ -1,4 +1,4 @@
-# WMap 2.6.2
+# TensX 2.6.2
 
 - Ajusta o cabeçalho do Studio à largura disponível e agrupa ações secundárias em um menu.
 - Corrige o corte dos botões no modal de atualização em celulares e telas baixas.

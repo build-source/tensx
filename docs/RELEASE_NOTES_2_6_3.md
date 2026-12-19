@@ -1,4 +1,4 @@
-# WMap 2.6.3
+# TensX 2.6.3
 
 - Corrige o corte do botão Atualizando no modal de atualização.
 - Adapta as ações ao espaço disponível, inclusive em telas estreitas e baixas.

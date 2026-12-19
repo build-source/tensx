@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 import numpy as np
-from wmap.container import pack, read_manifest, CHUNK
-from wmap.torch_cuda import read_parts
+from tensx.container import pack, read_manifest, CHUNK
+from tensx.torch_cuda import read_parts
 
 
 def fixture(root):
@@ -19,7 +19,7 @@ def fixture(root):
                                "data_offsets": [0, n]}}).encode()
     source = root/"model.safetensors"
     source.write_bytes(struct.pack("<Q", len(header))+header+words.astype("<u2").tobytes())
-    bundle = root/"model.wmap"
+    bundle = root/"model.tensx"
     pack(source, bundle)
     return bundle, words
 

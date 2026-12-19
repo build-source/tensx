@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate a local WMap inference-only server and write a JSON report."""
+"""Validate a local TensX inference-only server and write a JSON report."""
 import argparse
 import concurrent.futures
 import hashlib
@@ -54,7 +54,7 @@ def sha256_file(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", required=True, type=Path)
-    parser.add_argument("--binary", default="engine/target/release/wmap")
+    parser.add_argument("--binary", default="engine/target/release/tensx")
     parser.add_argument("--output", default="reports/release_candidate/runtime.json", type=Path)
     parser.add_argument("--prewarm", action="store_true", help="May pin tens of GiB of host RAM")
     parser.add_argument("--skip-integrity", action="store_true", help="Runtime checks only; exits 2 if they pass")
@@ -78,14 +78,14 @@ def main():
 
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith("WMAP_MOE_") or key == "WMAP_QWEN4_SERIAL_PREFILL":
+        if key.startswith("TENSX_MOE_") or key == "TENSX_QWEN4_SERIAL_PREFILL":
             env.pop(key, None)
     key = secrets.token_urlsafe(32)
-    env["WMAP_API_KEY"] = key
+    env["TENSX_API_KEY"] = key
     proc = None
     try:
         report["binary_sha256"] = sha256_file(Path(args.binary))
-        manifest = args.bundle / "model.wmap.json"
+        manifest = args.bundle / "model.tensx.json"
         if manifest.is_file():
             report["manifest_sha256"] = sha256_file(manifest)
         if not args.skip_integrity:
@@ -97,7 +97,7 @@ def main():
             check("bundle_integrity", result.returncode == 0)
         port = free_port()
         base = f"http://127.0.0.1:{port}"
-        with tempfile.TemporaryDirectory(prefix="wmap-rc-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="tensx-rc-") as tmp:
             env["XDG_DATA_HOME"] = tmp + "/data"
             env["XDG_CACHE_HOME"] = tmp + "/cache"
             command = [args.binary, "serve", str(args.bundle), "--host", "127.0.0.1",

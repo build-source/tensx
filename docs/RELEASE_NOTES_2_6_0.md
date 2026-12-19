@@ -1,4 +1,4 @@
-# WMap 2.6.0
+# TensX 2.6.0
 
 Release dos perfis Headless e Studio.
 
@@ -6,7 +6,7 @@ Release dos perfis Headless e Studio.
 
 - Instalação Headless com componente Studio opcional.
 - CLI administrativa, serviço por usuário e servidor MCP stdio.
-- Descoberta offline com `wmap capabilities --json`, `wmap admin describe NOME` e `wmap admin openapi`.
+- Descoberta offline com `tensx capabilities --json`, `tensx admin describe NOME` e `tensx admin openapi`.
 - Referência para agentes em `AGENTS.md`, `llms.txt` e `docs/COMMAND_REFERENCE.md`.
 - Instalação, atualização e rollback por perfil.
 - Escuta fora de loopback exige uma chave de API forte.

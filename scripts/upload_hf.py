@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publica um pacote `.wmap` verificado no Hugging Face Hub usando upload resumível paralelo."""
+"""Publica um pacote `.tensx` verificado no Hugging Face Hub usando upload resumível paralelo."""
 
 import argparse
 import os
@@ -10,8 +10,8 @@ from huggingface_hub import HfApi
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="Upload de pacote .wmap para o Hugging Face Hub")
-    p.add_argument("--bundle", required=True, type=Path, help="Diretório do pacote .wmap (ex.: data/artifacts/qwen3-4b-wmap)")
+    p = argparse.ArgumentParser(description="Upload de pacote .tensx para o Hugging Face Hub")
+    p.add_argument("--bundle", required=True, type=Path, help="Diretório do pacote .tensx (ex.: data/artifacts/qwen3-4b-tensx)")
     p.add_argument("--repo-id", required=True, help="ID do repositório no HF (ex.: buildsource/Qwen3-4B-WMAP)")
     p.add_argument("--readme", required=True, type=Path, help="Caminho do Model Card README.md")
     p.add_argument("--license", required=True, type=Path, help="Caminho do arquivo LICENSE (Apache-2.0)")
@@ -26,7 +26,7 @@ def main() -> None:
     if not args.license.is_file():
         sys.exit(f"Erro: LICENSE não encontrado: {args.license}")
 
-    # Copia README.md e LICENSE para dentro do pacote (sem alterar nenhum shard .wmap!)
+    # Copia README.md e LICENSE para dentro do pacote (sem alterar nenhum shard .tensx!)
     shutil.copy2(args.readme, args.bundle / "README.md")
     shutil.copy2(args.license, args.bundle / "LICENSE")
 

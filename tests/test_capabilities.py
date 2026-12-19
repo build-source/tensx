@@ -6,10 +6,10 @@ import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = os.environ.get("WMAP_TEST_STUDIO") or os.environ.get("WMAP_TEST_BINARY")
+BINARY = os.environ.get("TENSX_TEST_STUDIO") or os.environ.get("TENSX_TEST_BINARY")
 
 
-@unittest.skipUnless(BINARY, "set WMAP_TEST_BINARY or WMAP_TEST_STUDIO")
+@unittest.skipUnless(BINARY, "set TENSX_TEST_BINARY or TENSX_TEST_STUDIO")
 class Capabilities(unittest.TestCase):
     def run_cli(self, *args, input=None, ok=True):
         result = subprocess.run([BINARY, *args], input=input, text=True, capture_output=True, timeout=15)
@@ -46,8 +46,8 @@ class Capabilities(unittest.TestCase):
 
     def test_non_loopback_requires_key(self):
         env = os.environ.copy()
-        env.pop("WMAP_API_KEY", None)
+        env.pop("TENSX_API_KEY", None)
         result = subprocess.run([BINARY, "serve", "--host", "0.0.0.0"], env=env,
                                 capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("WMAP_API_KEY", result.stderr)
+        self.assertIn("TENSX_API_KEY", result.stderr)

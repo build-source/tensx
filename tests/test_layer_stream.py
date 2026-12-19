@@ -12,7 +12,7 @@ class StreamTests(unittest.TestCase):
             from transformers import Qwen3Config, Qwen3ForCausalLM
         except ImportError:
             self.skipTest("Transformers opcional")
-        from wmap.layer_stream import install
+        from tensx.layer_stream import install
         config = Qwen3Config(vocab_size=128, hidden_size=64, intermediate_size=128,
                              num_hidden_layers=2, num_attention_heads=4,
                              num_key_value_heads=2, head_dim=16)
@@ -26,7 +26,7 @@ class StreamTests(unittest.TestCase):
         self.assertEqual([w.calls for w in wrappers], [1, 1])
 
     def test_functional_cpu(self):
-        from wmap.layer_stream import StreamLayer
+        from tensx.layer_stream import StreamLayer
         torch.manual_seed(42)
         layer = torch.nn.Sequential(torch.nn.Linear(8, 16), torch.nn.LayerNorm(16),
                                     torch.nn.GELU(), torch.nn.Linear(16, 8)).eval()

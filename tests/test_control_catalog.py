@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import unittest
 
-SRC = Path(__file__).resolve().parents[1] / "engine/crates/wmap-cli/src"
+SRC = Path(__file__).resolve().parents[1] / "engine/crates/tensx-cli/src"
 
 
 class Catalog(unittest.TestCase):

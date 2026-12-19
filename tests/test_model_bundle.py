@@ -3,7 +3,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from wmap.model_bundle import pack_model, restore_model
+from tensx.model_bundle import pack_model, restore_model
 
 
 def write_shard(path, name, data):
@@ -27,7 +27,7 @@ class ModelBundleTests(unittest.TestCase):
             restore_model(root/"packed", root/"restored")
             for p in source.iterdir():
                 self.assertEqual(p.read_bytes(), (root/"restored"/p.name).read_bytes())
-            (root/"packed/a.safetensors.wmap").write_bytes(b"broken")
+            (root/"packed/a.safetensors.tensx").write_bytes(b"broken")
             with self.assertRaises(ValueError):
                 restore_model(root/"packed", root/"bad")
             self.assertFalse((root/"bad").exists())

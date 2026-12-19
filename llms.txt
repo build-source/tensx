@@ -1,16 +1,16 @@
-# WMap
+# TensX
 
-WMap is a local Rust/CUDA inference engine and lossless model compiler. It offers Headless and Studio profiles, Ollama/OpenAI-compatible APIs, CLI administration and an MCP stdio server.
+TensX is a local Rust/CUDA inference engine and lossless model compiler. It offers Headless and Studio profiles, Ollama/OpenAI-compatible APIs, CLI administration and an MCP stdio server.
 
 ## Documentation
 
-- [Command reference](https://github.com/build-source/wmap/blob/main/docs/COMMAND_REFERENCE.md)
-- [OpenAPI specification](https://github.com/build-source/wmap/blob/main/docs/reference/openapi.json)
-- [Administrative schemas](https://github.com/build-source/wmap/blob/main/docs/reference/admin-operations.json)
-- [Headless and Studio installation](https://github.com/build-source/wmap/blob/main/docs/HEADLESS_STUDIO.md)
-- [Agent instructions](https://github.com/build-source/wmap/blob/main/AGENTS.md)
-- [User guide](https://github.com/build-source/wmap/blob/main/docs/GUIA_DE_USO.md)
+- [Command reference](https://github.com/build-source/tensx/blob/main/docs/COMMAND_REFERENCE.md)
+- [OpenAPI specification](https://github.com/build-source/tensx/blob/main/docs/reference/openapi.json)
+- [Administrative schemas](https://github.com/build-source/tensx/blob/main/docs/reference/admin-operations.json)
+- [Headless and Studio installation](https://github.com/build-source/tensx/blob/main/docs/HEADLESS_STUDIO.md)
+- [Agent instructions](https://github.com/build-source/tensx/blob/main/AGENTS.md)
+- [User guide](https://github.com/build-source/tensx/blob/main/docs/GUIA_DE_USO.md)
 
 ## Runtime discovery
 
-Run `wmap capabilities --json` for the installed command tree and operation schemas. Use `wmap admin describe NAME` for a single operation. Run `wmap mcp serve` for authorized MCP tools. The HTTP server must be running for administrative calls.
+Run `tensx capabilities --json` for the installed command tree and operation schemas. Use `tensx admin describe NAME` for a single operation. Run `tensx mcp serve` for authorized MCP tools. The HTTP server must be running for administrative calls.

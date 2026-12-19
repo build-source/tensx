@@ -4,12 +4,12 @@ import warnings
 import numpy as np
 
 
-@unittest.skipUnless(os.environ.get("WMAP_TEST_CUDA") == "1", "CUDA opcional")
+@unittest.skipUnless(os.environ.get("TENSX_TEST_CUDA") == "1", "CUDA opcional")
 class ExactTests(unittest.TestCase):
     def test_reduction_order(self):
         import cupy as cp
-        from wmap.gpu import module, prepare
-        from wmap.gpu_bench import bf16
+        from tensx.gpu import module, prepare
+        from tensx.gpu_bench import bf16
         kernel = module().get_function("fused_exact")
         rng = np.random.default_rng(42)
         for rows, cols, width in [(1024, 1024, 32), (1024, 2560, 16), (2560, 9728, 32)]:
@@ -31,12 +31,12 @@ class ExactTests(unittest.TestCase):
             np.testing.assert_array_equal(out.get(), bf16(acc[:, 0]))
 
     def test_tensor_core_shape_excluded(self):
-        from wmap.torch_cuda import FUSED_SHAPES
+        from tensx.torch_cuda import FUSED_SHAPES
         self.assertNotIn((2048, 1024), FUSED_SHAPES)
 
     def test_auto_calibration_and_opt_kernels(self):
         import torch
-        from wmap.calibration import calibrate_shape, clear_calibration_cache
+        from tensx.calibration import calibrate_shape, clear_calibration_cache
         torch.use_deterministic_algorithms(True)
         torch.backends.cuda.matmul.allow_tf32 = False
         clear_calibration_cache()
@@ -57,8 +57,8 @@ class ExactTests(unittest.TestCase):
 
     def test_opt_w16_odd_rows_and_all_escapes(self):
         import cupy as cp
-        from wmap.gpu import module, prepare
-        from wmap.gpu_bench import bf16
+        from tensx.gpu import module, prepare
+        from tensx.gpu_bench import bf16
         mod = module()
         k_base = mod.get_function("fused_exact_w16")
         k_opt = mod.get_function("fused_opt_w16")
@@ -79,8 +79,8 @@ class ExactTests(unittest.TestCase):
 
     def test_embed_gather_wxe1_exact(self):
         import cupy as cp
-        from wmap.gpu import module, prepare
-        from wmap.gpu_bench import bf16
+        from tensx.gpu import module, prepare
+        from tensx.gpu_bench import bf16
         kern = module().get_function("embed_gather_wxe1")
         rng = np.random.default_rng(99)
         vocab, dim = 256, 512

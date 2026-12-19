@@ -3,11 +3,11 @@ import unittest
 import numpy as np
 
 
-@unittest.skipUnless(os.environ.get("WMAP_TEST_CUDA") == "1", "CUDA opcional")
+@unittest.skipUnless(os.environ.get("TENSX_TEST_CUDA") == "1", "CUDA opcional")
 class CudaTests(unittest.TestCase):
     def test_all_patterns_unpack(self):
         import cupy as cp
-        from wmap.gpu import Projection, module
+        from tensx.gpu import Projection, module
         words = np.arange(65536, dtype=np.uint16)
         proj = Projection(words, 64, 1024, module(), table=np.arange(7, dtype=np.uint8))
         buf = cp.empty_like(proj.weights)
@@ -17,7 +17,7 @@ class CudaTests(unittest.TestCase):
 
     def test_vector_unpack(self):
         import cupy as cp
-        from wmap.gpu import prepare, module
+        from tensx.gpu import prepare, module
         kernel = module().get_function("unpack_vector")
         rng = np.random.default_rng(42)
         for words in (np.arange(65536, dtype=np.uint16),
@@ -35,8 +35,8 @@ class CudaTests(unittest.TestCase):
 
     def test_fused_finite_and_no_escapes(self):
         import cupy as cp
-        from wmap.gpu import Projection, module
-        from wmap.gpu_bench import bf16
+        from tensx.gpu import Projection, module
+        from tensx.gpu_bench import bf16
         rng = np.random.default_rng(42)
         cuda = module()
         for words in (bf16(rng.standard_normal(5*1024)), np.full(5*1024, 0x3f80, dtype=np.uint16)):

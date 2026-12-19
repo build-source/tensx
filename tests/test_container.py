@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import numpy as np
-from wmap.container import pack, restore, restore_stream, read_manifest, restore_resources
+from tensx.container import pack, restore, restore_stream, read_manifest, restore_resources
 
 
 def fixture(path):
@@ -27,7 +27,7 @@ def fixture(path):
 class ContainerTests(unittest.TestCase):
     def test_roundtrip_and_reference(self):
         with tempfile.TemporaryDirectory() as d:
-            src, packed, restored = [Path(d)/n for n in ("a", "a.wmap", "restored")]
+            src, packed, restored = [Path(d)/n for n in ("a", "a.tensx", "restored")]
             fixture(src)
             pack(src, packed)
             with packed.open("rb") as f:

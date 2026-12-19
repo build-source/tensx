@@ -1,0 +1,327 @@
+  <!-- 2. Main Workspace -->
+  <div class="relative flex-1 flex flex-col h-[100dvh] min-w-0 w-full bg-surface overflow-hidden">
+    <!-- Ambient Radial Glow -->
+    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(254,200,3,0.065),_transparent_55%)]"></div>
+
+    <!-- Top Header Bar (52px — Minimal, Contextual & 100% Mobile Responsive) -->
+    <header id="studio-header" class="relative z-20 flex justify-between items-center gap-1.5 sm:gap-3 w-full h-[52px] shrink-0 px-2.5 sm:px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/75">
+      <!-- Left: Mobile Menu + Model + Segmented Chat/Agent Mode Switch -->
+      <div class="studio-header-primary flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <button id="mobile-menu-btn" type="button" class="md:hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Abrir menu e conversas">
+          <span class="material-symbols-outlined text-[20px]">menu</span>
+        </button>
+
+        <button id="expand-sidebar-btn" class="hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Mostrar barra lateral">
+          <span class="material-symbols-outlined text-[18px]">dock_to_right</span>
+        </button>
+
+        <!-- Custom Model Selector Dropdown -->
+        <div class="studio-model-picker relative min-w-0">
+          <button id="model-selector-btn" type="button" class="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[132px] xs:max-w-[165px] sm:max-w-[250px] lg:max-w-[340px]">
+            <span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
+            <span id="selected-model-name" class="font-mono text-[11.5px] sm:text-[12.5px] font-medium text-on-surface truncate">Carregando...</span>
+            <span id="selected-model-tag" class="hidden md:inline px-1.5 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary text-[10px] font-medium shrink-0">BF16</span>
+            <span class="material-symbols-outlined text-[15px] sm:text-[16px] text-on-surface-variant shrink-0">expand_more</span>
+          </button>
+          <div id="model-dropdown" class="hidden absolute left-0 mt-2 w-[min(20rem,calc(100vw-20px))] rounded-xl bg-surface-container border border-outline-variant shadow-2xl p-1.5 z-50 flex flex-col gap-0.5"></div>
+        </div>
+
+        <!-- Tactile Segmented Mode Switch: Chat | Agente -->
+        <div class="studio-mode-switch inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/75 shrink-0" role="group" aria-label="Modo de operação">
+          <button id="mode-chat-btn" type="button" aria-label="Chat" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-semibold bg-surface-container-high text-on-surface transition-all" title="Conversa direta com Visão, Cache FTS5 e Regras">
+            <span class="material-symbols-outlined text-[15px]">chat_bubble_outline</span>
+            <span class="hidden sm:inline">Chat</span>
+          </button>
+          <button id="header-agent-btn" type="button" aria-label="Agente" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-all" title="Modo Agente Local (arquivos, terminal, Chrome CDP e MCPs)">
+            <span class="material-symbols-outlined text-[15px]">smart_toy</span>
+            <span class="hidden sm:inline">Agente</span>
+          </button>
+        </div>
+
+        <button id="header-update-btn" type="button" class="hidden items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 border border-primary/45 text-primary text-[11.5px] sm:text-[12px] font-semibold transition-all shrink-0" title="Nova versão do TensX disponível no GitHub Releases">
+          <span class="material-symbols-outlined text-[15px]">system_update_alt</span>
+          <span id="header-update-label" class="hidden lg:inline">Atualizar</span>
+        </button>
+      </div>
+
+      <!-- Right: Focused Workspace Controls (3 actions only) -->
+      <div class="studio-header-tools flex items-center gap-1 sm:gap-2 shrink-0">
+        <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
+          <span class="material-symbols-outlined text-[16px] text-primary">dock_to_left</span>
+          <span class="hidden md:inline">Painel</span>
+        </button>
+
+        <button id="toggle-drawer-btn" type="button" class="flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Parâmetros, Pasta do Agente e Telemetria">
+          <span class="material-symbols-outlined text-[16px]">tune</span>
+          <span class="hidden lg:inline">Parâmetros</span>
+        </button>
+
+        <button id="header-more-toggle" type="button" aria-label="Mais opções" aria-expanded="false" aria-controls="header-more-items" title="Mais opções">
+          <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+        </button>
+        <div id="header-more-items">
+        <button id="compact-btn" type="button" class="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-primary text-[12px] font-medium transition-all shrink-0" title="Compactar contexto da conversa (/compact)">
+          <span class="material-symbols-outlined text-[16px]">compress</span>
+          <span class="header-action-label hidden lg:inline">Compactar</span>
+        </button>
+
+        <button id="header-guide-btn" type="button" class="hidden sm:inline-flex p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-all shrink-0" title="Guia do TensX: como funciona e como usar (/guia)">
+          <span class="material-symbols-outlined text-[18px]">help</span><span class="header-action-label">Guia</span>
+        </button>
+
+        <button id="btn-export-conv" type="button" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-all shrink-0" title="Exportar conversa (.md)">
+          <span class="material-symbols-outlined text-[18px]">download</span><span class="header-action-label">Exportar conversa</span>
+        </button>
+
+        <button id="clear-btn" type="button" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error transition-all shrink-0" title="Limpar conversa atual">
+          <span class="material-symbols-outlined text-[18px]">delete_sweep</span><span class="header-action-label">Limpar conversa</span>
+        </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Workspace Body (Center Canvas + Optional Side Pane / Right Drawer) -->
+    <div class="relative flex-1 flex min-h-0 overflow-hidden">
+      <!-- Center Area -->
+      <div class="flex-1 flex flex-col min-w-0 min-h-0">
+        <!-- Agent Local Mode Toolbar (shown when Modo Agente is active) -->
+        <div id="agent-toolbar" class="hidden flex-wrap items-center justify-between gap-x-2.5 gap-y-2 px-2.5 sm:px-4 py-2 bg-surface-container-low/95 border-b border-outline-variant/60 text-[11.5px] sm:text-[12px] leading-none backdrop-blur-md shrink-0">
+          <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0 max-w-full">
+            <span class="inline-flex items-center gap-1 h-7 px-2 rounded-md bg-secondary/15 border border-secondary/35 text-secondary font-semibold text-[11px] shrink-0">
+              <span class="material-symbols-outlined text-[14px]">smart_toy</span>
+              <span>Agente Local</span>
+            </span>
+
+            <div class="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+              <label for="agent-approval-select" class="text-[11px] text-outline hidden sm:inline shrink-0">Permissão:</label>
+              <select id="agent-approval-select" class="h-7 rounded-lg bg-surface-container-lowest border border-outline-variant/70 focus:border-secondary focus:ring-0 text-[11.5px] sm:text-[12px] leading-none text-on-surface py-0 pl-2.5 pr-7 max-w-[205px] sm:max-w-none truncate cursor-pointer">
+                <option value="ask">Mediador (pedir aprovação)</option>
+                <option value="workspace">Projeto (auto-editar pasta)</option>
+                <option value="full">Autônomo Total (máquina)</option>
+              </select>
+            </div>
+
+            <span id="agent-full-warn" class="hidden items-center gap-1 h-7 px-2 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-medium shrink-0" title="Todas as ferramentas serão executadas automaticamente sem confirmação">
+              <span class="material-symbols-outlined text-[14px]">warning</span>
+              <span>Modo autônomo ativo</span>
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
+            <label class="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-surface-container border border-outline-variant/60 hover:border-secondary/45 text-on-surface-variant hover:text-on-surface cursor-pointer select-none transition-colors shrink-0" title="Habilitar ferramentas de controle de navegador (Chrome DevTools Protocol + Visão)">
+              <input id="agent-browser-toggle" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-secondary focus:ring-0 w-3.5 h-3.5 cursor-pointer" />
+              <span class="material-symbols-outlined text-[14px] text-secondary">language</span>
+              <span>Chrome CDP</span>
+            </label>
+
+            <div class="inline-flex items-center h-7 rounded-lg bg-surface-container border border-outline-variant/60 overflow-hidden shrink-0">
+              <label class="inline-flex items-center gap-1.5 h-full px-2.5 hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface cursor-pointer select-none transition-colors" title="Habilitar servidores MCP configurados">
+                <input id="agent-mcp-toggle" type="checkbox" checked class="rounded bg-surface-container-lowest border-outline-variant text-primary focus:ring-0 w-3.5 h-3.5 cursor-pointer" />
+                <span class="material-symbols-outlined text-[14px] text-primary">hub</span>
+                <span>MCPs</span>
+                <span id="agent-toolbar-mcp-count" class="font-mono text-[10.5px] text-primary/90"></span>
+              </label>
+              <button type="button" id="agent-toolbar-mcps-btn" class="h-full px-1.5 border-l border-outline-variant/50 text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors" title="Abrir Gerenciador de MCPs">
+                <span class="material-symbols-outlined text-[14px]">settings</span>
+              </button>
+            </div>
+
+            <button type="button" id="agent-toolbar-undo-btn" class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/40 text-on-surface-variant hover:text-primary transition-colors shrink-0" title="Ver checkpoints e desfazer edições de arquivos em 1 clique">
+              <span class="material-symbols-outlined text-[15px]">undo</span>
+              <span>Desfazer</span>
+            </button>
+
+            <button type="button" id="open-audit-btn" class="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/60 hover:border-primary/40 text-on-surface-variant hover:text-on-surface transition-colors shrink-0" title="Abrir histórico de auditoria SQLite das execuções do agente">
+              <span class="material-symbols-outlined text-[15px]">history</span>
+              <span>Auditoria</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Scrollable Feed / Empty State (vertical scroll ONLY — zero horizontal overflow) -->
+        <main id="chat-scroll" class="flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full px-3 sm:px-6 py-4 sm:py-6">
+          <!-- Welcome Empty State -->
+          <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-2 sm:py-4">
+            <div class="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border border-primary/25 bg-black mt-2 sm:mt-0 mb-3 sm:mb-5 shadow-[0_0_40px_rgba(254,200,3,0.22)]">
+              <img src="/icon-512.png?v=3.0.0" alt="TensX Studio" class="w-full h-full object-cover block" />
+            </div>
+            <h1 class="text-[21px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-1.5 sm:mb-2">
+              Como posso ajudar hoje?
+            </h1>
+            <p id="welcome-subtitle" class="text-[12.5px] sm:text-[14px] text-on-surface-variant text-center mb-5 sm:mb-8 px-2">
+              Qwen4-35B-A3B · 100% BF16 Sem Perdas · Motor Rust + CUDA local
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="agent" data-prompt="Inspecione a estrutura do projeto atual, liste os principais arquivos e sugira melhorias.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
+                    <span class="material-symbols-outlined text-[16px]">smart_toy</span>
+                  </div>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Agente Local &amp; Navegador</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Edite arquivos, rode comandos, controle o Chrome ao vivo e use servidores MCP</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="image" data-prompt="Analise esta imagem com atenção, descreva os elementos principais e extraia qualquer texto visível.">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-primary/10 border border-primary/30 flex items-center justify-center text-primary">
+                    <span class="material-symbols-outlined text-[16px]">document_scanner</span>
+                  </div>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Visão &amp; OCR 3D M-RoPE</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Anexe ou cole uma captura de tela para extrair texto, tabelas e detalhes visuais</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="swarm">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-tertiary/10 border border-tertiary/30 flex items-center justify-center text-tertiary">
+                    <span class="material-symbols-outlined text-[16px]">groups</span>
+                  </div>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Equipe Multi-Agente (Swarm)</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Planejador, Implementador, Revisor e QA Navegador trabalhando em conjunto</p>
+              </button>
+
+              <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-prompt="/review">
+                <div class="flex items-center gap-2.5 mb-1.5">
+                  <div class="w-7 h-7 rounded-lg bg-surface-container-highest border border-outline-variant flex items-center justify-center text-on-surface-variant group-hover:text-primary">
+                    <span class="material-symbols-outlined text-[16px]">code</span>
+                  </div>
+                  <span class="text-[14px] font-semibold text-on-surface group-hover:text-primary transition-colors">Código &amp; Revisão Git</span>
+                </div>
+                <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Analise diffs, crie diagramas Mermaid, widgets interativos ou mencione @arquivos</p>
+              </button>
+            </div>
+          </div>
+
+          <!-- Active Messages Feed (Stitch Screen 1) -->
+          <div id="messages-feed" class="hidden w-full max-w-[840px] mx-auto flex flex-col gap-6 pb-4 min-w-0 overflow-x-hidden"></div>
+        </main>
+
+        <!-- Bottom Floating Composer -->
+        <div class="relative z-20 px-2.5 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5 sm:pt-2">
+          <!-- Floating Slash Command Palette (/) -->
+          <div id="slash-palette" class="hidden max-w-[840px] mx-auto mb-2 rounded-xl bg-surface-container/98 backdrop-blur-xl border border-primary/40 shadow-2xl overflow-hidden">
+            <div class="px-3 py-1.5 bg-surface-container-low border-b border-outline-variant/50 flex items-center justify-between text-[11px] text-outline">
+              <span class="font-semibold text-primary">Comandos Nativos (/)</span>
+              <span class="font-mono">↑↓ navegar · Enter selecionar · Esc fechar</span>
+            </div>
+            <div id="slash-palette-list" class="max-h-60 overflow-y-auto p-1 flex flex-col gap-0.5"></div>
+          </div>
+
+          <!-- Floating @arquivo Mention Palette -->
+          <div id="mention-palette" class="hidden max-w-[840px] mx-auto mb-2 rounded-xl bg-surface-container/98 backdrop-blur-xl border border-secondary/40 shadow-2xl overflow-hidden">
+            <div class="px-3 py-1.5 bg-surface-container-low border-b border-outline-variant/50 flex items-center justify-between text-[11px] text-outline">
+              <span class="font-semibold text-secondary">Anexar arquivo ou pasta (@)</span>
+              <span class="font-mono">Enter selecionar · Esc fechar</span>
+            </div>
+            <div id="mention-palette-list" class="max-h-56 overflow-y-auto p-1 flex flex-col gap-0.5"></div>
+          </div>
+
+          <form id="composer-form" class="max-w-[840px] mx-auto rounded-2xl bg-surface-container/95 backdrop-blur-xl border border-outline-variant/90 focus-within:border-primary/75 focus-within:shadow-[0_0_0_3px_rgba(254,200,3,0.12)] shadow-[0_16px_40px_rgba(0,0,0,0.65)] p-3 flex flex-col gap-2 transition-all">
+            <input type="file" id="img-input" accept="image/png,image/jpeg,image/webp" class="hidden" />
+            <input id="doc-input" type="file" multiple accept=".pdf,.txt,.md,.csv,.json,.rs,.py,.js,.ts,.tsx,.jsx,.html,.css,.toml,.yaml,.yml,.sql,.sh,.log,.mp3,.wav,.ogg,.m4a,.flac" class="hidden" />
+
+            <!-- Queued Messages Bar (Queue por conversa) -->
+            <div id="message-queue-bar" class="hidden flex-col gap-1.5 p-2 rounded-xl bg-surface-container-low/95 border border-primary/35">
+              <div class="flex items-center justify-between gap-2 text-[11px]">
+                <div class="flex items-center gap-1.5 text-primary font-semibold">
+                  <span class="material-symbols-outlined text-[14px]">playlist_play</span>
+                  <span id="queue-count-label">Na fila (0)</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button type="button" id="queue-run-btn" class="hidden px-2 py-0.5 rounded-md bg-primary/15 hover:bg-primary/25 text-primary font-medium transition-colors">Executar fila</button>
+                  <button type="button" id="queue-clear-btn" class="px-1.5 py-0.5 rounded-md text-on-surface-variant hover:text-error hover:bg-surface-container-high transition-colors">Limpar</button>
+                </div>
+              </div>
+              <div id="message-queue-list" class="flex flex-col gap-1 max-h-28 overflow-y-auto"></div>
+            </div>
+
+            <!-- Attached @arquivo Context Chips -->
+            <div id="mention-chips-bar" class="hidden flex-wrap items-center gap-1.5"></div>
+
+            <!-- Compact Attachment Preview Chip -->
+            <div id="attachment-bar" class="hidden items-center gap-2.5 w-fit px-2.5 py-1.5 rounded-xl bg-surface-container-high border border-outline-variant/70">
+              <img id="attachment-thumb" class="w-9 h-9 rounded-lg object-cover border border-outline-variant/60" alt="Anexo" />
+              <div class="flex flex-col min-w-0">
+                <span id="attachment-name" class="font-mono text-[12px] text-on-surface truncate max-w-[220px]"></span>
+                <span id="attachment-size" class="text-[10.5px] text-on-surface-variant"></span>
+              </div>
+              <button type="button" id="remove-attachment-btn" class="p-1 rounded-md text-on-surface-variant hover:text-error hover:bg-surface-container transition-colors" title="Remover imagem">
+                <span class="material-symbols-outlined text-[15px]">close</span>
+              </button>
+            </div>
+
+            <!-- Attached Documents & Audio Chips Bar -->
+            <div id="doc-chips-bar" class="hidden flex flex-wrap items-center gap-1.5 px-3 pt-2"></div>
+
+            <!-- Context Window Usage Meter -->
+            <div id="context-meter-bar" class="hidden items-center justify-between gap-2 px-1 pb-1.5 border-b border-outline-variant/35 text-[11px] min-w-0">
+              <span class="inline-flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-[13px] text-outline shrink-0">data_usage</span>
+                <span id="context-meter-text" class="font-mono text-outline truncate">0 / 16k tok (0%)</span>
+              </span>
+              <div class="flex items-center gap-2 shrink-0">
+                <div class="w-16 sm:w-24 h-1.5 rounded-full bg-surface-container-lowest overflow-hidden border border-outline-variant/40">
+                  <div id="context-meter-fill" class="h-full rounded-full bg-tertiary transition-all duration-200" style="width:0%"></div>
+                </div>
+                <button type="button" id="context-meter-compact-btn" class="hidden px-1.5 py-0.5 rounded bg-primary/15 border border-primary/40 text-primary font-mono text-[10px] hover:bg-primary/25 transition-colors shrink-0" title="Compactar conversa para liberar janela de contexto">Compactar</button>
+              </div>
+            </div>
+
+            <!-- Auto-expanding Textarea -->
+            <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[15px] sm:text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-40 sm:max-h-48" placeholder="Envie uma mensagem, use /comandos ou @arquivos, cole uma imagem... (Enter envia)"></textarea>
+
+            <!-- Action Row -->
+            <div class="composer-action-row flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-1.5 sm:gap-2">
+              <div class="composer-tools flex items-center gap-0.5 sm:gap-1 min-w-0">
+                <button type="button" id="attach-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors shrink-0" title="Anexar imagem (PNG/JPEG/WebP)">
+                  <span class="material-symbols-outlined text-[17px]">attach_file</span>
+                  <span class="hidden sm:inline">Imagem</span>
+                </button>
+                <button type="button" id="btn-attach-doc" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-medium transition-colors shrink-0" title="Anexar PDF, documento ou áudio">
+                  <span class="material-symbols-outlined text-[17px]">upload_file</span>
+                  <span class="hidden sm:inline">Doc</span>
+                </button>
+                <button type="button" id="composer-mention-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-mono transition-colors shrink-0" title="Anexar arquivo ou pasta do workspace (@)">
+                  <span>@</span>
+                </button>
+                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors shrink-0" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
+                  <span>/</span>
+                </button>
+                <button type="button" id="voice-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] transition-colors shrink-0" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
+                  <span class="material-symbols-outlined text-[17px]">mic</span>
+                </button>
+                <span class="w-px h-4 bg-outline-variant/60 mx-0.5 sm:mx-1 shrink-0"></span>
+                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Alternar raciocínio interno (<think>)">
+                  <span class="material-symbols-outlined text-[14px]">psychology</span>
+                  <span class="hidden xs:inline sm:inline">&lt;think&gt;</span>
+                </button>
+                <button type="button" id="composer-web-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Acesso à Internet no Chat (pesquisa web em tempo real + leitura de links)">
+                  <span class="material-symbols-outlined text-[14px]">language</span>
+                  <span class="hidden sm:inline">Web</span>
+                </button>
+                <button type="button" id="composer-skills-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Ativar/desativar Skills nesta conversa (/skills)">
+                  <span class="material-symbols-outlined text-[14px]">auto_fix_high</span>
+                  <span class="hidden sm:inline">Skills</span>
+                  <span id="composer-skills-badge" class="hidden px-1 rounded bg-primary/25 text-primary text-[10px]">0</span>
+                </button>
+                <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2 truncate">16k · BF16</span>
+              </div>
+
+              <div class="composer-submit-actions flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button type="button" id="stop-btn" class="hidden items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-error-container/80 hover:bg-error-container border border-error/40 text-on-error-container text-[12px] sm:text-[12.5px] font-semibold transition-colors">
+                  <span class="material-symbols-outlined text-[16px]">stop_circle</span>
+                  <span>Parar</span>
+                </button>
+                <button type="submit" id="send-btn" class="flex items-center gap-1 px-3 sm:px-4 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[12.5px] sm:text-[13px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(254,200,3,0.18)]">
+                  <span>Enviar</span>
+                  <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </div>
+

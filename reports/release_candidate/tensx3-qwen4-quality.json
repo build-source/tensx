@@ -1,0 +1,34 @@
+{
+  "status": "completed",
+  "reference": "reports/release_candidate/qwen4-quality.json",
+  "reference_sha256": "e3698d308c174b8a0e1920cef3c8c6212c8562637b7c78cafd4835839b03188e",
+  "tokens": 16,
+  "identical": 3,
+  "samples": [
+    {
+      "prompt": "A capital do Brasil é",
+      "tensx": " um dos destinos mais procurados por quem deseja conhecer a história e a cultura do",
+      "llama_cpp": " um dos destinos mais procurados por quem deseja conhecer a história e a cultura do",
+      "identical": true
+    },
+    {
+      "prompt": "Se uma caixa tem 12 maçãs e retiro 5, restam",
+      "tensx": " 7 maçãs. Se eu adicionar 3 maçãs, quantas maç",
+      "llama_cpp": " 7 maçãs. Se eu adicionar 3 maçãs, quantas maç",
+      "identical": true
+    },
+    {
+      "prompt": "The Python function len([1, 2, 3]) returns",
+      "tensx": " the value of 3.\n\nYes, that is correct.\n\nIn Python",
+      "llama_cpp": " the value of 3.\n\nYes, that is correct.\n\nThe Python",
+      "identical": false
+    },
+    {
+      "prompt": "Explique em uma frase por que o céu parece azul.",
+      "tensx": "\n\nO céu parece azul devido à dispersão da luz solar pelas molécul",
+      "llama_cpp": "\n\nO céu parece azul devido à dispersão da luz solar pelas molécul",
+      "identical": true
+    }
+  ],
+  "note": "Comparação com saída histórica BF16 do llama.cpp. Não é um ensaio simultâneo."
+}

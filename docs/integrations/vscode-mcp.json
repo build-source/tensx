@@ -1,8 +1,8 @@
 {
   "servers": {
-    "wmap": {
+    "tensx": {
       "type": "stdio",
-      "command": "wmap",
+      "command": "tensx",
       "args": ["mcp", "serve"]
     }
   }

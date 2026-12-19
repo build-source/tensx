@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
-from wmap.interval import encode_block, decode_block
-from wmap.exponent import encode, decode
+from tensx.interval import encode_block, decode_block
+from tensx.exponent import encode, decode
 
 
 class CodecTests(unittest.TestCase):

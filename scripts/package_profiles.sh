@@ -11,27 +11,27 @@ out="$(cd -- "$out" && pwd)"
 stage="$(mktemp -d "$out/.stage.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 arch="$(uname -m)"
-studio="wmap-studio-$version-linux-$arch"
-headless="wmap-headless-$version-linux-$arch"
+studio="tensx-studio-$version-linux-$arch"
+headless="tensx-headless-$version-linux-$arch"
 
 prepare_profile() {
   local name="$1"
   mkdir -p "$stage/$name/docs"
-  install -m 755 "$root/engine/target/release/wmap" "$stage/$name/wmap"
+  install -m 755 "$root/engine/target/release/tensx" "$stage/$name/tensx"
   install -m 755 "$root/install.sh" "$stage/$name/install.sh"
   cp "$root/LICENSE" "$root/AGENTS.md" "$root/llms.txt" "$stage/$name/"
   cp "$root/docs/HEADLESS_STUDIO.md" "$root/docs/COMMAND_REFERENCE.md" "$stage/$name/docs/"
   cp -R "$root/docs/reference" "$root/docs/integrations" "$stage/$name/docs/"
 }
 
-(cd "$root/engine" && cargo build --locked --release -p wmap-cli --bin wmap)
+(cd "$root/engine" && cargo build --locked --release -p tensx-cli --bin tensx)
 prepare_profile "$studio"
-"$stage/$studio/wmap" component export studio --output "$stage/$studio/studio.html"
+"$stage/$studio/tensx" component export studio --output "$stage/$studio/studio.html"
 mkdir -p "$stage/$headless"
 cp "$stage/$studio/studio.html" "$stage/$headless/studio.html"
-(cd "$root/engine" && cargo build --locked --release -p wmap-cli --no-default-features --bin wmap)
+(cd "$root/engine" && cargo build --locked --release -p tensx-cli --no-default-features --bin tensx)
 prepare_profile "$headless"
-"$stage/$headless/wmap" doctor --json | grep -Eq '"bundled"[[:space:]]*:[[:space:]]*false'
+"$stage/$headless/tensx" doctor --json | grep -Eq '"bundled"[[:space:]]*:[[:space:]]*false'
 for name in "$studio" "$headless"; do
   tar -C "$stage" -czf "$stage/$name.tar.gz" "$name"
   (cd "$stage" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
@@ -39,11 +39,11 @@ for name in "$studio" "$headless"; do
 done
 if [[ "$arch" == x86_64 ]]; then
   # Keep the archive name and layout used by the updater in older Studio versions.
-  mkdir -p "$stage/wmap-linux-x86_64"
+  mkdir -p "$stage/tensx-linux-x86_64"
   tar -xzf "$out/$studio.tar.gz" -C "$stage"
-  install -m 755 "$stage/$studio/wmap" "$stage/wmap-linux-x86_64/wmap"
-  tar -C "$stage" -czf "$stage/wmap-linux-x86_64.tar.gz" wmap-linux-x86_64
-  (cd "$stage" && sha256sum wmap-linux-x86_64.tar.gz > wmap-linux-x86_64.sha256)
-  mv -f -- "$stage/wmap-linux-x86_64.tar.gz" "$stage/wmap-linux-x86_64.sha256" "$out/"
+  install -m 755 "$stage/$studio/tensx" "$stage/tensx-linux-x86_64/tensx"
+  tar -C "$stage" -czf "$stage/tensx-linux-x86_64.tar.gz" tensx-linux-x86_64
+  (cd "$stage" && sha256sum tensx-linux-x86_64.tar.gz > tensx-linux-x86_64.sha256)
+  mv -f -- "$stage/tensx-linux-x86_64.tar.gz" "$stage/tensx-linux-x86_64.sha256" "$out/"
 fi
 echo "Pacotes locais e hashes disponíveis em $out"

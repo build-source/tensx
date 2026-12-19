@@ -14,8 +14,8 @@ def escape(text):
 
 
 def render(tree):
-    lines = ["# Comandos da CLI", "", "Referência gerada pelo parser do WMap.",
-             "Consulte também `wmap COMANDO --help` e [operações administrativas](ADMIN_OPERATIONS.md).", ""]
+    lines = ["# Comandos da CLI", "", "Referência gerada pelo parser do TensX.",
+             "Consulte também `tensx COMANDO --help` e [operações administrativas](ADMIN_OPERATIONS.md).", ""]
 
     def walk(cmd, prefix):
         path = " ".join([*prefix, cmd["name"]])

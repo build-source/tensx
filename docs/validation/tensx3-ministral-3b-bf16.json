@@ -1,0 +1,270 @@
+{
+  "requested_tokens": 16,
+  "all_tokens_equal": false,
+  "cases": [
+    {
+      "prompt": "<s>[INST]Explique a gravidade em uma frase.[/INST]",
+      "tensx": {
+        "no_graph": {
+          "ids": [
+            1065,
+            1603,
+            1103,
+            6051,
+            6060,
+            1438,
+            1782,
+            1261,
+            41624,
+            6967,
+            1613,
+            1513,
+            29567,
+            9752,
+            3122,
+            47740
+          ],
+          "wall_seconds_including_load": 4.209626408002805,
+          "prefill_ms": 103.13,
+          "decode_tokens_per_second": 77.63,
+          "matching_prefix": 16,
+          "all_tokens_equal": true
+        },
+        "graph": {
+          "ids": [
+            1065,
+            1603,
+            1103,
+            6051,
+            6060,
+            1438,
+            1782,
+            1261,
+            41624,
+            6967,
+            1613,
+            1513,
+            29567,
+            9752,
+            3122,
+            47740
+          ],
+          "wall_seconds_including_load": 3.6126752130221575,
+          "prefill_ms": 107.77,
+          "decode_tokens_per_second": 77.57,
+          "matching_prefix": 16,
+          "all_tokens_equal": true
+        }
+      },
+      "reference": {
+        "ids": [
+          1065,
+          1603,
+          1103,
+          6051,
+          6060,
+          1438,
+          1782,
+          1261,
+          41624,
+          6967,
+          1613,
+          1513,
+          29567,
+          9752,
+          3122,
+          47740
+        ],
+        "prefill_ms": 570.1092259841971,
+        "decode_tokens_per_second": 54.7514554096169
+      }
+    },
+    {
+      "prompt": "<s>[INST]Quanto é 17 vezes 3? Responda brevemente.[/INST]",
+      "tensx": {
+        "no_graph": {
+          "ids": [
+            1049,
+            1055,
+            10039,
+            1032,
+            1051,
+            1376,
+            1603,
+            1053,
+            1049,
+            12617,
+            2,
+            2,
+            1041,
+            1032,
+            1049,
+            1055
+          ],
+          "wall_seconds_including_load": 3.4895723609952256,
+          "prefill_ms": 112.1,
+          "decode_tokens_per_second": 77.38,
+          "matching_prefix": 11,
+          "all_tokens_equal": false
+        },
+        "graph": {
+          "ids": [
+            1049,
+            1055,
+            10039,
+            1032,
+            1051,
+            1376,
+            1603,
+            1053,
+            1049,
+            12617,
+            2,
+            2,
+            1041,
+            1032,
+            1049,
+            1055
+          ],
+          "wall_seconds_including_load": 3.5156596949673258,
+          "prefill_ms": 107.21,
+          "decode_tokens_per_second": 78.89,
+          "matching_prefix": 11,
+          "all_tokens_equal": false
+        }
+      },
+      "reference": {
+        "ids": [
+          1049,
+          1055,
+          10039,
+          1032,
+          1051,
+          1376,
+          1603,
+          1053,
+          1049,
+          12617,
+          2,
+          1041,
+          2,
+          1041,
+          2,
+          1041
+        ],
+        "prefill_ms": 25.142139988020062,
+        "decode_tokens_per_second": 53.81588356314123
+      },
+      "first_mismatch_diagnostic": {
+        "step": 11,
+        "tensx_candidates": [
+          2
+        ],
+        "reference_top5": [
+          [
+            1041,
+            12.375
+          ],
+          [
+            2,
+            12.3125
+          ],
+          [
+            1042,
+            10.3125
+          ],
+          [
+            31106,
+            9.9375
+          ],
+          [
+            1046,
+            9.75
+          ]
+        ]
+      }
+    },
+    {
+      "prompt": "<s>[INST]Escreva uma frase curta em português sobre o oceano.[/INST]",
+      "tensx": {
+        "no_graph": {
+          "ids": [
+            1079,
+            58088,
+            3112,
+            1782,
+            2869,
+            1602,
+            16802,
+            6873,
+            37414,
+            1311,
+            10362,
+            1044,
+            2176,
+            1655,
+            1311,
+            11692
+          ],
+          "wall_seconds_including_load": 3.484931613027584,
+          "prefill_ms": 108.48,
+          "decode_tokens_per_second": 77.44,
+          "matching_prefix": 16,
+          "all_tokens_equal": true
+        },
+        "graph": {
+          "ids": [
+            1079,
+            58088,
+            3112,
+            1782,
+            2869,
+            1602,
+            16802,
+            6873,
+            37414,
+            1311,
+            10362,
+            1044,
+            2176,
+            1655,
+            1311,
+            11692
+          ],
+          "wall_seconds_including_load": 3.515783506038133,
+          "prefill_ms": 107.99,
+          "decode_tokens_per_second": 78.97,
+          "matching_prefix": 16,
+          "all_tokens_equal": true
+        }
+      },
+      "reference": {
+        "ids": [
+          1079,
+          58088,
+          3112,
+          1782,
+          2869,
+          1602,
+          16802,
+          6873,
+          37414,
+          1311,
+          10362,
+          1044,
+          2176,
+          1655,
+          1311,
+          11692
+        ],
+        "prefill_ms": 20.36435401532799,
+        "decode_tokens_per_second": 58.06032394767171
+      }
+    }
+  ],
+  "note": "RoPE arredonda operações intermediárias em BF16. Há uma divergência em logits próximos; a paridade exata ainda não foi demonstrada.",
+  "status": "experimental",
+  "binary_sha256": "585c4275f6e1d7b55b90c826d301fc503bfb26c9c9d872a5e1574f65d17e3312",
+  "checkpoint": "mistralai/Ministral-3-3B-Instruct-2512-BF16",
+  "reference": "Transformers 5.6.0, CUDA BF16, greedy"
+}

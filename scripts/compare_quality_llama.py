@@ -69,50 +69,50 @@ def serve(command, base, env, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", required=True)
-    parser.add_argument("--wmap", default="engine/target/release/wmap")
+    parser.add_argument("--tensx", default="engine/target/release/tensx")
     parser.add_argument("--llama-server")
     parser.add_argument("--gguf")
-    parser.add_argument("--collect-only", action="store_true", help="Collect WMap samples before preparing GGUF")
-    parser.add_argument("--wmap-samples", type=Path, help="Reuse previously collected WMap samples")
+    parser.add_argument("--collect-only", action="store_true", help="Collect TensX samples before preparing GGUF")
+    parser.add_argument("--tensx-samples", type=Path, help="Reuse previously collected TensX samples")
     parser.add_argument("--cpu-moe", type=int, default=38)
     parser.add_argument("--tokens", type=int, default=16)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not args.collect_only and not (args.llama_server and args.gguf):
         parser.error("--llama-server and --gguf are required for comparison")
-    if args.collect_only and args.wmap_samples:
-        parser.error("--collect-only and --wmap-samples cannot be combined")
+    if args.collect_only and args.tensx_samples:
+        parser.error("--collect-only and --tensx-samples cannot be combined")
     def interrupted(_signum, _frame):
         raise SystemExit("Interrupted")
     signal.signal(signal.SIGTERM, interrupted)
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith("WMAP_MOE_") or key == "WMAP_QWEN4_SERIAL_PREFILL":
+        if key.startswith("TENSX_MOE_") or key == "TENSX_QWEN4_SERIAL_PREFILL":
             env.pop(key)
-    env["WMAP_API_KEY"] = "local-quality-test-key"
+    env["TENSX_API_KEY"] = "local-quality-test-key"
     report = {"status": "failed", "tokens": args.tokens, "cpu_moe": args.cpu_moe, "samples": []}
     try:
-        with tempfile.TemporaryDirectory(prefix="wmap-quality-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="tensx-quality-") as tmp:
             env["XDG_DATA_HOME"] = tmp
             with open(Path(tmp) / "server.log", "w+") as log:
-                if args.wmap_samples:
-                    saved = json.loads(args.wmap_samples.read_text())
-                    if saved.get("status") != "wmap_collected" or saved["tokens"] != args.tokens:
-                        raise ValueError("Invalid WMap samples")
+                if args.tensx_samples:
+                    saved = json.loads(args.tensx_samples.read_text())
+                    if saved.get("status") != "tensx_collected" or saved["tokens"] != args.tokens:
+                        raise ValueError("Invalid TensX samples")
                     report["samples"] = saved["samples"]
                     for name in ("binary_sha256", "manifest_sha256"):
                         if name in saved:
                             report[name] = saved[name]
                 else:
-                    with Path(args.wmap).open("rb") as binary:
+                    with Path(args.tensx).open("rb") as binary:
                         report["binary_sha256"] = hashlib.file_digest(binary, "sha256").hexdigest()
-                    manifest = Path(args.bundle) / "model.wmap.json"
+                    manifest = Path(args.bundle) / "model.tensx.json"
                     if manifest.is_file():
                         with manifest.open("rb") as source:
                             report["manifest_sha256"] = hashlib.file_digest(source, "sha256").hexdigest()
                     p = port()
                     base = f"http://127.0.0.1:{p}"
-                    cmd = [args.wmap, "serve", args.bundle, "--inference-only", "--host", "127.0.0.1",
+                    cmd = [args.tensx, "serve", args.bundle, "--inference-only", "--host", "127.0.0.1",
                            "--port", str(p), "--name", "quality", "--max-seq", "1024", "--spec-k", "0",
                            "--db-path", tmp + "/studio.db"]
                     process = serve(cmd, base, env, log)
@@ -120,12 +120,12 @@ def main():
                         for prompt in PROMPTS:
                             result = request(base, "/api/generate", {"model": "quality", "prompt": prompt,
                                 "stream": False, "options": {"temperature": 0, "seed": 42, "num_predict": args.tokens}},
-                                env["WMAP_API_KEY"])
-                            report["samples"].append({"prompt": prompt, "wmap": result["response"]})
+                                env["TENSX_API_KEY"])
+                            report["samples"].append({"prompt": prompt, "tensx": result["response"]})
                     finally:
                         stop(process)
                 if args.collect_only:
-                    report["status"] = "wmap_collected"
+                    report["status"] = "tensx_collected"
                     args.output.parent.mkdir(parents=True, exist_ok=True)
                     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
                     return 0
@@ -141,7 +141,7 @@ def main():
                         result = request(base, "/completion", {"prompt": tokens, "n_predict": args.tokens,
                             "temperature": 0, "seed": 42, "cache_prompt": False, "stream": False})
                         sample["llama_cpp"] = result["content"]
-                        sample["identical"] = sample["wmap"] == sample["llama_cpp"]
+                        sample["identical"] = sample["tensx"] == sample["llama_cpp"]
                 finally:
                     stop(process)
         report["status"] = "completed"

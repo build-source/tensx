@@ -4,12 +4,12 @@ import json
 import tempfile
 import time
 from pathlib import Path
-from wmap.container import pack, restore, restore_resources, read_manifest
-from wmap.cli import sha256
+from tensx.container import pack, restore, restore_resources, read_manifest
+from tensx.cli import sha256
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / "data/Qwen3-0.6B"
-BUNDLE = ROOT / "data/artifacts/qwen3-0.6b-bundle.wmap"
+BUNDLE = ROOT / "data/artifacts/qwen3-0.6b-bundle.tensx"
 ASSETS = ["config.json", "tokenizer.json", "tokenizer_config.json", "generation_config.json",
           "merges.txt", "vocab.json", "LICENSE"]
 

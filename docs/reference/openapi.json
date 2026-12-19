@@ -14,7 +14,7 @@
   },
   "info": {
     "description": "API de inferência e administração. Consulte a documentação de operação para permissões.",
-    "title": "WMap API",
+    "title": "TensX API",
     "version": "1"
   },
   "openapi": "3.1.0",
@@ -3774,6 +3774,115 @@
           }
         },
         "summary": "cancel_download"
+      }
+    },
+    "/api/studio/models/hf/inspect": {
+      "get": {
+        "operationId": "hf_inspect",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "repo_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "hf_inspect"
+      }
+    },
+    "/api/studio/models/hf/install": {
+      "post": {
+        "operationId": "hf_install",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "repo_id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo_id",
+                  "revision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "hf_install"
+      }
+    },
+    "/api/studio/models/hf/search": {
+      "get": {
+        "operationId": "hf_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "hf_search"
       }
     },
     "/api/studio/models/{name}": {

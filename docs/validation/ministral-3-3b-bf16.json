@@ -1,0 +1,197 @@
+{
+  "checkpoint": "mistralai/Ministral-3-3B-Instruct-2512-BF16",
+  "revision": "ef287ce8b4b5f858eaf679e9d6402265beb8624f",
+  "gpu": "NVIDIA GeForce RTX 4070 12 GiB",
+  "mode": "greedy, 16 tokens, no CUDA Graph, Transformers 5.6.0, diagnostic enabled",
+  "results": {
+    "requested_tokens": 16,
+    "all_tokens_equal": false,
+    "cases": [
+      {
+        "prompt": "<s>[INST]Explique a gravidade em uma frase.[/INST]",
+        "tensx": {
+          "no_graph": {
+            "ids": [
+              1065,
+              1603,
+              1103,
+              6051,
+              6060,
+              1438,
+              1782,
+              1261,
+              41624,
+              6967,
+              1613,
+              1513,
+              29567,
+              9752,
+              3122,
+              47740
+            ],
+            "wall_seconds_including_load": 1.9253998009953648,
+            "prefill_ms": 116.34,
+            "decode_tokens_per_second": 76.7,
+            "matching_prefix": 16,
+            "all_tokens_equal": true
+          }
+        },
+        "reference": {
+          "ids": [
+            1065,
+            1603,
+            1103,
+            6051,
+            6060,
+            1438,
+            1782,
+            1261,
+            41624,
+            6967,
+            1613,
+            1513,
+            29567,
+            9752,
+            3122,
+            47740
+          ],
+          "prefill_ms": 577.1561409928836,
+          "decode_tokens_per_second": 54.894325350423024
+        }
+      },
+      {
+        "prompt": "<s>[INST]Quanto é 17 vezes 3? Responda brevemente.[/INST]",
+        "tensx": {
+          "no_graph": {
+            "ids": [
+              1049,
+              1055,
+              10039,
+              1032,
+              1051,
+              1376,
+              1603,
+              1053,
+              1049,
+              12617,
+              2,
+              1041,
+              2,
+              1041,
+              2,
+              1041
+            ],
+            "wall_seconds_including_load": 1.8583652120432816,
+            "prefill_ms": 114.58,
+            "decode_tokens_per_second": 76.73,
+            "matching_prefix": 16,
+            "all_tokens_equal": true
+          }
+        },
+        "reference": {
+          "ids": [
+            1049,
+            1055,
+            10039,
+            1032,
+            1051,
+            1376,
+            1603,
+            1053,
+            1049,
+            12617,
+            2,
+            1041,
+            2,
+            1041,
+            2,
+            1041
+          ],
+          "prefill_ms": 26.74690296407789,
+          "decode_tokens_per_second": 57.85420020154491
+        }
+      },
+      {
+        "prompt": "<s>[INST]Escreva uma frase curta em português sobre o oceano.[/INST]",
+        "tensx": {
+          "no_graph": {
+            "ids": [
+              1079,
+              58088,
+              3112,
+              1782,
+              2869,
+              1602,
+              16802,
+              2977,
+              1311,
+              10362,
+              1044,
+              2176,
+              1655,
+              1311,
+              11692,
+              5681
+            ],
+            "wall_seconds_including_load": 1.783325035998132,
+            "prefill_ms": 116.63,
+            "decode_tokens_per_second": 76.63,
+            "matching_prefix": 7,
+            "all_tokens_equal": false
+          }
+        },
+        "reference": {
+          "ids": [
+            1079,
+            58088,
+            3112,
+            1782,
+            2869,
+            1602,
+            16802,
+            6873,
+            37414,
+            1311,
+            10362,
+            1044,
+            2176,
+            1655,
+            1311,
+            11692
+          ],
+          "prefill_ms": 21.388848952483386,
+          "decode_tokens_per_second": 53.60444201747717
+        },
+        "first_mismatch_diagnostic": {
+          "step": 7,
+          "tensx_candidates": [
+            2977
+          ],
+          "reference_top5": [
+            [
+              6873,
+              12.1875
+            ],
+            [
+              2977,
+              12.125
+            ],
+            [
+              5300,
+              11.5
+            ],
+            [
+              1324,
+              10.6875
+            ],
+            [
+              20769,
+              10.4375
+            ]
+          ]
+        }
+      }
+    ],
+    "note": "Tempos de uma execução, sem aquecimento controlado; não constituem benchmark definitivo."
+  }
+}

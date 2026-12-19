@@ -1,14 +1,15 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/wmap-format",
-    "crates/wmap-cuda",
-    "crates/wmap-model",
-    "crates/wmap-cli",
+    "crates/tensx-architectures",
+    "crates/tensx-format",
+    "crates/tensx-cuda",
+    "crates/tensx-model",
+    "crates/tensx-cli",
 ]
 
 [workspace.package]
-version = "2.6.3"
+version = "3.0.0"
 edition = "2021"
 license = "Apache-2.0"
 

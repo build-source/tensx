@@ -1,6 +1,6 @@
 """Isolated profile, service, MCP and API smoke tests. No GPU/model required.
 
-Set WMAP_TEST_HEADLESS and WMAP_TEST_STUDIO to binaries built from this revision.
+Set TENSX_TEST_HEADLESS and TENSX_TEST_STUDIO to binaries built from this revision.
 """
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,22 +17,22 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADLESS = os.environ.get("WMAP_TEST_HEADLESS")
-STUDIO = os.environ.get("WMAP_TEST_STUDIO")
+HEADLESS = os.environ.get("TENSX_TEST_HEADLESS")
+STUDIO = os.environ.get("TENSX_TEST_STUDIO")
 
 
-@unittest.skipUnless(HEADLESS and STUDIO, "set WMAP_TEST_HEADLESS and WMAP_TEST_STUDIO")
+@unittest.skipUnless(HEADLESS and STUDIO, "set TENSX_TEST_HEADLESS and TENSX_TEST_STUDIO")
 class Profiles(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="wmap-profile-test-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="tensx-profile-test-")
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.prefix = self.root / "prefix"
         self.env = os.environ.copy()
         self.env.update(HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"),
                         XDG_DATA_HOME=str(self.root / "data"))
-        self.env.pop("WMAP_HOME", None)
-        self.env.pop("WMAP_API_KEY", None)
+        self.env.pop("TENSX_HOME", None)
+        self.env.pop("TENSX_API_KEY", None)
 
     def run_cmd(self, *args, input=None, env=None, ok=True):
         p = subprocess.run([str(x) for x in args], input=input, text=True,
@@ -47,7 +47,7 @@ class Profiles(unittest.TestCase):
 
     @property
     def cli(self):
-        return self.prefix / "bin/wmap"
+        return self.prefix / "bin/tensx"
 
     def test_install_component_and_rollback(self):
         self.install("headless", HEADLESS)
@@ -82,7 +82,7 @@ class Profiles(unittest.TestCase):
         shown = self.run_cmd(self.cli, "service", "show").stdout
         self.assertNotIn(key, shown)
         env = self.env.copy()
-        env["WMAP_API_KEY"] = key
+        env["TENSX_API_KEY"] = key
         base = f"http://127.0.0.1:{port}"
 
         def fetch(path, auth=True, html=False):
@@ -149,17 +149,17 @@ class Profiles(unittest.TestCase):
             terminal = subprocess.Popen([str(self.cli), "admin", "terminal", pty["id"], "--url", base],
                 env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
-                terminal.stdin.write(b"printf 'WMAP_PTY_%s\\n' OK\n")
+                terminal.stdin.write(b"printf 'TENSX_PTY_%s\\n' OK\n")
                 terminal.stdin.flush()
                 output = b""
                 deadline = time.monotonic() + 12
-                while b"WMAP_PTY_OK" not in output and time.monotonic() < deadline:
+                while b"TENSX_PTY_OK" not in output and time.monotonic() < deadline:
                     ready, _, _ = select.select([terminal.stdout], [], [], .5)
                     if ready:
                         chunk = os.read(terminal.stdout.fileno(), 4096)
                         if not chunk: break
                         output += chunk
-                self.assertIn(b"WMAP_PTY_OK", output)
+                self.assertIn(b"TENSX_PTY_OK", output)
                 terminal.stdin.write(b"\x1d")
                 terminal.stdin.flush()
                 terminal.wait(timeout=5)
@@ -185,7 +185,7 @@ class Profiles(unittest.TestCase):
             self.run_cmd(self.cli, "component", "install", "studio", "--source", asset)
             status, body = fetch("/", html=True)
             self.assertEqual(status, 200)
-            self.assertIn(b"WMap Studio", body)
+            self.assertIn(b"TensX Studio", body)
             self.run_cmd(self.cli, "component", "remove", "studio")
             self.assertEqual(fetch("/", html=True)[0], 404)
             self.assertEqual(fetch("/api/tags")[0], 200)
@@ -246,16 +246,16 @@ class Profiles(unittest.TestCase):
         fake = self.root / "fake"
         fake.mkdir()
         systemctl = fake / "systemctl"
-        systemctl.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$WMAP_TEST_CALLS"\n')
+        systemctl.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$TENSX_TEST_CALLS"\n')
         systemctl.chmod(0o755)
         env = self.env.copy()
-        env.update(PATH=str(fake) + os.pathsep + env["PATH"], WMAP_TEST_CALLS=str(self.root / "calls"))
+        env.update(PATH=str(fake) + os.pathsep + env["PATH"], TENSX_TEST_CALLS=str(self.root / "calls"))
         for action in ("install", "enable", "start", "restart", "stop", "disable", "uninstall"):
             self.run_cmd(self.cli, "service", action, env=env)
         calls = (self.root / "calls").read_text()
         self.assertIn("--user daemon-reload", calls)
-        self.assertIn("--user restart wmap-headless.service", calls)
-        self.assertFalse((self.root / "config/systemd/user/wmap-headless.service").exists())
+        self.assertIn("--user restart tensx-headless.service", calls)
+        self.assertFalse((self.root / "config/systemd/user/tensx-headless.service").exists())
 
 
 if __name__ == "__main__":

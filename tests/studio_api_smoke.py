@@ -76,9 +76,9 @@ def main():
             assert ready.wait(5), 'SSE não conectou'
             path = '/api/studio/conversations/' + cid
             payload = {'title': 'Teste isolado', 'messages': [{'role': 'user', 'content': 'PC'}]}
-            first = request(path, 'PUT', payload, {'X-WMap-Revision': '0', 'X-WMap-Client-Id': 'pc'})
+            first = request(path, 'PUT', payload, {'X-TensX-Revision': '0', 'X-TensX-Client-Id': 'pc'})
             assert first['revision'] == 1
-            request('/api/studio/sync/live', 'POST', {'id': cid, 'content': 'celular'}, {'X-WMap-Client-Id': 'mobile'})
+            request('/api/studio/sync/live', 'POST', {'id': cid, 'content': 'celular'}, {'X-TensX-Client-Id': 'mobile'})
             while True:
                 event = events.get(timeout=5)
                 if isinstance(event, Exception):
@@ -87,9 +87,9 @@ def main():
                     assert event['client_id'] == 'mobile' and event['content'] == 'celular'
                     break
             payload['messages'].append({'role': 'user', 'content': 'celular'})
-            second = request(path, 'PUT', payload, {'X-WMap-Revision': '1', 'X-WMap-Client-Id': 'mobile'})
+            second = request(path, 'PUT', payload, {'X-TensX-Revision': '1', 'X-TensX-Client-Id': 'mobile'})
             assert second['revision'] == 2
-            request(path, 'PUT', payload, {'X-WMap-Revision': '1'}, expected=409)
+            request(path, 'PUT', payload, {'X-TensX-Revision': '1'}, expected=409)
             assert request(path)['messages'][-1]['content'] == 'celular'
             request(path + '/meta', 'PATCH', {'pinned': True})
             assert request(path)['revision'] == 3

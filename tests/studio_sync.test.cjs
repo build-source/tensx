@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const sync = require('../engine/crates/wmap-cli/src/studio_ui/js/01_sync_helpers.js');
+const sync = require('../engine/crates/tensx-cli/src/studio_ui/js/01_sync_helpers.js');
 const msg = (role, content) => ({ role, content, thinking: '', attachments: [] });
 
 test('merge preserves both devices’ appended messages', () => {
@@ -35,7 +35,7 @@ test('metadata changes from another device are preserved', () => {
   assert.equal(sync.mergeMeta(snapshot, {...base, title:'B'}, {...base, title:'C'}), null);
 });
 test('web disabled prevents searches even when forced', () => {
-  const source = fs.readFileSync(require.resolve('../engine/crates/wmap-cli/src/studio_ui/js/05_chat_stream.js'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../engine/crates/tensx-cli/src/studio_ui/js/05_chat_stream.js'), 'utf8');
   const fn = source.slice(source.indexOf('function shouldRunChatWebSearch'), source.indexOf('async function runAssistantTurn'));
   const shouldSearch = vm.runInNewContext(`(${fn})`);
   assert.equal(shouldSearch('pesquise na web https://example.com', false, true, false), false);

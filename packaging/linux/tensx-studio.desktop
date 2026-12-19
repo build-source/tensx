@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=TensX Studio
+GenericName=Local AI Studio (Rust + CUDA)
+Comment=Chat multimodal local, gerenciador de modelos Hugging Face e motor BF16 sem perdas
+Exec=/usr/bin/tensx-studio
+Icon=tensx-studio
+Terminal=false
+Categories=Development;
+Keywords=AI;LLM;Qwen;Ollama;CUDA;TensX;Chat;Vision;
+StartupNotify=true
+StartupWMClass=chrome-127.0.0.1__-Default

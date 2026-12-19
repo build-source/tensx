@@ -39,7 +39,7 @@ def measure(base, model, messages, thinking, limit):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--url', required=True)
-    p.add_argument('--model', default='qwen4-35b-a3b-wmap')
+    p.add_argument('--model', default='qwen4-35b-a3b-tensx')
     p.add_argument('--label', required=True)
     args = p.parse_args()
     prompt = 'Uma caixa tem 12 lápis. Compro mais 8 caixas iguais e distribuo todos os lápis entre 6 pessoas. Explique o cálculo.'

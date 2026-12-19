@@ -1,0 +1,15 @@
+[Unit]
+Description=TensX inference server
+After=network.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/tensx/inference.env
+ExecStart=%h/.local/bin/tensx-inference
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

@@ -1,18 +1,18 @@
 #!/usr/bin/env sh
-# Instalador 1-linha do WMap para Linux x86_64 (baixa a última Release oficial do GitHub)
+# Instalador 1-linha do TensX para Linux x86_64 (baixa a última Release oficial do GitHub)
 # Uso padrão:
-#   curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.0/scripts/install-release.sh | sh
 # Instalar + iniciar automaticamente junto com o Linux (systemd --user):
-#   curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh -s -- --autostart
+#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.0/scripts/install-release.sh | sh -s -- --autostart
 # Apenas ativar início automático (se já instalou via .deb):
-#   curl -fsSL https://raw.githubusercontent.com/build-source/wmap/main/scripts/install-release.sh | sh -s -- --only-autostart
+#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.0/scripts/install-release.sh | sh -s -- --only-autostart
 set -eu
 
-REPO="build-source/wmap"
-INSTALL_DIR="${WMAP_INSTALL_DIR:-$HOME/.local/bin}"
-MODELS_DIR="${WMAP_MODELS_DIR:-$HOME/.local/share/wmap/models}"
-PORT="${WMAP_PORT:-11434}"
-AUTOSTART="${WMAP_AUTOSTART:-0}"
+REPO="build-source/tensx"
+INSTALL_DIR="${TENSX_INSTALL_DIR:-$HOME/.local/bin}"
+MODELS_DIR="${TENSX_MODELS_DIR:-$HOME/.local/share/tensx/models}"
+PORT="${TENSX_PORT:-11434}"
+AUTOSTART="${TENSX_AUTOSTART:-0}"
 ONLY_AUTOSTART=0
 
 for arg in "$@"; do
@@ -32,7 +32,7 @@ ARCH="$(uname -m)"
 if [ "$OS" != "Linux" ]; then
   echo "Erro: este instalador é para Linux (detectado: $OS)." >&2
   echo "No Windows (PowerShell), execute:" >&2
-  echo "  irm https://raw.githubusercontent.com/${REPO}/main/scripts/install-release.ps1 | iex" >&2
+  echo "  irm https://raw.githubusercontent.com/${REPO}/v3.0.0/scripts/install-release.ps1 | iex" >&2
   exit 1
 fi
 
@@ -48,14 +48,14 @@ need_cmd() {
   fi
 }
 
-WMAP_BIN=""
+TENSX_BIN=""
 
 if [ "$ONLY_AUTOSTART" -eq 0 ]; then
   need_cmd curl
   need_cmd tar
 
-  if [ -n "${WMAP_VERSION:-}" ]; then
-    TAG="$WMAP_VERSION"
+  if [ -n "${TENSX_VERSION:-}" ]; then
+    TAG="$TENSX_VERSION"
     case "$TAG" in
       v*) ;;
       *) TAG="v$TAG" ;;
@@ -68,10 +68,10 @@ if [ "$ONLY_AUTOSTART" -eq 0 ]; then
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
-  TARBALL="wmap-linux-x86_64.tar.gz"
-  SHAFILE="wmap-linux-x86_64.sha256"
+  TARBALL="tensx-linux-x86_64.tar.gz"
+  SHAFILE="tensx-linux-x86_64.sha256"
 
-  echo "Baixando WMap (${BASE_URL}/${TARBALL})..."
+  echo "Baixando TensX (${BASE_URL}/${TARBALL})..."
   curl -fL --progress-bar "${BASE_URL}/${TARBALL}" -o "${TMP_DIR}/${TARBALL}"
   curl -fsSL "${BASE_URL}/${SHAFILE}" -o "${TMP_DIR}/${SHAFILE}"
 
@@ -82,12 +82,12 @@ if [ "$ONLY_AUTOSTART" -eq 0 ]; then
 
   tar -xzf "${TMP_DIR}/${TARBALL}" -C "$TMP_DIR"
   mkdir -p "$INSTALL_DIR" "$MODELS_DIR"
-  install -m 0755 "${TMP_DIR}/wmap-linux-x86_64/wmap" "${INSTALL_DIR}/wmap"
-  WMAP_BIN="${INSTALL_DIR}/wmap"
+  install -m 0755 "${TMP_DIR}/tensx-linux-x86_64/tensx" "${INSTALL_DIR}/tensx"
+  TENSX_BIN="${INSTALL_DIR}/tensx"
 
   echo ""
-  echo "WMap instalado com sucesso em: ${WMAP_BIN}"
-  "${WMAP_BIN}" --version || true
+  echo "TensX instalado com sucesso em: ${TENSX_BIN}"
+  "${TENSX_BIN}" --version || true
 
   case ":${PATH}:" in
     *":${INSTALL_DIR}:"*) ;;
@@ -99,14 +99,14 @@ if [ "$ONLY_AUTOSTART" -eq 0 ]; then
   esac
 else
   mkdir -p "$MODELS_DIR"
-  if command -v wmap >/dev/null 2>&1; then
-    WMAP_BIN="$(command -v wmap)"
-  elif [ -x "/usr/bin/wmap" ]; then
-    WMAP_BIN="/usr/bin/wmap"
-  elif [ -x "${INSTALL_DIR}/wmap" ]; then
-    WMAP_BIN="${INSTALL_DIR}/wmap"
+  if command -v tensx >/dev/null 2>&1; then
+    TENSX_BIN="$(command -v tensx)"
+  elif [ -x "/usr/bin/tensx" ]; then
+    TENSX_BIN="/usr/bin/tensx"
+  elif [ -x "${INSTALL_DIR}/tensx" ]; then
+    TENSX_BIN="${INSTALL_DIR}/tensx"
   else
-    echo "Erro: binário 'wmap' não encontrado. Instale antes via .deb ou sem --only-autostart." >&2
+    echo "Erro: binário 'tensx' não encontrado. Instale antes via .deb ou sem --only-autostart." >&2
     exit 1
   fi
 fi
@@ -116,16 +116,16 @@ if [ "$AUTOSTART" -eq 1 ]; then
     echo "Aviso: systemctl não encontrado; não foi possível configurar systemd --user." >&2
   else
     UNIT_DIR="$HOME/.config/systemd/user"
-    UNIT_FILE="${UNIT_DIR}/wmap.service"
+    UNIT_FILE="${UNIT_DIR}/tensx.service"
     mkdir -p "$UNIT_DIR"
     cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=WMap Studio & Native Rust+CUDA Inference Server
+Description=TensX Studio & Native Rust+CUDA Inference Server
 After=network.target
 
 [Service]
 Type=simple
-ExecStart=${WMAP_BIN} serve --models-dir ${MODELS_DIR} --port ${PORT} --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 0 --max-queue 8
+ExecStart=${TENSX_BIN} serve --models-dir ${MODELS_DIR} --port ${PORT} --max-seq 16384 --expert-cache 1050 --prewarm --spec-k 0 --max-queue 8
 Restart=on-failure
 RestartSec=5
 
@@ -133,12 +133,12 @@ RestartSec=5
 WantedBy=default.target
 EOF
     systemctl --user daemon-reload
-    systemctl --user enable --now wmap.service
+    systemctl --user enable --now tensx.service
     echo ""
     echo "Serviço automático ativado (systemd --user): ${UNIT_FILE}"
-    echo "  Status : systemctl --user status wmap"
-    echo "  Logs   : journalctl --user -u wmap -f"
-    echo "  Desativar: systemctl --user disable --now wmap"
+    echo "  Status : systemctl --user status tensx"
+    echo "  Logs   : journalctl --user -u tensx -f"
+    echo "  Desativar: systemctl --user disable --now tensx"
     echo "  (Opcional p/ rodar antes do login gráfico: sudo loginctl enable-linger \"\$USER\")"
   fi
 fi
@@ -147,10 +147,10 @@ echo ""
 echo "Como começar agora:"
 if [ "$AUTOSTART" -eq 1 ]; then
   echo "  1. Abra no navegador: http://127.0.0.1:${PORT}/"
-  echo "  2. Clique em 'Modelos' no topo para baixar modelos .wmap direto do Hugging Face!"
+  echo "  2. Clique em 'Modelos' no topo para baixar modelos .tensx direto do Hugging Face!"
 else
-  echo "  1. Inicie o servidor + WMap Studio:"
-  echo "     wmap serve"
+  echo "  1. Inicie o servidor + TensX Studio:"
+  echo "     tensx serve"
   echo "  2. Abra no navegador: http://127.0.0.1:${PORT}/"
-  echo "  3. Clique em 'Modelos' no topo para baixar modelos .wmap direto do Hugging Face!"
+  echo "  3. Clique em 'Modelos' no topo para baixar modelos .tensx direto do Hugging Face!"
 fi

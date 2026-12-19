@@ -1,9 +1,9 @@
-name: WMap profile validation
+name: TensX profile validation
 
 on:
   pull_request:
   push:
-    branches: ["main", "codex/wmap-headless-studio"]
+    branches: ["main", "codex/tensx-headless-studio"]
   workflow_call:
 
 permissions:
@@ -19,21 +19,21 @@ jobs:
         working-directory: engine
         run: |
           cargo test --locked --workspace
-          cargo build --locked -p wmap-cli --bin wmap
-          cp target/debug/wmap "$RUNNER_TEMP/wmap-studio"
+          cargo build --locked -p tensx-cli --bin tensx
+          cp target/debug/tensx "$RUNNER_TEMP/tensx-studio"
       - name: Test headless build
         working-directory: engine
         run: |
-          cargo test --locked -p wmap-cli --no-default-features
-          cargo build --locked -p wmap-cli --no-default-features --bin wmap
-          cp target/debug/wmap "$RUNNER_TEMP/wmap-headless"
+          cargo test --locked -p tensx-cli --no-default-features
+          cargo build --locked -p tensx-cli --no-default-features --bin tensx
+          cp target/debug/tensx "$RUNNER_TEMP/tensx-headless"
       - name: Test isolated profiles and catalog
         env:
-          WMAP_TEST_HEADLESS: ${{ runner.temp }}/wmap-headless
-          WMAP_TEST_STUDIO: ${{ runner.temp }}/wmap-studio
+          TENSX_TEST_HEADLESS: ${{ runner.temp }}/tensx-headless
+          TENSX_TEST_STUDIO: ${{ runner.temp }}/tensx-studio
         run: |
           python3 scripts/generate_command_reference.py --check
-          python3 scripts/generate_cli_reference.py --binary "$RUNNER_TEMP/wmap-studio" --check
+          python3 scripts/generate_cli_reference.py --binary "$RUNNER_TEMP/tensx-studio" --check
           python3 -m unittest discover -s tests -p test_capabilities.py -v
           python3 -m unittest discover -s tests -p test_control_catalog.py -v
           python3 -m unittest discover -s tests -p test_headless_profiles.py -v
@@ -45,32 +45,32 @@ jobs:
       - name: Test headless build
         working-directory: engine
         run: |
-          cargo test --locked -p wmap-cli --no-default-features
+          cargo test --locked -p tensx-cli --no-default-features
           if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
-          cargo build --locked -p wmap-cli --no-default-features --bin wmap
+          cargo build --locked -p tensx-cli --no-default-features --bin tensx
           if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-          Copy-Item target/debug/wmap.exe "$env:RUNNER_TEMP/wmap-headless.exe"
+          Copy-Item target/debug/tensx.exe "$env:RUNNER_TEMP/tensx-headless.exe"
       - name: Test isolated PowerShell profiles
         shell: pwsh
         run: |
-          $prefix = Join-Path $env:RUNNER_TEMP "wmap-profile-test"
-          $env:WMAP_HOME = $prefix
+          $prefix = Join-Path $env:RUNNER_TEMP "tensx-profile-test"
+          $env:TENSX_HOME = $prefix
           try {
-            ./scripts/install-profile.ps1 -Profile headless -Prefix $prefix -Binary "$env:RUNNER_TEMP/wmap-headless.exe"
-            & "$prefix/bin/wmap-bin.exe" doctor --json
+            ./scripts/install-profile.ps1 -Profile headless -Prefix $prefix -Binary "$env:RUNNER_TEMP/tensx-headless.exe"
+            & "$prefix/bin/tensx-bin.exe" doctor --json
             if ($LASTEXITCODE -ne 0) { throw "Headless doctor failed" }
             Push-Location engine
             try {
-              cargo build --locked -p wmap-cli --bin wmap
+              cargo build --locked -p tensx-cli --bin tensx
               if ($LASTEXITCODE -ne 0) { throw "Studio build failed" }
             } finally { Pop-Location }
-            & engine/target/debug/wmap.exe component export studio --output "$prefix/studio.html"
+            & engine/target/debug/tensx.exe component export studio --output "$prefix/studio.html"
             if ($LASTEXITCODE -ne 0) { throw "Export failed" }
-            & "$prefix/bin/wmap-bin.exe" component install studio --source "$prefix/studio.html"
+            & "$prefix/bin/tensx-bin.exe" component install studio --source "$prefix/studio.html"
             if ($LASTEXITCODE -ne 0) { throw "Component install failed" }
-            & "$prefix/bin/wmap-bin.exe" component remove studio
+            & "$prefix/bin/tensx-bin.exe" component remove studio
             if ($LASTEXITCODE -ne 0) { throw "Component removal failed" }
-            ./scripts/install-profile.ps1 -Prefix $prefix -Profile studio -Binary engine/target/debug/wmap.exe
+            ./scripts/install-profile.ps1 -Prefix $prefix -Profile studio -Binary engine/target/debug/tensx.exe
             ./scripts/install-profile.ps1 -Prefix $prefix -Rollback
             ./scripts/install-profile.ps1 -Prefix $prefix -Uninstall
-          } finally { Remove-Item Env:WMAP_HOME -ErrorAction SilentlyContinue }
+          } finally { Remove-Item Env:TENSX_HOME -ErrorAction SilentlyContinue }

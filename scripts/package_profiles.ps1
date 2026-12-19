@@ -10,12 +10,12 @@ New-Item -ItemType Directory -Force $OutputDirectory | Out-Null
 $OutputDirectory = (Resolve-Path $OutputDirectory).Path
 $Stage = Join-Path $OutputDirectory ('.stage-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $Stage | Out-Null
-$Studio = "wmap-studio-$Version-windows-x86_64"
-$Headless = "wmap-headless-$Version-windows-x86_64"
+$Studio = "tensx-studio-$Version-windows-x86_64"
+$Headless = "tensx-headless-$Version-windows-x86_64"
 function Prepare-Profile([string]$Name) {
     $Dir = Join-Path $Stage $Name
     New-Item -ItemType Directory -Force "$Dir/docs" | Out-Null
-    Copy-Item "$Root/engine/target/release/wmap.exe" "$Dir/wmap.exe"
+    Copy-Item "$Root/engine/target/release/tensx.exe" "$Dir/tensx.exe"
     Copy-Item "$Root/scripts/install-profile.ps1", "$Root/LICENSE", "$Root/AGENTS.md", "$Root/llms.txt" $Dir
     Copy-Item "$Root/docs/HEADLESS_STUDIO.md", "$Root/docs/COMMAND_REFERENCE.md" "$Dir/docs"
     Copy-Item "$Root/docs/reference", "$Root/docs/integrations" "$Dir/docs" -Recurse
@@ -23,16 +23,16 @@ function Prepare-Profile([string]$Name) {
 try {
     Push-Location "$Root/engine"
     try {
-        & cargo build --locked --release -p wmap-cli --bin wmap
+        & cargo build --locked --release -p tensx-cli --bin tensx
         if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar Studio.' }
         Prepare-Profile $Studio
-        & "$Stage/$Studio/wmap.exe" component export studio --output "$Stage/$Studio/studio.html"
+        & "$Stage/$Studio/tensx.exe" component export studio --output "$Stage/$Studio/studio.html"
         if ($LASTEXITCODE -ne 0) { throw 'Falha ao exportar Studio.' }
-        & cargo build --locked --release -p wmap-cli --no-default-features --bin wmap
+        & cargo build --locked --release -p tensx-cli --no-default-features --bin tensx
         if ($LASTEXITCODE -ne 0) { throw 'Falha ao compilar Headless.' }
         Prepare-Profile $Headless
         Copy-Item "$Stage/$Studio/studio.html" "$Stage/$Headless/studio.html"
-        $Doctor = & "$Stage/$Headless/wmap.exe" doctor --json | ConvertFrom-Json
+        $Doctor = & "$Stage/$Headless/tensx.exe" doctor --json | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $Doctor.studio.bundled) { throw 'Perfil Headless inválido.' }
     } finally { Pop-Location }
     foreach ($Name in @($Studio, $Headless)) {
@@ -43,14 +43,14 @@ try {
         Move-Item $Zip, "$Zip.sha256" $OutputDirectory -Force
     }
     # Archive layout used by the updater in older Studio versions.
-    $Legacy = Join-Path $Stage 'wmap-windows-x86_64'
+    $Legacy = Join-Path $Stage 'tensx-windows-x86_64'
     New-Item -ItemType Directory $Legacy | Out-Null
-    Copy-Item "$Stage/$Studio/wmap.exe" "$Legacy/wmap.exe"
-    $LegacyZip = Join-Path $Stage 'wmap-windows-x86_64.zip'
+    Copy-Item "$Stage/$Studio/tensx.exe" "$Legacy/tensx.exe"
+    $LegacyZip = Join-Path $Stage 'tensx-windows-x86_64.zip'
     Compress-Archive -Path $Legacy -DestinationPath $LegacyZip
     $LegacyHash = (Get-FileHash $LegacyZip -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$LegacyHash  wmap-windows-x86_64.zip" | Out-File -Encoding ascii (Join-Path $Stage 'wmap-windows-x86_64.sha256')
-    Move-Item $LegacyZip, (Join-Path $Stage 'wmap-windows-x86_64.sha256') $OutputDirectory -Force
+    "$LegacyHash  tensx-windows-x86_64.zip" | Out-File -Encoding ascii (Join-Path $Stage 'tensx-windows-x86_64.sha256')
+    Move-Item $LegacyZip, (Join-Path $Stage 'tensx-windows-x86_64.sha256') $OutputDirectory -Force
     Write-Host "Pacotes locais disponíveis em $OutputDirectory"
 } finally {
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }

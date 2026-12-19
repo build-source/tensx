@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+# Lançador de janela desktop do TensX Studio (usa `tensx studio` embutido)
+set -eu
+
+if command -v tensx >/dev/null 2>&1; then
+  exec tensx studio "$@"
+elif [ -x "/usr/bin/tensx" ]; then
+  exec /usr/bin/tensx studio "$@"
+elif [ -x "$HOME/.local/bin/tensx" ]; then
+  exec "$HOME/.local/bin/tensx" studio "$@"
+else
+  echo "Erro: executável 'tensx' não encontrado." >&2
+  exit 1
+fi

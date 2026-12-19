@@ -1,8 +1,35 @@
-# WMap Headless e WMap Studio
+# TensX Headless e TensX Studio
 
-Consulte a [referência completa de comandos](COMMAND_REFERENCE.md) ou execute `wmap capabilities --json` para descoberta por agentes.
+Consulte a [referência completa de comandos](COMMAND_REFERENCE.md) ou execute `tensx capabilities --json` para descoberta por agentes.
 
-O WMap tem um motor e um servidor de administração compartilhados. O perfil Headless é compilado sem os recursos HTML, CSS e JavaScript do Studio. O perfil Studio adiciona o componente visual. Ambos mantêm os mesmos pesos, formatos e caminhos de inferência.
+Para consultar famílias suportadas e integrar modelos, veja [Arquiteturas de modelos](EXTENSIBLE_MODELS.md).
+
+O TensX tem um motor e um servidor de administração compartilhados. O perfil Headless é compilado sem os recursos HTML, CSS e JavaScript do Studio. O perfil Studio adiciona o componente visual. Ambos mantêm os mesmos pesos, formatos e caminhos de inferência.
+
+## Seleção automática de modelos
+
+No seletor do Studio, escolha **Automático**. O servidor classifica cada pedido localmente em rápido, equilibrado ou qualidade. Pedidos longos e tarefas de programação ou análise complexa podem receber o perfil de qualidade. Visão, ferramentas e Thinking solicitado exigem um modelo instalado que suporte esses recursos. Se nenhum for compatível, a solicitação retorna erro.
+
+Sem configuração, a seleção usa o tamanho do pacote como aproximação de custo. O tamanho não garante qualidade ou velocidade. Para definir as escolhas, crie `auto-routing.json` no diretório de modelos, usando os nomes exibidos em `/api/tags`.
+
+```json
+{
+  "fast": "nome-do-modelo-rapido",
+  "balanced": "nome-do-modelo-equilibrado",
+  "quality": "nome-do-modelo-mais-capaz"
+}
+```
+
+Uma preferência ausente ou incompatível usa a seleção automática por tamanho entre os modelos elegíveis. O modelo efetivamente utilizado aparece nos detalhes da resposta do Studio e no campo `model` da API. A troca pode exigir recarregar pesos na GPU e aumentar a latência. O servidor mantém um modelo carregado por vez.
+
+As APIs Ollama e OpenAI aceitam `"model":"auto"` em chat. A API Ollama também aceita o alias em geração de texto.
+
+```bash
+curl http://127.0.0.1:19473/api/chat -H 'Content-Type: application/json' \
+  -d '{"model":"auto","messages":[{"role":"user","content":"Implemente uma árvore binária"}],"stream":false}'
+```
+
+O alias `auto` é reservado para o roteador. Apenas modelos com executor suportado e pacote instalado são candidatos. Os executores Kimi e DeepSeek ainda em desenvolvimento não participam.
 
 ## Instalação Linux
 
@@ -16,28 +43,28 @@ A partir do código-fonte, com Rust e Cargo disponíveis
 O perfil padrão é Studio. Para uma instalação isolada, use um prefixo absoluto.
 
 ```bash
-./install.sh --profile headless --prefix /tmp/wmap-test
-/tmp/wmap-test/bin/wmap doctor --json
+./install.sh --profile headless --prefix /tmp/tensx-test
+/tmp/tensx-test/bin/tensx doctor --json
 ```
 
 No pacote portátil Headless, execute o instalador incluído. O arquivo `studio.html` distribuído no pacote permite instalar o componente posteriormente. Também é possível indicar um executável local com `--binary` e verificar seu hash com `--sha256`.
 
 ```bash
 ./install.sh --profile headless
-wmap component install studio --source ./studio.html
-wmap component remove studio
+tensx component install studio --source ./studio.html
+tensx component remove studio
 ```
 
-Um binário com Studio embutido também aceita `wmap component install studio` sem arquivo. Para transportar o componente a um binário Headless, exporte-o de um executável da mesma versão.
+Um binário com Studio embutido também aceita `tensx component install studio` sem arquivo. Para transportar o componente a um binário Headless, exporte-o de um executável da mesma versão.
 
 ```bash
-wmap component export studio --output studio.html
-wmap component install studio --source studio.html --sha256 HASH_DO_ARQUIVO
+tensx component export studio --output studio.html
+tensx component install studio --source studio.html --sha256 HASH_DO_ARQUIVO
 ```
 
 Instale apenas HTML de origem confiável. O componente contém JavaScript executado no navegador. A instalação valida a versão declarada do componente e pode conferir o SHA-256 informado. Use hashes obtidos de uma origem confiável.
 
-O atalho `wmap` fica em `PREFIX/bin`. Os arquivos gerenciados ficam em `PREFIX/lib/wmap` e `PREFIX/share/wmap`. A variável `WMAP_HOME` permite escolher outro diretório de componentes, configuração do serviço e logs. O instalador usa o diretório do prefixo.
+O atalho `tensx` fica em `PREFIX/bin`. Os arquivos gerenciados ficam em `PREFIX/lib/tensx` e `PREFIX/share/tensx`. A variável `TENSX_HOME` permite escolher outro diretório de componentes, configuração do serviço e logs. O instalador usa o diretório do prefixo.
 
 ## Instalação Windows
 
@@ -53,15 +80,15 @@ No pacote portátil Headless, execute `install-profile.ps1` no diretório extra�
 ## Operação
 
 ```bash
-wmap --help
-wmap doctor --json
-wmap component list
-wmap serve --headless --models-dir /caminho/modelos
-wmap admin list
-wmap admin call health
-wmap admin call ollama_tags
-wmap admin call openai_models
-wmap admin call stats
+tensx --help
+tensx doctor --json
+tensx component list
+tensx serve --headless --models-dir /caminho/modelos
+tensx admin list
+tensx admin call health
+tensx admin call ollama_tags
+tensx admin call openai_models
+tensx admin call stats
 ```
 
 O servidor normal disponibiliza o Studio quando o componente está instalado. `serve --headless` desativa a página visual explicitamente e mantém a administração. `serve --inference-only` continua sendo o modo restrito de inferência existente, sem a administração. Esse último modo conserva seus requisitos próprios de chave e modelo.
@@ -70,38 +97,38 @@ O catálogo administrativo reutiliza os handlers HTTP do servidor. `admin list` 
 
 ```bash
 printf '%s\n' '{"body":{"model":"meu-modelo","messages":[{"role":"user","content":"Olá"}],"stream":true}}' |
-  wmap admin call ollama_chat --input -
-wmap admin call get_conversation --input '{"path":{"id":"conversa-1"}}'
-wmap admin call list_conversations --input '{"query":{"limit":10}}'
-wmap admin terminal ID_DA_SESSAO
+  tensx admin call ollama_chat --input -
+tensx admin call get_conversation --input '{"path":{"id":"conversa-1"}}'
+tensx admin call list_conversations --input '{"query":{"limit":10}}'
+tensx admin terminal ID_DA_SESSAO
 ```
 
 Para uma busca web explícita, quando o servidor tiver acesso à internet
 
 ```bash
-wmap admin call web_search --input '{"body":{"query":"previsão do tempo em São Paulo hoje"}}'
+tensx admin call web_search --input '{"body":{"query":"previsão do tempo em São Paulo hoje"}}'
 ```
 
 O terminal conecta a uma sessão criada por `pty_create`. Ctrl+] desconecta o cliente. Envie a operação `pty_kill` para encerrar a sessão no servidor. No Unix, o cliente tenta ativar modo raw com `stty`. No Windows, a entrada segue as configurações do terminal disponível.
 
-Erros operacionais retornam código 1. Erros de argumentos do CLI retornam código 2. A saída de `admin call` reproduz o corpo HTTP, inclusive em falhas. Use o código de saída para detectar erros. A saída do MCP em stdout é reservada ao protocolo. Para acesso HTTP autenticado, defina `WMAP_API_KEY` no ambiente do cliente. URLs administrativas remotas exigem HTTPS e chave. HTTP é aceito apenas em loopback pelo cliente administrativo.
+Erros operacionais retornam código 1. Erros de argumentos do CLI retornam código 2. A saída de `admin call` reproduz o corpo HTTP, inclusive em falhas. Use o código de saída para detectar erros. A saída do MCP em stdout é reservada ao protocolo. Para acesso HTTP autenticado, defina `TENSX_API_KEY` no ambiente do cliente. URLs administrativas remotas exigem HTTPS e chave. HTTP é aceito apenas em loopback pelo cliente administrativo.
 
 ## Serviço por usuário
 
 Crie um arquivo JSON de configuração em local protegido. Um exemplo está em [service.example.json](integrations/service.example.json). Campos omitidos usam valores padrão. O serviço pode iniciar sem modelo para administração do catálogo. Informe `bundle` ou `models_dir` para carregar modelos locais. A chave é opcional em loopback e obrigatória com pelo menos 24 caracteres para escuta fora dele.
 
 ```bash
-wmap service configure --file service.json
-wmap service show
-wmap service install
-wmap service enable
-wmap service start
-wmap service status
-wmap service logs --lines 100
-wmap service restart
-wmap service stop
-wmap service disable
-wmap service uninstall
+tensx service configure --file service.json
+tensx service show
+tensx service install
+tensx service enable
+tensx service start
+tensx service status
+tensx service logs --lines 100
+tensx service restart
+tensx service stop
+tensx service disable
+tensx service uninstall
 ```
 
 No Linux, o serviço usa systemd por usuário. No Windows, usa uma tarefa agendada no logon do usuário. `service run` executa a configuração em primeiro plano, sem exigir um gerenciador de serviços. `service show` omite o valor da chave. No Linux, o arquivo de configuração é gravado com permissão 0600. No Windows, proteja o diretório pelas ACLs do usuário. O log é local e deve ser rotacionado conforme a política do ambiente.
@@ -113,10 +140,10 @@ O Studio fica disponível quando o componente está instalado e `headless` não 
 Pare o serviço antes de atualizar, especialmente no Windows, onde executáveis em uso podem ficar bloqueados. Execute novamente o instalador com o perfil e os arquivos da nova versão. O instalador guarda uma versão anterior do executável e dos componentes. A configuração, os modelos e os logs são preservados.
 
 ```bash
-wmap service stop
-./install.sh --profile headless --binary /caminho/novo/wmap
+tensx service stop
+./install.sh --profile headless --binary /caminho/novo/tensx
 ./install.sh --rollback
-wmap service start
+tensx service start
 ```
 
 Se estiver migrando da instalação antiga, pare e desabilite o serviço legado antes de habilitar o novo. Os nomes das unidades são diferentes e a porta pode coincidir.
@@ -127,11 +154,11 @@ O atualizador visual identifica instalações gerenciadas pelos instaladores de 
 
 ## MCP e IDEs
 
-Inicie o servidor WMap antes de conectar a IDE. O comando abaixo implementa MCP por stdin/stdout e consulta o servidor HTTP local.
+Inicie o servidor TensX antes de conectar a IDE. O comando abaixo implementa MCP por stdin/stdout e consulta o servidor HTTP local.
 
 ```bash
-wmap mcp serve
-wmap mcp serve --url http://127.0.0.1:11434 --allow list_workspaces
+tensx mcp serve
+tensx mcp serve --url http://127.0.0.1:11434 --allow list_workspaces
 ```
 
 Por padrão, o MCP expõe uma seleção de diagnósticos e listagens. `--allow` adiciona operações pelo nome do catálogo. `--no-default-tools` começa com uma lista vazia. Operações de escrita, execução, exclusão e acesso a arquivos exigem autorização explícita na inicialização. Revise também as aprovações da IDE. Um cliente autorizado a usar uma ferramenta recebe os privilégios da chave do servidor.
@@ -151,12 +178,12 @@ Os testes Rust verificam a lógica de componentes, operações, autorização e 
 ```bash
 cd engine
 cargo test --workspace
-cargo build -p wmap-cli --bin wmap
-cp target/debug/wmap /tmp/wmap-studio
-cargo build -p wmap-cli --no-default-features --bin wmap
-cp target/debug/wmap /tmp/wmap-headless
+cargo build -p tensx-cli --bin tensx
+cp target/debug/tensx /tmp/tensx-studio
+cargo build -p tensx-cli --no-default-features --bin tensx
+cp target/debug/tensx /tmp/tensx-headless
 cd ..
-WMAP_TEST_HEADLESS=/tmp/wmap-headless WMAP_TEST_STUDIO=/tmp/wmap-studio \
+TENSX_TEST_HEADLESS=/tmp/tensx-headless TENSX_TEST_STUDIO=/tmp/tensx-studio \
   python3 -m unittest discover -s tests -p test_headless_profiles.py -v
 ```
 
@@ -176,7 +203,7 @@ Para publicar os arquivos como uma GitHub Release, use uma sessão autenticada d
 
 ```bash
 gh release create v2.6.0 dist/releases/2.6.0/*.tar.gz dist/releases/2.6.0/*.sha256 \
-  --verify-tag --title "WMap 2.6.0" --notes-file docs/RELEASE_NOTES_2_6_0.md
+  --verify-tag --title "TensX 2.6.0" --notes-file docs/RELEASE_NOTES_2_6_0.md
 ```
 
 Inclua os ZIPs e hashes gerados no Windows quando estiverem validados. A tag deve apontar para o commit que gerou os pacotes.

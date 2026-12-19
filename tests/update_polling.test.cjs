@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync('engine/crates/wmap-cli/src/studio_ui/js/06_update_polling.js', 'utf8');
+const source = fs.readFileSync('engine/crates/tensx-cli/src/studio_ui/js/06_update_polling.js', 'utf8');
 const poll = vm.runInNewContext(source + '\npollStudioUpdate;');
 
 async function run(responses, options = {}) {

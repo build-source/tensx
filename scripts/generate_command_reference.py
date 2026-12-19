@@ -10,7 +10,7 @@ import json
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "engine/crates/wmap-cli/src"
+SRC = ROOT / "engine/crates/tensx-cli/src"
 OUTPUT = ROOT / "docs/reference/admin-operations.json"
 MARKDOWN = ROOT / "docs/reference/ADMIN_OPERATIONS.md"
 OPENAPI = ROOT / "docs/reference/openapi.json"
@@ -127,7 +127,7 @@ def openapi(operations):
             item["requestBody"] = {"required": "body" in schema_in.get("required", []),
                 "content": {"application/json": {"schema": props["body"]}}}
         paths.setdefault(path, {})[op["method"].lower()] = item
-    return {"openapi": "3.1.0", "info": {"title": "WMap API", "version": "1",
+    return {"openapi": "3.1.0", "info": {"title": "TensX API", "version": "1",
         "description": "API de inferência e administração. Consulte a documentação de operação para permissões."},
         "servers": [{"url": "http://127.0.0.1:11434"}], "paths": paths,
         "components": {"securitySchemes": {"bearerAuth": {"type": "http", "scheme": "bearer"},
@@ -166,10 +166,10 @@ def main():
             text = match[1]
             typed = re.search(r'let \w+: (\w+)\s*=.*?parse_json_lenient', text, re.S)
             # A request may also be extracted directly by Axum.
-            direct = re.search(r'Json<(\w+)>', text)
-            query = re.search(r'Query<(\w+)>', text)
-            body_type = typed[1] if typed else direct[1] if direct else None
-            query_type = query[1] if query else None
+            direct = re.search(r'Json<([\w:]+)>', text)
+            query = re.search(r'Query<([\w:]+)>', text)
+            body_type = typed[1] if typed else direct[1].split("::")[-1] if direct else None
+            query_type = query[1].split("::")[-1] if query else None
         props = {}
         required = []
         keys = re.findall(r':(\w+)', path)
@@ -196,7 +196,7 @@ def main():
     data = json.dumps({"format_version":1,"operations":out}, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     lines = ["# Operações administrativas", "",
              "Referência gerada. Consulte o [JSON completo](admin-operations.json) para os schemas dos campos.",
-             "Use `wmap admin describe NOME` para consultar a versão instalada.", "",
+             "Use `tensx admin describe NOME` para consultar a versão instalada.", "",
              "| Operação | HTTP | Caminho | Campos de entrada |", "| --- | --- | --- | --- |"]
     for name, op in sorted(out.items()):
         fields = []
