@@ -371,11 +371,49 @@
   #studio-header .studio-model-picker { max-width: 340px; }
 }
 
+#update-modal {
+  box-sizing: border-box;
+  padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+}
 #update-modal .update-dialog {
+  box-sizing: border-box;
   min-width: 0;
-  max-height: calc(100vh - 2rem);
-  max-height: calc(100dvh - 2rem);
+  max-width: min(32rem, 100%);
+  max-height: calc(100vh - 20px);
+  max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
+  overflow-x: hidden;
   overflow-y: auto;
+}
+#update-modal .update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+#update-modal .update-secondary-actions {
+  display: flex;
+  flex: 1 1 15rem;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#update-modal .update-secondary-actions > * {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: center;
+  text-align: center;
+}
+#update-modal #apply-update-btn:not(.hidden) {
+  flex: 1 1 10rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+  justify-content: center;
+  text-align: center;
+}
+#update-modal #apply-update-btn > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 #update-modal .update-dialog-heading,
 #update-modal .update-dialog-heading > div,
@@ -463,34 +501,9 @@
 #studio-header.is-compact #header-update-label { display: none; }
 
 @media (max-width: 767px) {
-  #update-modal:not(.hidden) {
-    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
-      max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  }
-  #update-modal .update-dialog {
-    max-height: calc(100vh - 20px);
-    max-height: calc(100dvh - max(10px, env(safe-area-inset-top)) - max(10px, env(safe-area-inset-bottom)));
-  }
   #update-modal .update-dialog-header,
   #update-modal .update-dialog-body { padding: 14px; }
   #update-modal .update-dialog-heading { gap: 8px; }
-  #update-modal .update-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  #update-modal .update-secondary-actions { display: contents; }
-  #update-modal .update-actions > .update-secondary-actions > *,
-  #update-modal #apply-update-btn:not(.hidden) {
-    justify-content: center;
-    min-width: 0;
-    text-align: center;
-  }
-  #update-modal #apply-update-btn:not(.hidden) {
-    grid-column: 1 / -1;
-    width: 100%;
-    min-height: 40px;
-  }
   #update-modal #upd-progress-msg { white-space: normal; }
 }
 

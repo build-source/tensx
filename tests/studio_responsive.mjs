@@ -137,18 +137,33 @@ try {
   assert.equal(await evaluate(`document.querySelector('#sidebar-telemetry summary').click();
     document.getElementById('sidebar-telemetry').open`), true);
   await evaluate(`document.getElementById('update-modal').classList.remove('hidden');
+    document.getElementById('upd-cur-ver').textContent = 'v2.6.1';
+    document.getElementById('upd-latest-ver').textContent = 'v2.6.2';
+    document.getElementById('upd-status-banner').textContent = 'Nova versão v2.6.2 disponível nas GitHub Releases (você está na v2.6.1).';
     document.getElementById('apply-update-btn').classList.remove('hidden');
     document.getElementById('apply-update-btn').classList.add('flex');
+    document.getElementById('apply-update-btn').disabled = true;
+    document.querySelector('#apply-update-btn span:last-child').textContent = 'Atualizando...';
     document.getElementById('upd-progress-wrap').classList.remove('hidden');
-    document.getElementById('apply-update-btn').scrollIntoView({block:'nearest'});`);
-  await screenshot('update');
-  const actions = await evaluate(`['recheck-update-btn','upd-release-link','apply-update-btn'].map(id => {
-    const r = document.getElementById(id).getBoundingClientRect();
-    return {id, left:r.left, right:r.right, top:r.top, bottom:r.bottom};
-  })`);
-  for (const r of actions) assert.ok(r.left >= 0 && r.right <= 320, r.id + ' clipped horizontally');
-  assert.ok(actions[2].top >= 0 && actions[2].bottom <= 568, 'Update button cannot be reached');
-  console.log('Studio responsive checks passed at 320–1024 px');
+    document.getElementById('upd-progress-msg').textContent = 'Reiniciando WMap para v2.6.2...';
+    document.getElementById('upd-progress-pct').textContent = '99%';`);
+  for (const [width, height] of [[280, 500], [320, 568], [360, 640], [393, 873], [412, 915], [600, 700], [768, 500], [1024, 768]]) {
+    await viewport(width, height);
+    await evaluate(`document.getElementById('apply-update-btn').scrollIntoView({block:'nearest'});`);
+    const actions = await evaluate(`(() => {
+      const dialog = document.querySelector('#update-modal .update-dialog').getBoundingClientRect();
+      return ['recheck-update-btn','upd-release-link','apply-update-btn'].map(id => {
+        const el = document.getElementById(id), r = el.getBoundingClientRect();
+        return {id, left:r.left, right:r.right, top:r.top, bottom:r.bottom,
+          dialogLeft:dialog.left, dialogRight:dialog.right};
+      });
+    })()`);
+    for (const r of actions) assert.ok(r.left >= r.dialogLeft - 1 && r.right <= r.dialogRight + 1 &&
+      r.left >= 0 && r.right <= width, width + ': ' + r.id + ' clipped horizontally');
+    assert.ok(actions[2].top >= 0 && actions[2].bottom <= height, width + ': Updating button cannot be reached');
+    if (width === 360) await screenshot('update');
+  }
+  console.log('Studio responsive checks passed, including updating at 280–1024 px');
 } finally {
   ws?.close();
   chrome?.kill();
