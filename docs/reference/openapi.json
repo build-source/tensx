@@ -146,6 +146,41 @@
                   "stream": {
                     "type": "boolean"
                   },
+                  "tensx_context": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "clock": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Desativa a inclusão do relógio quando false."
+                          },
+                          "timezone_offset_minutes": {
+                            "anyOf": [
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Deslocamento a leste de UTC, em minutos, informado pelo cliente."
+                          }
+                        },
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "think": {
                     "anyOf": [
                       {
@@ -6256,6 +6291,41 @@
                     "anyOf": [
                       {
                         "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tensx_context": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "clock": {
+                            "anyOf": [
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Desativa a inclusão do relógio quando false."
+                          },
+                          "timezone_offset_minutes": {
+                            "anyOf": [
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Deslocamento a leste de UTC, em minutos, informado pelo cliente."
+                          }
+                        },
+                        "type": "object"
                       },
                       {
                         "type": "null"

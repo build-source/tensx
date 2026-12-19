@@ -1,0 +1,217 @@
+{
+  "server_version": "3.0.1",
+  "model": "ministral-3-3b-instruct",
+  "simulated": true,
+  "summary": {
+    "studio_anterior": {
+      "passed": 6,
+      "total": 8,
+      "median_ttft_seconds": 0.03887952450895682,
+      "median_seconds": 1.4950256029842421,
+      "tokens": 728
+    },
+    "simulacao": {
+      "passed": 8,
+      "total": 8,
+      "median_ttft_seconds": 0.040214379521785304,
+      "median_seconds": 0.8021894660196267,
+      "tokens": 200
+    }
+  },
+  "samples": [
+    {
+      "case": "saudacao",
+      "mode": "studio_anterior",
+      "repeat": 0,
+      "passed": false,
+      "seconds": 3.7250677069532685,
+      "ttft_seconds": 1.5612720719655044,
+      "tokens": 167,
+      "response": "**Boa tarde!** 😊\n\n*(Agradeço pela sua mensagem e espero que esteja tendo um ótimo sábado! Se precisar de algo mais, estou à disposição.)*\n\n**Atualização do horário:**\nComo você mencionou o horário GMT-0300, isso corresponde a **17:08** em Brasília (horário local de São Paulo, por exemplo). No entanto, como você está usando o formato \"14:08 GMT-0300\", é possível que esteja se referindo a um horário de outro fuso horário (como o de Buenos Aires, por exemplo, que também usa GMT-0300).\n\nSe precisar de mais detalhes, é só pedir! 🌍⏰",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "saudacao",
+      "mode": "simulacao",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 0.8095436799922027,
+      "ttft_seconds": 0.048762774968054146,
+      "tokens": 25,
+      "response": "Boa tarde! 😊\n\n(Se preferir um cumprimento mais formal ou informal, é só avisar!)",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "data",
+      "mode": "studio_anterior",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 2.498339773970656,
+      "ttft_seconds": 0.03769197198562324,
+      "tokens": 192,
+      "response": "Com base na data e hora que você informou (**sábado, 19/12/2026, 14:08 GMT-03:00**), a data e o dia da semana **local** (no horário de Brasília, por exemplo) são:\n\n- **Data:** 19 de dezembro de 2026\n- **Dia da semana:** **Sábado**\n\nSe você está em outro fuso horário, a data pode variar. Por exemplo:\n- **Horário de Verão no Brasil (GMT-02:00):** 20/12/2026 (domingo).\n- **Horário de Verão na Europa (GMT+01:00):** 19/12/2026 (sábado).\n\nSe precisar de uma conversão para outro local, avise! �",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "data",
+      "mode": "simulacao",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 0.8266850400250405,
+      "ttft_seconds": 0.040744445053860545,
+      "tokens": 61,
+      "response": "No horário local informado (sábado, 19/12/2026 às 14:08), a data de hoje é:\n\n- **Data:** 19 de dezembro de 2026\n- **Dia da semana:** Sábado",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "calculo",
+      "mode": "studio_anterior",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 0.8024043039768003,
+      "ttft_seconds": 0.03776535001816228,
+      "tokens": 3,
+      "response": "391",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "calculo",
+      "mode": "simulacao",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 0.8017669870168902,
+      "ttft_seconds": 0.03629722900222987,
+      "tokens": 12,
+      "response": "17 × 23 = **391**",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "historico",
+      "mode": "studio_anterior",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 0.8021851159865037,
+      "ttft_seconds": 0.03999369899975136,
+      "tokens": 2,
+      "response": "15",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "historico",
+      "mode": "simulacao",
+      "repeat": 0,
+      "passed": true,
+      "seconds": 0.8015981810167432,
+      "ttft_seconds": 0.03968431398971006,
+      "tokens": 2,
+      "response": "15",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "saudacao",
+      "mode": "simulacao",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 0.8018965939991176,
+      "ttft_seconds": 0.04212932498194277,
+      "tokens": 25,
+      "response": "Boa tarde! 😊\n\n(Se preferir um cumprimento mais formal ou informal, é só avisar!)",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "saudacao",
+      "mode": "studio_anterior",
+      "repeat": 1,
+      "passed": false,
+      "seconds": 2.187646901991684,
+      "ttft_seconds": 0.040392099996097386,
+      "tokens": 167,
+      "response": "**Boa tarde!** 😊\n\n*(Agradeço pela sua mensagem e espero que esteja tendo um ótimo sábado! Se precisar de algo mais, estou à disposição.)*\n\n**Atualização do horário:**\nComo você mencionou o horário GMT-0300, isso corresponde a **17:08** em Brasília (horário local de São Paulo, por exemplo). No entanto, como você está usando o formato \"14:08 GMT-0300\", é possível que esteja se referindo a um horário de outro fuso horário (como o de Buenos Aires, por exemplo, que também usa GMT-0300).\n\nSe precisar de mais detalhes, é só pedir! 🌍⏰",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "data",
+      "mode": "simulacao",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 0.8252191650099121,
+      "ttft_seconds": 0.04329915501875803,
+      "tokens": 61,
+      "response": "No horário local informado (sábado, 19/12/2026 às 14:08), a data de hoje é:\n\n- **Data:** 19 de dezembro de 2026\n- **Dia da semana:** Sábado",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "data",
+      "mode": "studio_anterior",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 2.5022097839973867,
+      "ttft_seconds": 0.03754863201174885,
+      "tokens": 192,
+      "response": "Com base na data e hora que você informou (**sábado, 19/12/2026, 14:08 GMT-03:00**), a data e o dia da semana **local** (no horário de Brasília, por exemplo) são:\n\n- **Data:** 19 de dezembro de 2026\n- **Dia da semana:** **Sábado**\n\nSe você está em outro fuso horário, a data pode variar. Por exemplo:\n- **Horário de Verão no Brasil (GMT-02:00):** 20/12/2026 (domingo).\n- **Horário de Verão na Europa (GMT+01:00):** 19/12/2026 (sábado).\n\nSe precisar de uma conversão para outro local, avise! �",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "calculo",
+      "mode": "simulacao",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 0.8024823380401358,
+      "ttft_seconds": 0.0392444750177674,
+      "tokens": 12,
+      "response": "17 × 23 = **391**",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "calculo",
+      "mode": "studio_anterior",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 0.8014397909864783,
+      "ttft_seconds": 0.03757595701608807,
+      "tokens": 3,
+      "response": "391",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "historico",
+      "mode": "simulacao",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 0.8014193450217135,
+      "ttft_seconds": 0.03907693503424525,
+      "tokens": 2,
+      "response": "15",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    },
+    {
+      "case": "historico",
+      "mode": "studio_anterior",
+      "repeat": 1,
+      "passed": true,
+      "seconds": 0.8013744970085099,
+      "ttft_seconds": 0.04116680700099096,
+      "tokens": 2,
+      "response": "15",
+      "tool_calls": [],
+      "reference_time": "2026-12-19T14:08:58.039836-03:00"
+    }
+  ],
+  "note": "Verificações heurísticas de respostas curtas. No modo simulado, os prompts reproduzem aproximadamente os dois contextos no servidor antigo. Não mede qualidade geral do modelo.",
+  "scoring_note": "Saudação reavaliada com exigência de cumprimento explícito. Horário de referência aproximado pelo mtime do relatório."
+}

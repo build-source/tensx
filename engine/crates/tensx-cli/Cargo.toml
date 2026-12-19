@@ -15,6 +15,7 @@ path = "src/main.rs"
 [dependencies]
 tensx-architectures = { path = "../tensx-architectures" }
 anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

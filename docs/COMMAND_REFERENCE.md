@@ -1,5 +1,7 @@
 # Referência de comandos TensX
 
+Para data, hora, seleção automática e exemplos de chat, consulte [Contexto e roteamento](HARNESS.md).
+
 Este é o ponto de partida para pessoas e agentes que operam o TensX. O produto oferece CLI, administração HTTP, APIs de inferência e MCP. Os comandos abaixo funcionam sem abrir o Studio.
 
 ## Descoberta da versão instalada

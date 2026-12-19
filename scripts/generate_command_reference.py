@@ -96,7 +96,8 @@ def schema(typ, seen=()):
         if not props:
             UNKNOWN.add(typ)
             return {"type": "object", "additionalProperties": True, "description": typ}
-        return {"type": "object", "properties": props, "additionalProperties": True,
+        return {"type": "object", "properties": props,
+                "additionalProperties": "deny_unknown_fields" not in attrs,
                 **({"required": required} if required else {})}
     UNKNOWN.add(typ)
     return {"description": f"Rust type {typ}; see the HTTP handler for constraints"}

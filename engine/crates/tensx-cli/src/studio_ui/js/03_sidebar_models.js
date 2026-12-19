@@ -1,5 +1,6 @@
     // ---------- Think Toggle Sync ----------
     let thinkingModelName = '';
+    let autoThinkOverride = null;
     function currentThinkingMode() {
       if (selectedModel === 'auto') {
         return availableModels.some(m => m.details?.capabilities?.thinking) ? 'switchable' : 'unsupported';
@@ -27,7 +28,9 @@
         ? 'Este modelo usa raciocínio por padrão.'
         : mode === 'unsupported'
           ? 'Este modelo não suporta Thinking no TensX.'
-          : 'Alternar raciocínio interno';
+          : selectedModel === 'auto' && autoThinkOverride === null
+            ? 'Automático escolhe o raciocínio conforme a tarefa.'
+            : 'Alternar raciocínio interno';
       composerThinkBtn.classList.toggle('capability-unavailable', mode === 'unsupported');
     }
     composerThinkBtn.addEventListener('click', () => {
@@ -38,6 +41,7 @@
           : 'Este modelo não suporta Thinking no TensX. Escolha um modelo com raciocínio.');
         return;
       }
+      if (selectedModel === 'auto') autoThinkOverride = !thinkEnabled;
       setThink(!thinkEnabled);
     });
 
@@ -163,6 +167,7 @@
       const b = automatic ? { tag: 'Seleção por tarefa', color: 'text-secondary', vision: ensureVisionModelIfNeeded() } : modelBadgeFor(cur);
       if (thinkingModelName !== selectedModel) {
         thinkingModelName = selectedModel;
+        autoThinkOverride = null;
         setThink(false);
       } else {
         setThink(thinkEnabled);

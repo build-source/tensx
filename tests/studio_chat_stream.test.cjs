@@ -67,3 +67,22 @@ test('regeneração mantém o histórico e a pergunta mais recente', async () =>
   assert.equal(requests.find(r => r.url === '/api/studio/cache/index').body.user_prompt, 'Segunda');
   assert.deepEqual(errors, []);
 });
+
+test('automático delega o raciocínio e envia o fuso sem gravar um relógio antigo', async () => {
+  const { run, requests, errors } = setup();
+  const conv = { id: '3', messages: [{ role: 'user', content: 'Oi' }] };
+  await run(conv, { model: 'auto' });
+  assert.deepEqual(errors, []);
+  const chat = requests.find(r => r.url === '/api/chat').body;
+  assert.equal(chat.think, undefined);
+  assert.equal(typeof chat.tensx_context.timezone_offset_minutes, 'number');
+  assert.equal(chat.messages[0].content, 'Oi');
+});
+
+test('a escolha manual de desativar raciocínio é preservada', async () => {
+  const { run, requests, errors } = setup();
+  const conv = { id: '4', messages: [{ role: 'user', content: 'Implemente um algoritmo' }] };
+  await run(conv, { model: 'auto', autoThinkOverride: false });
+  assert.deepEqual(errors, []);
+  assert.equal(requests.find(r => r.url === '/api/chat').body.think, false);
+});

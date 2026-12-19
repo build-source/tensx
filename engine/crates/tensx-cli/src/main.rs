@@ -14,6 +14,8 @@ mod agent_tools;
 mod browser_ctrl;
 mod context_cache;
 mod auto_routing;
+mod harness;
+mod chat_cli;
 mod hub;
 mod hub_discovery;
 mod hf_install;
@@ -48,6 +50,24 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Conversa pela API compartilhada do servidor TensX.
+    Chat {
+        #[arg(long, default_value = "http://127.0.0.1:11434")]
+        url: String,
+        #[arg(long, default_value = "auto")]
+        model: String,
+        /// Pergunta. Sem esta opção, lê a entrada padrão.
+        #[arg(long)]
+        prompt: Option<String>,
+        /// Solicita raciocínio quando suportado.
+        #[arg(long, conflicts_with = "no_think")]
+        think: bool,
+        #[arg(long)]
+        no_think: bool,
+        /// Emite os eventos JSON recebidos.
+        #[arg(long)]
+        json: bool,
+    },
     /// Descreve comandos e operações administrativas em JSON para automação.
     Capabilities {
         /// Emite a referência em JSON, formato padrão deste comando.
@@ -462,6 +482,9 @@ fn bench_qwen4(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Command::Chat { url, model, prompt, think, no_think, json } => {
+            chat_cli::run(&url, &model, prompt, if think { Some(true) } else if no_think { Some(false) } else { None }, json).await?;
+        }
         Command::Capabilities { json: _ } => capabilities::print_all()?,
         Command::Architectures { config, json: _ } => {
             let result = if let Some(path) = config {

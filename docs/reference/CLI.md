@@ -9,7 +9,20 @@ Motor nativo TensX em Rust + CUDA (BF16 reversível sem perdas)
 
 Subcomandos
 
-`capabilities`, `architectures`, `model-plan`, `component`, `admin`, `mcp`, `service`, `doctor`, `compile`, `verify`, `restore`, `inspect`, `run`, `bench`, `serve`, `studio`, `agent`, `ide-config`
+`chat`, `capabilities`, `architectures`, `model-plan`, `component`, `admin`, `mcp`, `service`, `doctor`, `compile`, `verify`, `restore`, `inspect`, `run`, `bench`, `serve`, `studio`, `agent`, `ide-config`
+
+## `tensx chat`
+
+Conversa pela API compartilhada do servidor TensX
+
+| Argumento | Obrigatório | Padrão | Descrição |
+| --- | --- | --- | --- |
+| `--url` | Não | `http://127.0.0.1:11434` |  |
+| `--model` | Não | `auto` |  |
+| `--prompt` | Não | `—` | Pergunta. Sem esta opção, lê a entrada padrão |
+| `--think` | Não | `—` | Solicita raciocínio quando suportado |
+| `--no-think` | Não | `—` |  |
+| `--json` | Não | `—` | Emite os eventos JSON recebidos |
 
 ## `tensx capabilities`
 

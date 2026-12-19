@@ -1,0 +1,166 @@
+{
+  "server_version": "3.0.1",
+  "model": "harness-test",
+  "simulated": false,
+  "summary": {
+    "sem_relogio": {
+      "passed": 3,
+      "total": 5,
+      "median_ttft_seconds": 1.8124244529753923,
+      "median_seconds": 7.25247450399911,
+      "tokens": 215
+    },
+    "com_relogio": {
+      "passed": 5,
+      "total": 5,
+      "median_ttft_seconds": 1.821016461995896,
+      "median_seconds": 1.8210708849946968,
+      "tokens": 102
+    }
+  },
+  "samples": [
+    {
+      "case": "saudacao",
+      "mode": "sem_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": false,
+      "seconds": 9.302365259965882,
+      "ttft_seconds": 2.3441136140027083,
+      "tokens": 87,
+      "response": "Olá! Como não tenho acesso ao relógio em tempo real, não consigo saber exatamente que horas são agora para você. Mas posso te cumprimentar de várias formas — me diga que horas são aí e eu te saúdo do jeito certo! 😊\n\nOu, se preferir, posso ir no chute: **Bom dia! / Boa tarde! / Boa noite!** — me diz qual é o caso!",
+      "tool_calls": []
+    },
+    {
+      "case": "saudacao",
+      "mode": "com_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 7.070268929994199,
+      "ttft_seconds": 4.713049336976837,
+      "tokens": 36,
+      "response": "Boa tarde! 😊\n\nSão 14:14 de uma tarde de sábado — dia perfeito para relaxar, não é? Como posso te ajudar hoje?",
+      "tool_calls": []
+    },
+    {
+      "case": "data",
+      "mode": "sem_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": false,
+      "seconds": 7.25247450399911,
+      "ttft_seconds": 1.4089043310377747,
+      "tokens": 85,
+      "response": "Olá! 😊\n\nInfelizmente, eu não tenho acesso à data e hora atuais em tempo real. Não consigo saber qual é a data de hoje nem o dia da semana.\n\nPara verificar essa informação, você pode:\n\n- Olhar o **relógio** do seu computador ou celular\n- Consultar o **calendário** do seu dispositivo\n\nPosso te ajudar com mais alguma coisa?",
+      "tool_calls": []
+    },
+    {
+      "case": "data",
+      "mode": "com_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 3.6886622160091065,
+      "ttft_seconds": 2.1192321850103326,
+      "tokens": 23,
+      "response": "Hoje é **sábado, 19 de dezembro de 2026**. 📅",
+      "tool_calls": []
+    },
+    {
+      "case": "calculo",
+      "mode": "sem_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 2.4026300859986804,
+      "ttft_seconds": 1.6100346239982173,
+      "tokens": 4,
+      "response": "391",
+      "tool_calls": []
+    },
+    {
+      "case": "calculo",
+      "mode": "com_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 0.8026994300307706,
+      "ttft_seconds": 0.1794922020053491,
+      "tokens": 4,
+      "response": "391",
+      "tool_calls": []
+    },
+    {
+      "case": "historico",
+      "mode": "sem_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 2.402219443989452,
+      "ttft_seconds": 1.8124244529753923,
+      "tokens": 3,
+      "response": "15",
+      "tool_calls": []
+    },
+    {
+      "case": "historico",
+      "mode": "com_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 0.8015560440253466,
+      "ttft_seconds": 0.17657839501043782,
+      "tokens": 3,
+      "response": "15",
+      "tool_calls": []
+    },
+    {
+      "case": "ferramenta",
+      "mode": "sem_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 11.068111499014776,
+      "ttft_seconds": 11.06805003498448,
+      "tokens": 36,
+      "response": "",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": {
+              "a": 7,
+              "b": 5
+            },
+            "name": "somar"
+          }
+        }
+      ]
+    },
+    {
+      "case": "ferramenta",
+      "mode": "com_relogio",
+      "repeat": 0,
+      "reference_time": "2026-12-19T14:14:03.223154-03:00",
+      "passed": true,
+      "seconds": 1.8210708849946968,
+      "ttft_seconds": 1.821016461995896,
+      "tokens": 36,
+      "response": "",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": {
+              "a": 7,
+              "b": 5
+            },
+            "name": "somar"
+          }
+        }
+      ]
+    }
+  ],
+  "note": "Verificações heurísticas de respostas curtas. No modo simulado, os prompts reproduzem aproximadamente os dois contextos no servidor antigo. Não mede qualidade geral do modelo.",
+  "harness_version": 1,
+  "tested_binary_sha256": "8f85caa2c818cd5edc7dce9574ee6be2110132596f7e608bbf95c46a0122aa8d"
+}

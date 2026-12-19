@@ -14,6 +14,8 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 
 ## Desempenho em GPU NVIDIA
 
+Consulte também o [contexto e roteamento de chat](docs/HARNESS.md), com exemplos de CLI e avaliação.
+
 Os números históricos abaixo foram obtidos em versões anteriores. A validação do motor TensX 3.0.0 está em [relatório Qwen4](reports/release_candidate/tensx3-qwen4-rc.json). A versão 3.0.1 corrige o envio de mensagens no Studio.
 
 **Zero quantização lossy · até 3,1× mais rápido que PyTorch BF16 · até 43% menor em disco e VRAM · restauração SHA-256 byte a byte dos checkpoints originais:**

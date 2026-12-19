@@ -84,6 +84,11 @@ pub fn classify(text: &str, history_chars: usize) -> Tier {
     }
 }
 
+/// A escolha explícita prevalece sobre a decisão automática.
+pub fn choose_thinking(tier: Tier, explicit: Option<bool>, available: bool) -> bool {
+    explicit.unwrap_or(tier == Tier::Quality && available)
+}
+
 pub fn read_preferences(dir: &Path) -> Result<Preferences> {
     let path = dir.join("auto-routing.json");
     match std::fs::metadata(&path) {
@@ -195,6 +200,14 @@ mod tests {
             select(&m, Tier::Fast, Requirements { vision: true, ..r }, &p, None).unwrap(),
             "medium"
         );
+    }
+    #[test]
+    fn automatic_thinking_respects_task_and_manual_choice() {
+        assert!(!choose_thinking(Tier::Fast, None, true));
+        assert!(choose_thinking(Tier::Quality, None, true));
+        assert!(!choose_thinking(Tier::Quality, None, false));
+        assert!(!choose_thinking(Tier::Quality, Some(false), true));
+        assert!(choose_thinking(Tier::Fast, Some(true), true));
     }
     #[test]
     fn preferences_respect_capabilities_and_fail_closed() {

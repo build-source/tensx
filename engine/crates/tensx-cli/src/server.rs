@@ -12,6 +12,7 @@ use crate::agent_runtime::{
 };
 use crate::agent_tools::{execute_chat_web_grounding, extract_uploaded_document_text};
 use crate::browser_ctrl::BrowserController;
+use crate::harness::ContextOptions;
 use crate::mcp_client::{default_mcp_config_path, McpPool};
 use crate::context_cache::{default_context_cache_path, estimate_tokens, hash_text, ContextCacheDb};
 use crate::hub::{
@@ -373,17 +374,26 @@ fn resolve_requested_model(
 }
 
 fn resolve_chat_model(
-    state: &AppState, requested: Option<&str>, messages: &[ChatMessage], tools: bool, thinking: bool,
-) -> Result<Option<String>> {
+    state: &AppState, requested: Option<&str>, messages: &[ChatMessage], tools: bool, thinking: Option<bool>,
+) -> Result<(Option<String>, bool)> {
     if !crate::auto_routing::is_auto(requested) {
-        return Ok(requested.map(str::to_owned));
+        return Ok((requested.map(str::to_owned), thinking.unwrap_or(false)));
     }
     let last = messages.iter().rev().find(|m| m.role == "user").map(ChatMessage::content_text).unwrap_or_default();
+    let last = crate::harness::remove_legacy_clock(&last);
     let history_chars = messages.iter().map(|m| m.content_text().chars().count()).sum();
     let vision = messages.iter().any(|m| !m.image_sources().is_empty());
     let tools = tools || messages.iter().any(|m| m.role == "tool" || m.tool_calls.as_ref().is_some_and(|t| !t.is_empty()));
-    resolve_requested_model(state, requested, &last, history_chars,
-        crate::auto_routing::Requirements { vision, tools, thinking })
+    let tier = crate::auto_routing::classify(last, history_chars);
+    let thinking_available = tier == crate::auto_routing::Tier::Quality && thinking.is_none()
+        && state.catalog.read().unwrap_or_else(|e| e.into_inner()).values().any(|m|
+                m.supported && (!vision || m.vision)
+                    && (!tools || tensx_architectures::find(&m.family).is_some_and(|a| a.capabilities.tools))
+                    && thinking_mode(&m.family, m.reasoning) != "unsupported");
+    let prefer_thinking = crate::auto_routing::choose_thinking(tier, thinking, thinking_available);
+    let model = resolve_requested_model(state, requested, last, history_chars,
+        crate::auto_routing::Requirements { vision, tools, thinking: prefer_thinking })?;
+    Ok((model, prefer_thinking))
 }
 
 fn routing_error(e: anyhow::Error) -> Response {
@@ -634,7 +644,7 @@ pub struct ChatMessage {
 }
 
 impl ChatMessage {
-    fn content_text(&self) -> String {
+    pub(crate) fn content_text(&self) -> String {
         match &self.content {
             None => String::new(),
             Some(Value::String(s)) => s.clone(),
@@ -653,7 +663,7 @@ impl ChatMessage {
         }
     }
 
-    fn image_sources(&self) -> Vec<String> {
+    pub(crate) fn image_sources(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(imgs) = &self.images {
             for s in imgs {
@@ -698,6 +708,8 @@ struct OllamaChatReq {
     #[serde(default)]
     think: Option<bool>,
     #[serde(default)]
+    tensx_context: Option<ContextOptions>,
+    #[serde(default)]
     options: Option<Value>,
 }
 
@@ -705,6 +717,8 @@ struct OllamaChatReq {
 struct OpenAiChatReq {
     model: Option<String>,
     messages: Vec<ChatMessage>,
+    #[serde(default)]
+    tensx_context: Option<ContextOptions>,
     #[serde(default)]
     tools: Option<Vec<Value>>,
     #[serde(default)]
@@ -1855,6 +1869,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let storage_stats = state.db.stats().ok();
     Json(json!({
         "status": "ok",
+        "harness_version": 1,
         "version": CURRENT_VERSION,
         "gpu_name": gpu_name,
         "active_model": active_name,
@@ -3261,7 +3276,7 @@ fn run_compaction_inference_blocking(
     prefill_prog: Option<&tensx_model::PrefillProgress>,
     gen_tokens_counter: Option<&AtomicUsize>,
 ) -> std::result::Result<String, (StatusCode, String)> {
-    let resolved = resolve_chat_model(state, req_model, messages, false, false)
+    let (resolved, _) = resolve_chat_model(state, req_model, messages, false, Some(false))
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     let req_model = resolved.as_deref();
     let mut slot = state.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -5587,7 +5602,6 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         Ok(g) => g,
         Err(resp) => return resp,
     };
-    let enable_thinking = req.think.unwrap_or(false);
     let image_sources = restrict_image_sources(
         &state.cfg, req.messages.iter().flat_map(|m| m.image_sources()).collect(),
     );
@@ -5596,11 +5610,14 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     let sampling = extract_sampling_ollama(&req.options);
     let stops = extract_stop_sequences(req.options.as_ref().and_then(|o| o.get("stop")));
     let spec_k = state.cfg.spec_k;
-    let req_model = match resolve_chat_model(&state, req.model.as_deref(), &req.messages, req.tools.as_ref().is_some_and(|t| !t.is_empty()), enable_thinking) {
-        Ok(model) => model,
+    let (req_model, enable_thinking) = match resolve_chat_model(&state, req.model.as_deref(), &req.messages, req.tools.as_ref().is_some_and(|t| !t.is_empty()), req.think) {
+        Ok(result) => result,
         Err(e) => return routing_error(e),
     };
-    let messages = req.messages;
+    let messages = match crate::harness::prepare(req.messages, req.tensx_context.as_ref()) {
+        Ok(messages) => messages,
+        Err(e) => return routing_error(e),
+    };
     let tools = req.tools;
 
     if !req.stream {
@@ -5949,11 +5966,11 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
         Ok(g) => g,
         Err(resp) => return resp,
     };
-    let enable_thinking = match (req.enable_thinking, req.reasoning_effort.as_deref()) {
-        (Some(b), _) => b,
-        (None, Some("off")) => false,
-        (None, Some(_)) => true,
-        (None, None) => false,
+    let thinking = match (req.enable_thinking, req.reasoning_effort.as_deref()) {
+        (Some(b), _) => Some(b),
+        (None, Some("off")) => Some(false),
+        (None, Some(_)) => Some(true),
+        (None, None) => None,
     };
     let json_mode = req
         .response_format
@@ -5972,11 +5989,14 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
     let spec_k = state.cfg.spec_k;
     let wants_tools = !req.tool_choice.as_ref().and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("none"))
         && req.tools.as_ref().is_some_and(|t| !t.is_empty());
-    let req_model = match resolve_chat_model(&state, req.model.as_deref(), &req.messages, wants_tools, enable_thinking) {
-        Ok(model) => model,
+    let (req_model, enable_thinking) = match resolve_chat_model(&state, req.model.as_deref(), &req.messages, wants_tools, thinking) {
+        Ok(result) => result,
         Err(e) => return routing_error(e),
     };
-    let messages = req.messages;
+    let messages = match crate::harness::prepare(req.messages, req.tensx_context.as_ref()) {
+        Ok(messages) => messages,
+        Err(e) => return routing_error(e),
+    };
     let tool_choice_none = req
         .tool_choice
         .as_ref()

@@ -81,12 +81,12 @@ Use `tensx admin describe NOME` para consultar a versão instalada.
 | `metrics` | GET | `/metrics` | — |
 | `models_catalog` | GET | `/api/studio/models/catalog` | — |
 | `notify_test` | POST | `/api/studio/notify/test` | `body.title, body` |
-| `ollama_chat` | POST | `/api/chat` | `body.model, messages, tools, stream, think, options` |
+| `ollama_chat` | POST | `/api/chat` | `body.model, messages, tools, stream, think, tensx_context, options` |
 | `ollama_generate` | POST | `/api/generate` | `body.model, prompt, stream, options` |
 | `ollama_ps` | GET | `/api/ps` | — |
 | `ollama_show` | POST | `/api/show` | — |
 | `ollama_tags` | GET | `/api/tags` | — |
-| `openai_chat` | POST | `/v1/chat/completions` | `body.model, messages, tools, tool_choice, stream_options, max_tokens, max_completion_tokens, stop, response_format, stream, reasoning_effort, enable_thinking, temperature, top_p, top_k, min_p, presence_penalty, repetition_penalty, seed` |
+| `openai_chat` | POST | `/v1/chat/completions` | `body.model, messages, tensx_context, tools, tool_choice, stream_options, max_tokens, max_completion_tokens, stop, response_format, stream, reasoning_effort, enable_thinking, temperature, top_p, top_k, min_p, presence_penalty, repetition_penalty, seed` |
 | `openai_models` | GET | `/v1/models` | — |
 | `optimize_mcps` | POST | `/api/studio/mcps/optimize` | — |
 | `project_detected_rules` | GET | `/api/studio/rules/project-detected` | `query.cwd, path` |

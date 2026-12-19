@@ -99,6 +99,7 @@
       const useWeb = typeof turnOpts.webEnabled === 'boolean' ? turnOpts.webEnabled : webSearchEnabled;
       const forceWeb = !!turnOpts.forceWeb;
       const runModel = turnOpts.model || selectedModel;
+      const requestThink = runModel === 'auto' ? (turnOpts.autoThinkOverride ?? (useThink ? true : undefined)) : useThink;
       // Capture the request history before adding the streaming assistant placeholder.
       const historyMsgs = conv.messages.slice();
       const lastUserMsg = [...historyMsgs].reverse().find(message => message.role === 'user');
@@ -205,7 +206,6 @@
       let dynamicRecallBlock = '';
       let webContextBlock = '';
       const qText = (lastUserMsg && lastUserMsg.content) ? lastUserMsg.content : '';
-      const localDateTimeLine = `[Data e hora local atual: ${formatLocalDateTimeForPrompt()}]`;
       const hasLocalAttachFlag = typeof turnOpts.hasLocalAttachments === 'boolean'
         ? turnOpts.hasLocalAttachments
         : !!(lastUserMsg && ((lastUserMsg.images && lastUserMsg.images.length > 0) || (Array.isArray(lastUserMsg.attachments) && lastUserMsg.attachments.length > 0)));
@@ -295,10 +295,10 @@
           contentText = `[O usuário interrompeu a resposta parcial acima e enviou esta nova instrução — reformule/continue a resposta levando em consideração o pedido anterior, o que já começou e este novo texto]:\n${contentText}`;
         }
         if (hi === historyMsgs.length - 1 && m.role === 'user') {
-          const prefixParts = [localDateTimeLine];
+          const prefixParts = [];
           if (webContextBlock) prefixParts.push(webContextBlock);
           if (dynamicRecallBlock) prefixParts.push(dynamicRecallBlock);
-          contentText = `${prefixParts.join('\n\n')}\n\n${contentText}`;
+          if (prefixParts.length) contentText = `${prefixParts.join('\n\n')}\n\n${contentText}`;
           // Mantém o texto exato enviado ao modelo nos próximos turnos, inclusive data e fontes.
           m.meta = studioSync.encodePromptContext(contentText);
         } else if (m.role === 'user') {
@@ -347,7 +347,8 @@
             model: runModel,
             messages: apiMessages,
             stream: true,
-            think: useThink,
+            think: requestThink,
+            tensx_context: { timezone_offset_minutes: -new Date().getTimezoneOffset() },
             options: opts
           })
         });
@@ -568,6 +569,7 @@
       } else {
         await runAssistantTurn(conv, {
           thinkEnabled: payload.thinkEnabled,
+          autoThinkOverride: payload.autoThinkOverride,
           webEnabled: payload.webEnabled,
           forceWeb: payload.forceWeb,
           hasLocalAttachments: payload.hasLocalAttachments,
@@ -610,7 +612,7 @@
           return;
         }
       }
-      await runAssistantTurn(conv);
+      await runAssistantTurn(conv, { autoThinkOverride });
     }
 
     composerForm.addEventListener('submit', async (e) => {
@@ -687,6 +689,7 @@
           attachments,
           agentMode: agentModeEnabled,
           thinkEnabled,
+          autoThinkOverride: selectedModel === 'auto' ? autoThinkOverride : null,
           webEnabled: webSearchEnabled,
           forceWeb,
           hasLocalAttachments,
