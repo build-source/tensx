@@ -2948,7 +2948,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmap-cli"
-version = "2.6.0-rc.2"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "wmap-cuda"
-version = "2.6.0-rc.2"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "wmap-format"
-version = "2.6.0-rc.2"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -3004,7 +3004,7 @@ dependencies = [
 
 [[package]]
 name = "wmap-model"
-version = "2.6.0-rc.2"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
