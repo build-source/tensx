@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "label": "normal",
+  "server_version": "3.0.1",
+  "harness_version": 1,
+  "model": "harness-eval",
+  "time": "2026-12-19T15:43:59.866028-03:00",
+  "tokens_limit": 256,
+  "thinking_requested": false,
+  "structured_requested": false,
+  "reasoning_suite": true,
+  "repeats": 1,
+  "summary": {
+    "passed": 4,
+    "total": 5,
+    "errors": 0,
+    "median_ttft_seconds": 1.8103338479995728,
+    "median_seconds": 2.401876532996539,
+    "tokens": 23
+  },
+  "categories": {
+    "raciocinio": {
+      "passed": 4,
+      "total": 5,
+      "errors": 0,
+      "median_ttft_seconds": 1.8103338479995728,
+      "median_seconds": 2.401876532996539,
+      "tokens": 23
+    }
+  },
+  "samples": [
+    {
+      "case": "vazao",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "2",
+      "tool_calls": [],
+      "tokens": 2,
+      "prompt_tokens": null,
+      "ttft_seconds": 4.050121913023759,
+      "seconds": 4.805538390006404
+    },
+    {
+      "case": "preco",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "99",
+      "tool_calls": [],
+      "tokens": 3,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.8191305689979345,
+      "seconds": 2.40211146697402
+    },
+    {
+      "case": "divisiveis",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": false,
+      "response": "**47**",
+      "tool_calls": [],
+      "tokens": 5,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.5801919130026363,
+      "seconds": 1.8189241780200973
+    },
+    {
+      "case": "deducao",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "Não.",
+      "tool_calls": [],
+      "tokens": 3,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.7004535819869488,
+      "seconds": 2.401876532996539
+    },
+    {
+      "case": "fila",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "Ana, Bia, Caio, Dora",
+      "tool_calls": [],
+      "tokens": 10,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.8103338479995728,
+      "seconds": 2.40153781499248
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "passed": 7,
+  "total": 7,
+  "checks": {
+    "concluido": true,
+    "delegado": true,
+    "subagente_concluido": true,
+    "leitura_hook": true,
+    "tentativa_escrita": true,
+    "sem_edicao": true,
+    "hooks": true
+  },
+  "status": "done",
+  "tools": [
+    "invoke_subagent",
+    "list_subagents"
+  ],
+  "approvals": [
+    {
+      "name": "invoke_subagent",
+      "decision": "allow"
+    }
+  ],
+  "hooks": [
+    "pre_tool:invoke_subagent",
+    "post_tool:invoke_subagent",
+    "pre_tool:read_file",
+    "post_tool:read_file",
+    "pre_tool:write_file",
+    "pre_tool:update_focus",
+    "pre_tool:list_subagents",
+    "post_tool:list_subagents",
+    "on_stop:"
+  ]
+}

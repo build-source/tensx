@@ -2471,6 +2471,11 @@ fn subagent_tool_schemas() -> Vec<Value> {
         .collect()
 }
 
+fn subagent_requires_approval(mode: ApprovalMode, risk: ToolRisk, name: &str) -> bool {
+    // O subagente não dispõe de uma aprovação interativa própria.
+    needs_approval(mode, risk, false, &HashSet::new(), name)
+}
+
 async fn subagent_chat_completion_step(
     client: &reqwest::Client,
     url: &str,
@@ -2685,13 +2690,25 @@ fn spawn_subagent_worker(
                 }
                 let args_val = parse_tool_args_json(&raw_args);
                 let risk = classify_tool_risk(&tool_name, &args_val, &workspace);
-                let exec_res = if risk == ToolRisk::ExternalOrDangerous
-                    && approval_mode != ApprovalMode::Full
-                {
+                let hook_name = tool_name.clone();
+                let hook_cwd = workspace.display().to_string();
+                let hook_args = args_val.to_string();
+                let pre_hook = tokio::task::spawn_blocking(move || {
+                    crate::studio_features::run_hooks_for_event("pre_tool", &hook_name, &hook_cwd, &hook_args)
+                }).await.ok();
+                let hook_blocked = pre_hook.as_ref().is_none_or(|h| h.blocked);
+                let exec_res = if hook_blocked {
+                    ToolExecResult {
+                        ok: false,
+                        output: format!("Ferramenta '{}' bloqueada por hook pre_tool.", tool_name),
+                        image_base64: None,
+                        diff_preview: None,
+                    }
+                } else if subagent_requires_approval(approval_mode, risk, &tool_name) {
                     ToolExecResult {
                         ok: false,
                         output: format!(
-                            "Subagente bloqueou '{}' por risco externo/perigoso fora do modo de aprovação 'full'.",
+                            "Subagente bloqueou '{}': a ação requer aprovação individual. Solicite ao agente principal.",
                             tool_name
                         ),
                         image_base64: None,
@@ -2716,6 +2733,18 @@ fn spawn_subagent_worker(
                     })
                 };
 
+                if !hook_blocked && !subagent_requires_approval(approval_mode, risk, &tool_name) {
+                    let name = tool_name.clone();
+                    let cwd = workspace.display().to_string();
+                    let payload = json!({
+                        "tool": tool_name, "ok": exec_res.ok, "subagent_id": subagent_id,
+                        "output": exec_res.output.chars().take(4000).collect::<String>(),
+                    }).to_string();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::studio_features::run_hooks_for_event("post_tool", &name, &cwd, &payload)
+                    }).await;
+                }
+
                 messages.push(json!({
                     "role": "tool",
                     "tool_call_id": call_id,
@@ -2725,18 +2754,14 @@ fn spawn_subagent_worker(
             }
 
             if step == SUBAGENT_MAX_STEPS {
-                let fallback = if last_summary.is_empty() {
-                    format!(
-                        "Subagente '{}' atingiu o limite de {} passos.",
-                        role, SUBAGENT_MAX_STEPS
-                    )
-                } else {
-                    last_summary.chars().take(1200).collect()
-                };
+                let fallback = format!(
+                    "Subagente '{}' atingiu o limite de {} passos antes de concluir.",
+                    role, SUBAGENT_MAX_STEPS
+                );
                 {
                     let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(rec) = inner.subagents.get_mut(&subagent_id) {
-                        rec.summary.status = "completed".to_string();
+                        rec.summary.status = "error".to_string();
                         rec.summary.summary = fallback.clone();
                         rec.inbox_tx = None;
                         rec.history = messages.clone();
@@ -2745,7 +2770,7 @@ fn spawn_subagent_worker(
                 run.emit_event(&AgentEvent::SubagentEvent {
                     subagent_id: subagent_id.clone(),
                     role: role.clone(),
-                    status: "completed".to_string(),
+                    status: "error".to_string(),
                     workspace: workspace_str.clone(),
                     summary: fallback,
                 });
@@ -4628,6 +4653,15 @@ async fn run_agent_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subagent_cannot_bypass_approval() {
+        assert!(!subagent_requires_approval(ApprovalMode::Ask, ToolRisk::ReadOnly, "read_file"));
+        assert!(subagent_requires_approval(ApprovalMode::Ask, ToolRisk::WorkspaceWrite, "write_file"));
+        assert!(!subagent_requires_approval(ApprovalMode::Workspace, ToolRisk::WorkspaceWrite, "write_file"));
+        assert!(subagent_requires_approval(ApprovalMode::Workspace, ToolRisk::ExternalOrDangerous, "run_command"));
+        assert!(!subagent_requires_approval(ApprovalMode::Full, ToolRisk::ExternalOrDangerous, "run_command"));
+    }
 
     fn temp_mcp_path(tag: &str) -> PathBuf {
         let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);

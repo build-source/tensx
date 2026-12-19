@@ -390,7 +390,8 @@ fn resolve_chat_model(
                 m.supported && (!vision || m.vision)
                     && (!tools || tensx_architectures::find(&m.family).is_some_and(|a| a.capabilities.tools))
                     && thinking_mode(&m.family, m.reasoning) != "unsupported");
-    let prefer_thinking = crate::auto_routing::choose_thinking(tier, thinking, thinking_available);
+    let auto_thinking = crate::auto_routing::read_preferences(&state.cfg.models_dir)?.quality_thinking;
+    let prefer_thinking = crate::auto_routing::choose_thinking(tier, thinking, thinking_available, auto_thinking);
     let model = resolve_requested_model(state, requested, last, history_chars,
         crate::auto_routing::Requirements { vision, tools, thinking: prefer_thinking })?;
     Ok((model, prefer_thinking))
@@ -708,9 +709,19 @@ struct OllamaChatReq {
     #[serde(default)]
     think: Option<bool>,
     #[serde(default)]
+    format: Option<Value>,
+    #[serde(default)]
     tensx_context: Option<ContextOptions>,
     #[serde(default)]
     options: Option<Value>,
+}
+
+fn ollama_json_mode(format: Option<&Value>) -> Result<bool, &'static str> {
+    match format {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::String(s)) if s == "json" => Ok(true),
+        _ => Err("format deve ser \"json\"; schemas ainda não são suportados neste endpoint"),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -897,7 +908,7 @@ fn format_chat_prompt(
     ) {
         let mut prompt = String::from("<s>");
         if json_mode {
-            prompt.push_str("[SYSTEM_PROMPT]Respond with a valid JSON object.[/SYSTEM_PROMPT]");
+            prompt.push_str("[SYSTEM_PROMPT]Return only valid JSON. Do not include Markdown fences or text outside JSON.[/SYSTEM_PROMPT]");
         }
         for message in messages {
             let content = message.content_text();
@@ -945,7 +956,7 @@ fn format_chat_prompt(
             }
         }
         if json_mode {
-            sys.push_str("\n\nAlways respond with a valid JSON object only, without markdown fences.");
+            sys.push_str("\n\nReturn only valid JSON, without Markdown fences or text outside JSON.");
         }
         if has_tools {
             sys.push_str("\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n");
@@ -968,7 +979,7 @@ fn format_chat_prompt(
             }
         }
         if json_mode {
-            sys.push_str("Always respond with a valid JSON object only, without markdown fences.\n\n");
+            sys.push_str("Return only valid JSON, without Markdown fences or text outside JSON.\n\n");
         }
         if has_tools {
             sys.push_str("# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n");
@@ -5598,6 +5609,17 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    let json_mode = match ollama_json_mode(req.format.as_ref()) {
+        Ok(mode) => mode,
+        Err(message) => return (StatusCode::BAD_REQUEST, Json(json!({
+            "error": {"message": message}
+        }))).into_response(),
+    };
+    if json_mode && req.tools.as_ref().is_some_and(|t| !t.is_empty()) {
+        return (StatusCode::BAD_REQUEST, Json(json!({
+            "error": {"message": "format=json não pode ser combinado com tools"}
+        }))).into_response();
+    }
     let guard = match acquire_queue_slot(&state) {
         Ok(g) => g,
         Err(resp) => return resp,
@@ -5635,7 +5657,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     .bind_current_thread()
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
                 let (prompt, started_think) =
-                    format_validated_chat_prompt(model, &messages, tools_bg.as_deref(), enable_thinking, false)
+                    format_validated_chat_prompt(model, &messages, tools_bg.as_deref(), enable_thinking, json_mode)
                     .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
                 let (prompt_ids, vis_embeds, img_grids) = encode_prompt_and_images(model, &prompt, &image_sources)
                     .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
@@ -5687,6 +5709,14 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 let (thinking, body_text) = split_thinking(&raw, started_think);
                 let (body_trimmed, _) = trim_stop_sequences(&body_text, &stops);
                 let (clean, _oai, ollama_tcs) = parse_qwen_tool_calls(&body_trimmed, tools.as_deref());
+                let clean = if json_mode {
+                    match crate::harness::normalize_json_output(&clean) {
+                        Some(valid) => valid.to_owned(),
+                        None => return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+                            "error": {"message": "O modelo não produziu JSON válido"}
+                        }))).into_response(),
+                    }
+                } else { clean };
                 let mut msg = json!({"role": "assistant", "content": clean});
                 if !thinking.is_empty() {
                     msg["thinking"] = Value::String(thinking);
@@ -5740,7 +5770,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
             &messages,
             tools.as_deref(),
             enable_thinking,
-            false,
+            json_mode,
         ) {
             Ok(p) => p,
             Err(e) => {
@@ -5862,7 +5892,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     let (trimmed, hit_stop) = trim_stop_sequences(&cur_content_raw, &stops);
                     last_content_full = trimmed.clone();
                     let safe_text = streamable_content_before_tool_call(&trimmed, has_tools, false);
-                    if let Some(delta) = next_safe_stream_delta(safe_text, &mut emitted_content_len, &stops, hit_stop && !has_tools) {
+                    if let Some(delta) = (!json_mode).then(|| next_safe_stream_delta(safe_text, &mut emitted_content_len, &stops, hit_stop && !has_tools)).flatten() {
                         let line = json!({
                             "model": mname,
                             "message": {"role": "assistant", "content": delta},
@@ -5887,8 +5917,21 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 .fetch_add(gen.generated_ids.len() as u64, Ordering::Relaxed);
             if !cancel_bg.load(Ordering::Relaxed) {
                 let (clean_final, _oai, ollama_tcs) = parse_qwen_tool_calls(&last_content_full, tools.as_deref());
+                let normalized_json = if json_mode {
+                    match crate::harness::normalize_json_output(&clean_final) {
+                        Some(valid) => Some(valid),
+                        None => {
+                            let _ = tx.send(json!({"error": "O modelo não produziu JSON válido"}).to_string() + "\n");
+                            st.refresh_active_snapshot(&slot);
+                            finished_bg.store(true, Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                } else { None };
                 let final_flush_src = streamable_content_before_tool_call(&last_content_full, has_tools, true);
-                let flush_target = if ollama_tcs.is_empty() && !has_tools {
+                let flush_target = if let Some(valid) = normalized_json {
+                    valid
+                } else if ollama_tcs.is_empty() && !has_tools {
                     final_flush_src
                 } else if ollama_tcs.is_empty() {
                     clean_final.as_str()
@@ -6728,6 +6771,15 @@ fn build_app_router(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ollama_json_mode_accepts_only_supported_formats() {
+        assert_eq!(ollama_json_mode(None), Ok(false));
+        assert_eq!(ollama_json_mode(Some(&Value::Null)), Ok(false));
+        assert_eq!(ollama_json_mode(Some(&json!("json"))), Ok(true));
+        assert!(ollama_json_mode(Some(&json!({"type": "object"}))).is_err());
+        assert!(ollama_json_mode(Some(&json!("xml"))).is_err());
+    }
 
     #[test]
     fn model_thinking_modes_and_ministral_markers() {

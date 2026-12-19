@@ -1,0 +1,14 @@
+{
+  "ministral-3-3b-instruct": {
+    "model_id": "mistralai/Ministral-3-3B-Instruct-2512-BF16",
+    "revision": null,
+    "manifest_sha256": "77e7fae704f47cdce84c34524c26806b5b135f6c76ca42c426b5bfd3f4cb6312",
+    "shards": 2
+  },
+  "qwen4-35b-a3b": {
+    "model_id": "Qwen4-35B-A3B",
+    "revision": null,
+    "manifest_sha256": "c632f6b16f11ec4b0bc23a239b240d5cc5bf3a273d27ba97df87b199f17c61e7",
+    "shards": 33
+  }
+}

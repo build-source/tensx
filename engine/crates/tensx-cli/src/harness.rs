@@ -109,6 +109,21 @@ pub fn remove_legacy_clock(text: &str) -> &str {
     text
 }
 
+/// Aceita JSON puro ou um único bloco Markdown contendo somente JSON.
+pub fn normalize_json_output(text: &str) -> Option<&str> {
+    let text = text.trim();
+    if serde_json::from_str::<Value>(text).is_ok() {
+        return Some(text);
+    }
+    let fenced = text.strip_prefix("```")?.strip_suffix("```")?;
+    let (label, body) = fenced.split_once('\n')?;
+    if !label.trim().is_empty() && !label.trim().eq_ignore_ascii_case("json") {
+        return None;
+    }
+    let body = body.trim();
+    serde_json::from_str::<Value>(body).ok().map(|_| body)
+}
+
 /// Prepara uma cópia efêmera. O histórico persistido permanece intacto.
 pub fn prepare(
     mut messages: Vec<ChatMessage>,
@@ -191,5 +206,15 @@ mod tests {
         assert!(needs_clock("Que dia é hoje?"));
         assert!(!needs_clock("Quanto é 17 vezes 23?"));
         assert!(!needs_clock("Implemente uma função que soma dois números"));
+    }
+
+    #[test]
+    fn json_normalization_accepts_only_complete_json_or_single_fence() {
+        assert_eq!(normalize_json_output("  {\"a\": 1}  "), Some("{\"a\": 1}"));
+        assert_eq!(normalize_json_output("```json\n[1, 2]\n```"), Some("[1, 2]"));
+        assert_eq!(normalize_json_output("```\ntrue\n```"), Some("true"));
+        assert!(normalize_json_output("Aqui está: {\"a\": 1}").is_none());
+        assert!(normalize_json_output("```json\n{broken}\n```").is_none());
+        assert!(normalize_json_output("```python\n1\n```").is_none());
     }
 }

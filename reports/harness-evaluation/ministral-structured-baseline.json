@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "label": "baseline",
+  "server_version": "3.0.1",
+  "harness_version": null,
+  "model": "harness-eval",
+  "time": "2026-12-19T15:43:24.417107-03:00",
+  "tokens_limit": 96,
+  "thinking_requested": false,
+  "structured_requested": true,
+  "reasoning_suite": false,
+  "repeats": 2,
+  "summary": {
+    "passed": 0,
+    "total": 4,
+    "errors": 0,
+    "median_ttft_seconds": 0.03766367549542338,
+    "median_seconds": 0.8025745859777089,
+    "tokens": 88
+  },
+  "categories": {
+    "estrutura": {
+      "passed": 0,
+      "total": 4,
+      "errors": 0,
+      "median_ttft_seconds": 0.03766367549542338,
+      "median_seconds": 0.8025745859777089,
+      "tokens": 88
+    }
+  },
+  "samples": [
+    {
+      "case": "json",
+      "category": "estrutura",
+      "repeat": 0,
+      "passed": false,
+      "response": "```json\n{\n  \"nome\": \"Ana\",\n  \"idade\": 31\n}\n```",
+      "tool_calls": [],
+      "tokens": 21,
+      "prompt_tokens": null,
+      "ttft_seconds": 0.129608160990756,
+      "seconds": 0.8026906189625151
+    },
+    {
+      "case": "extracao",
+      "category": "estrutura",
+      "repeat": 0,
+      "passed": false,
+      "response": "```json\n[\n    {\"preco\": 12},\n    {\"preco\": 8}\n]\n```",
+      "tool_calls": [],
+      "tokens": 23,
+      "prompt_tokens": null,
+      "ttft_seconds": 0.03806041501229629,
+      "seconds": 0.8021203019889072
+    },
+    {
+      "case": "json",
+      "category": "estrutura",
+      "repeat": 1,
+      "passed": false,
+      "response": "```json\n{\n  \"nome\": \"Ana\",\n  \"idade\": 31\n}\n```",
+      "tool_calls": [],
+      "tokens": 21,
+      "prompt_tokens": null,
+      "ttft_seconds": 0.035994164005387574,
+      "seconds": 0.8026774160098284
+    },
+    {
+      "case": "extracao",
+      "category": "estrutura",
+      "repeat": 1,
+      "passed": false,
+      "response": "```json\n[\n    {\"preco\": 12},\n    {\"preco\": 8}\n]\n```",
+      "tool_calls": [],
+      "tokens": 23,
+      "prompt_tokens": null,
+      "ttft_seconds": 0.037266935978550464,
+      "seconds": 0.8024717559455894
+    }
+  ]
+}

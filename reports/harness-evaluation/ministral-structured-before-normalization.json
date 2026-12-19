@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "label": "candidate",
+  "server_version": "3.0.1",
+  "harness_version": 1,
+  "model": "harness-eval",
+  "time": "2026-12-19T15:43:29.994835-03:00",
+  "tokens_limit": 96,
+  "thinking_requested": false,
+  "structured_requested": true,
+  "reasoning_suite": false,
+  "repeats": 2,
+  "summary": {
+    "passed": 0,
+    "total": 4,
+    "errors": 4,
+    "median_ttft_seconds": null,
+    "median_seconds": null,
+    "tokens": 0
+  },
+  "categories": {
+    "estrutura": {
+      "passed": 0,
+      "total": 4,
+      "errors": 4,
+      "median_ttft_seconds": null,
+      "median_seconds": null,
+      "tokens": 0
+    }
+  },
+  "samples": [
+    {
+      "case": "json",
+      "category": "estrutura",
+      "repeat": 0,
+      "passed": false,
+      "error": "ValueError"
+    },
+    {
+      "case": "extracao",
+      "category": "estrutura",
+      "repeat": 0,
+      "passed": false,
+      "error": "ValueError"
+    },
+    {
+      "case": "json",
+      "category": "estrutura",
+      "repeat": 1,
+      "passed": false,
+      "error": "ValueError"
+    },
+    {
+      "case": "extracao",
+      "category": "estrutura",
+      "repeat": 1,
+      "passed": false,
+      "error": "ValueError"
+    }
+  ]
+}

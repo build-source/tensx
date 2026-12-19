@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "model": "ministral-3-3b-instruct",
+  "passed": 15,
+  "total": 15,
+  "tests": [
+    {
+      "test": "auth_ausente",
+      "passed": true
+    },
+    {
+      "test": "auth_invalida",
+      "passed": true
+    },
+    {
+      "test": "fuso_invalido",
+      "passed": true
+    },
+    {
+      "test": "formato_invalido",
+      "passed": true
+    },
+    {
+      "test": "schema_nao_suportado",
+      "passed": true
+    },
+    {
+      "test": "json_com_tools_rejeitado",
+      "passed": true
+    },
+    {
+      "test": "ollama_nao_stream",
+      "passed": true
+    },
+    {
+      "test": "openai_nao_stream",
+      "passed": true
+    },
+    {
+      "test": "ollama_stream",
+      "passed": true
+    },
+    {
+      "test": "json_nao_stream",
+      "passed": true
+    },
+    {
+      "test": "json_stream",
+      "passed": true
+    },
+    {
+      "test": "auto_rapido",
+      "passed": true
+    },
+    {
+      "test": "auto_thinking_explicito",
+      "passed": true
+    },
+    {
+      "test": "auto_qualidade",
+      "passed": true
+    },
+    {
+      "test": "cli_stdin_ndjson",
+      "passed": true
+    }
+  ]
+}

@@ -99,6 +99,7 @@ enum ApprovalDecision {
     Auto,
     Approved,
     Denied,
+    HookBlocked,
 }
 
 impl ApprovalDecision {
@@ -107,6 +108,7 @@ impl ApprovalDecision {
             Self::Auto => "auto",
             Self::Approved => "approved",
             Self::Denied => "denied",
+            Self::HookBlocked => "hook_blocked",
         }
     }
 }
@@ -265,7 +267,7 @@ impl AgentSession {
             )
         };
 
-        format!(
+        let mut prompt = format!(
             "Você é o agente de engenharia local do TensX Studio, executando diretamente na máquina do usuário.\n\
              \n\
              Ambiente atual:\n\
@@ -292,7 +294,13 @@ impl AgentSession {
             mode = self.approval,
             browser = browser_section,
             mcp = mcp_section,
-        )
+        );
+        let rules = crate::studio_features::build_system_rules_prompt_for_cwd(&self.cwd.display().to_string());
+        if !rules.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(&rules);
+        }
+        prompt
     }
 
     fn collect_tool_schemas(&self) -> Vec<Value> {
@@ -744,6 +752,20 @@ impl AgentSession {
     }
 
     async fn run_agent_turn(&mut self) -> Result<()> {
+        let result = self.run_agent_turn_inner().await;
+        let cwd = self.cwd.display().to_string();
+        let payload = json!({
+            "session_id": self.session_id,
+            "status": if result.is_ok() { "done" } else { "error" },
+            "messages": self.messages.len(),
+        }).to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::studio_features::run_hooks_for_event("on_stop", "", &cwd, &payload)
+        }).await;
+        result
+    }
+
+    async fn run_agent_turn_inner(&mut self) -> Result<()> {
         for step in 1..=self.max_steps {
             let tools = self.collect_tool_schemas();
             let turn = self.stream_completion(&tools, step).await?;
@@ -790,7 +812,7 @@ impl AgentSession {
             }
         }
 
-        Ok(())
+        bail!("Limite máximo de {} passos atingido antes da conclusão", self.max_steps)
     }
 
     async fn stream_completion(&self, tools: &[Value], step: usize) -> Result<StreamedTurn> {
@@ -966,6 +988,19 @@ impl AgentSession {
             }
         };
 
+        let hook = crate::studio_features::run_hooks_for_event(
+            "pre_tool", &tc.name, &self.cwd.display().to_string(), &args.to_string(),
+        );
+        if hook.blocked {
+            let message = format!("Ferramenta '{}' bloqueada por hook pre_tool: {}", tc.name, hook.outputs.join("\n"));
+            println!("{}⊘ [{}]{} bloqueada por hook.", ANSI_YELLOW, tc.name, ANSI_RESET);
+            self.audit_log(&tc.name, ApprovalDecision::HookBlocked, &tc.arguments, false, &message);
+            self.messages.push(json!({
+                "role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": message
+            }));
+            return;
+        }
+
         let risk = classify_tool_risk(&tc.name, &args, &self.cwd);
         let preview = preview_action(&tc.name, &args, &self.cwd);
         let requires_prompt = needs_approval(
@@ -1013,6 +1048,14 @@ impl AgentSession {
             &self.cwd,
             &mut self.browser,
             &mut self.mcp,
+        );
+
+        let post_payload = json!({
+            "tool": tc.name, "ok": result.ok,
+            "output": result.output.chars().take(4000).collect::<String>(),
+        }).to_string();
+        let _ = crate::studio_features::run_hooks_for_event(
+            "post_tool", &tc.name, &self.cwd.display().to_string(), &post_payload,
         );
 
         self.audit_log(&tc.name, decision, &preview, result.ok, &result.output);

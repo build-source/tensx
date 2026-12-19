@@ -10,7 +10,7 @@ O Studio informa o deslocamento de fuso do navegador. Sem essa informação, o s
 
 ## Seleção de modelo
 
-Com `model: "auto"`, o servidor considera a tarefa, o histórico e os recursos necessários. Se a tarefa for classificada como complexa e houver modelo compatível, o servidor pode habilitar raciocínio. `think: true` e `think: false` são escolhas explícitas na API Ollama. Na API OpenAI, use `enable_thinking` ou `reasoning_effort`. Um checkpoint com raciocínio obrigatório continua usando seu template oficial.
+Com `model: "auto"`, o servidor considera a tarefa, o histórico e os recursos necessários. O raciocínio automático em tarefas complexas é opcional. Para habilitá-lo, adicione `"quality_thinking": true` ao `auto-routing.json` na pasta de modelos. Por padrão, essa opção fica desativada. `think: true` e `think: false` são escolhas explícitas na API Ollama. Na API OpenAI, use `enable_thinking` ou `reasoning_effort`. Um checkpoint com raciocínio obrigatório continua usando seu template oficial.
 
 O seletor usa heurísticas e tamanho do pacote como aproximação de custo. Para definir preferências, configure `auto-routing.json` na pasta de modelos conforme [modelos extensíveis](EXTENSIBLE_MODELS.md). O resultado ainda depende dos modelos instalados.
 
@@ -47,3 +47,41 @@ Na RTX 4070, a suíte integrada comparou o relógio desligado e ligado.
 O Qwen incluiu uma chamada de ferramenta. As verificações cobrem saudação, data, cálculo e histórico. Os relatórios incluem respostas, tokens e latências. A amostra é pequena e não estabelece ganho geral de qualidade ou velocidade. O relatório do Ministral foi reavaliado com critérios de saudação mais estritos.
 
 A [comparação aproximada com o prompt do Studio anterior](../reports/release_candidate/harness-ministral3-simulation.json) foi executada no servidor 3.0.1. Ela simula os prompts e não substitui uma comparação entre versões completas.
+
+## Avaliação ampliada
+
+`scripts/evaluate_harness.py` compara respostas de duas versões com os mesmos parâmetros. A suíte cobre tempo, cálculo, lógica, JSON, extração, formato, resumo, código, histórico, prioridade de instruções e ferramentas. A avaliação de código interpreta uma pequena expressão aritmética permitida, sem executar código gerado pelo modelo.
+
+```bash
+python3 scripts/evaluate_harness.py capture --url http://127.0.0.1:19474 \
+  --model modelo --label candidato --repeats 2 --output /tmp/candidato.json
+python3 scripts/evaluate_harness.py compare /tmp/original.json /tmp/candidato.json
+```
+
+Use o mesmo checkpoint, hardware, limite de tokens e parâmetros nas duas versões. `TENSX_API_KEY` fornece a chave de um servidor autenticado. `--cases json,extracao --structured` solicita o modo JSON. `--reasoning-suite` seleciona problemas adicionais de raciocínio. Para comparar thinking, capture a mesma suíte com e sem `--think` e use `compare --compare-thinking`.
+
+`scripts/smoke_harness.py` verifica autenticação, erros de entrada, chat Ollama e OpenAI, streaming, JSON e CLI em servidor local autenticado. Execute com `TENSX_API_KEY` definido e `--binary` apontando para o executável correspondente.
+
+### Modo JSON
+
+Em `/api/chat`, `"format":"json"` solicita JSON e valida a sintaxe da resposta. Um único bloco Markdown contendo apenas JSON é desembrulhado antes da validação. Se o modelo gerar conteúdo inválido, o endpoint retorna erro 422 no modo não streaming ou um evento de erro no streaming. O conteúdo JSON é enviado após validação. O raciocínio pode continuar chegando durante a geração. O endpoint rejeita schemas JSON e a combinação de `format=json` com ferramentas. A validação cobre sintaxe, sem garantir os valores ou o cumprimento de um schema.
+
+### Limites da avaliação
+
+As verificações são automáticas e específicas aos prompts. Elas não substituem revisão humana de respostas abertas, testes com documentos reais e avaliação de segurança contínua. O resultado de um modelo não se aplica automaticamente aos demais. Os relatórios pareados ficam em [reports/harness-evaluation](../reports/harness-evaluation/README.md).
+
+## Integrações do agente
+
+O agente CLI usa as regras de projeto e os hooks `pre_tool`, `post_tool` e `on_stop` compartilhados com o Studio. Um hook `pre_tool` com falha bloqueia a ferramenta. O limite de passos retorna erro quando a tarefa não foi concluída.
+
+Para testar a integração da CLI com um modelo HTTP controlado, MCP stdio e Chrome local, compile o binário e execute
+
+```bash
+TENSX_TEST_BINARY="$PWD/engine/target/release/tensx" \
+TENSX_TEST_CHROME=/usr/bin/google-chrome PYTHONPATH=src \
+.venv/bin/python -m unittest discover -s tests -p test_agent_harness_integration.py -v
+```
+
+Os testes com modelo real usam `scripts/smoke_agent_harness.py` para a CLI e `scripts/smoke_studio_agent.py` para o agente Studio em ambiente temporário. O segundo inicia um servidor local próprio e exige memória disponível para o modelo. Consulte `--help` para os argumentos. Os testes reais podem levar alguns minutos.
+
+Subagentes do Studio respeitam os hooks de ferramentas e a política de aprovação. Como não têm uma aprovação interativa própria, ações que exigiriam confirmação são bloqueadas e podem ser encaminhadas ao agente principal. O limite de passos sinaliza erro quando a tarefa permanece incompleta. O teste `smoke_studio_agent.py --subagent` verifica delegação e bloqueio de escrita no modo `ask`.

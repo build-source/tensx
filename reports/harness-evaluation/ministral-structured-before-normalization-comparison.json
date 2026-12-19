@@ -1,0 +1,21 @@
+{
+  "baseline": {
+    "passed": 0,
+    "total": 4,
+    "errors": 0,
+    "median_ttft_seconds": 0.03766367549542338,
+    "median_seconds": 0.8025745859777089,
+    "tokens": 88
+  },
+  "candidate": {
+    "passed": 0,
+    "total": 4,
+    "errors": 4,
+    "median_ttft_seconds": null,
+    "median_seconds": null,
+    "tokens": 0
+  },
+  "regressions": [],
+  "improvements": [],
+  "note": "Critérios automáticos estreitos; respostas abertas exigem revisão humana."
+}

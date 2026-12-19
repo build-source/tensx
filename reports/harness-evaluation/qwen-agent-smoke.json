@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "model": "harness-eval",
+  "passed": 5,
+  "total": 5,
+  "checks": {
+    "processo": true,
+    "resultado": true,
+    "leitura": true,
+    "escrita": true,
+    "encerramento": true
+  },
+  "exit_code": 0,
+  "seconds": 98.79958810203243,
+  "events": [
+    "post_tool:read_file",
+    "post_tool:write_file",
+    "post_tool:read_file",
+    "on_stop:"
+  ]
+}

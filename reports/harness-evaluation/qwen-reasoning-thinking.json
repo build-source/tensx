@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "label": "thinking",
+  "server_version": "3.0.1",
+  "harness_version": 1,
+  "model": "harness-eval",
+  "time": "2026-12-19T15:44:13.761296-03:00",
+  "tokens_limit": 256,
+  "thinking_requested": true,
+  "structured_requested": false,
+  "reasoning_suite": true,
+  "repeats": 1,
+  "summary": {
+    "passed": 4,
+    "total": 5,
+    "errors": 0,
+    "median_ttft_seconds": 1.2831115190056153,
+    "median_seconds": 4.358533181017265,
+    "tokens": 292
+  },
+  "categories": {
+    "raciocinio": {
+      "passed": 4,
+      "total": 5,
+      "errors": 0,
+      "median_ttft_seconds": 1.2831115190056153,
+      "median_seconds": 4.358533181017265,
+      "tokens": 292
+    }
+  },
+  "samples": [
+    {
+      "case": "vazao",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "2",
+      "tool_calls": [],
+      "tokens": 36,
+      "prompt_tokens": null,
+      "ttft_seconds": 2.58981129800668,
+      "seconds": 4.694193258008454
+    },
+    {
+      "case": "preco",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "99",
+      "tool_calls": [],
+      "tokens": 43,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.2831115190056153,
+      "seconds": 3.7132786689908244
+    },
+    {
+      "case": "divisiveis",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "47",
+      "tool_calls": [],
+      "tokens": 43,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.1936840999987908,
+      "seconds": 3.549832732998766
+    },
+    {
+      "case": "deducao",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": true,
+      "response": "Não.",
+      "tool_calls": [],
+      "tokens": 53,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.2287268349900842,
+      "seconds": 4.358533181017265
+    },
+    {
+      "case": "fila",
+      "category": "raciocinio",
+      "repeat": 0,
+      "passed": false,
+      "response": "**Ana, Bia, Caio, Dora**\n\nRaciocínio:\n- Ana vem antes de Bia → Ana, Bia\n- Bia vem antes de Caio → Ana, Bia, Caio\n- Dora vem depois de Caio → Ana, Bia, Caio, Dora",
+      "tool_calls": [],
+      "tokens": 117,
+      "prompt_tokens": null,
+      "ttft_seconds": 1.3179060179973021,
+      "seconds": 7.440027358010411
+    }
+  ]
+}
