@@ -1,0 +1,6267 @@
+{
+  "components": {
+    "securitySchemes": {
+      "apiKey": {
+        "in": "header",
+        "name": "X-API-Key",
+        "type": "apiKey"
+      },
+      "bearerAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "API de inferência e administração. Consulte a documentação de operação para permissões.",
+    "title": "WMap API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/chat": {
+      "post": {
+        "operationId": "ollama_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "messages": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "content": {
+                          "anyOf": [
+                            {},
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "images": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "name": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reasoning": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reasoning_content": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "thinking": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tool_call_id": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tool_calls": {
+                          "anyOf": [
+                            {
+                              "items": {},
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "role"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "options": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "think": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "items": {},
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "messages"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "ollama_chat"
+      }
+    },
+    "/api/generate": {
+      "post": {
+        "operationId": "ollama_generate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "options": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "prompt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "ollama_generate"
+      }
+    },
+    "/api/ps": {
+      "get": {
+        "operationId": "ollama_ps",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "ollama_ps"
+      }
+    },
+    "/api/show": {
+      "post": {
+        "operationId": "ollama_show",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "ollama_show"
+      }
+    },
+    "/api/studio/agent/approve/{id}": {
+      "post": {
+        "operationId": "agent_approve",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "call_id": {
+                    "type": "string"
+                  },
+                  "decision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "call_id",
+                  "decision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_approve"
+      }
+    },
+    "/api/studio/agent/artifact-feedback/{id}": {
+      "post": {
+        "operationId": "agent_artifact_feedback",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "approved": {
+                    "type": "boolean"
+                  },
+                  "artifact_id": {
+                    "type": "string"
+                  },
+                  "comment": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "artifact_id",
+                  "approved"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_artifact_feedback"
+      }
+    },
+    "/api/studio/agent/audit": {
+      "get": {
+        "operationId": "agent_audit",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_audit"
+      }
+    },
+    "/api/studio/agent/events/{id}": {
+      "get": {
+        "operationId": "agent_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_events"
+      }
+    },
+    "/api/studio/agent/info": {
+      "get": {
+        "operationId": "agent_info",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_info"
+      }
+    },
+    "/api/studio/agent/question/{id}": {
+      "post": {
+        "operationId": "agent_answer_question",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "answers": {},
+                  "question_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "question_id",
+                  "answers"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_answer_question"
+      }
+    },
+    "/api/studio/agent/run": {
+      "post": {
+        "operationId": "agent_run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "active_skills": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "approval_mode": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "client_datetime": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "conv_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "enable_browser": {
+                    "type": "boolean"
+                  },
+                  "enable_mcp": {
+                    "type": "boolean"
+                  },
+                  "enable_thinking": {
+                    "type": "boolean"
+                  },
+                  "goal_mode": {
+                    "type": "boolean"
+                  },
+                  "grill_mode": {
+                    "type": "boolean"
+                  },
+                  "history": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "max_steps": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "verification_command": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "prompt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_run"
+      }
+    },
+    "/api/studio/agent/stop/{id}": {
+      "post": {
+        "operationId": "agent_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "agent_stop"
+      }
+    },
+    "/api/studio/artifacts": {
+      "get": {
+        "operationId": "list_artifacts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "conv_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_artifacts"
+      },
+      "post": {
+        "operationId": "save_artifact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "artifact_id": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "content": {
+                    "type": "string"
+                  },
+                  "conv_id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "save_artifact"
+      }
+    },
+    "/api/studio/artifacts/{conv_id}/{artifact_id}": {
+      "delete": {
+        "operationId": "delete_artifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conv_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_artifact"
+      },
+      "get": {
+        "operationId": "get_artifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conv_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "get_artifact"
+      }
+    },
+    "/api/studio/artifacts/{conv_id}/{artifact_id}/diff": {
+      "get": {
+        "operationId": "diff_artifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conv_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "diff_artifact"
+      }
+    },
+    "/api/studio/attachments/{id}": {
+      "get": {
+        "operationId": "get_attachment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "get_attachment"
+      }
+    },
+    "/api/studio/auth/login": {
+      "post": {
+        "operationId": "auth_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "writeOnly": true
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "auth_login"
+      }
+    },
+    "/api/studio/auth/logout": {
+      "post": {
+        "operationId": "auth_logout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "auth_logout"
+      }
+    },
+    "/api/studio/browser/action": {
+      "post": {
+        "operationId": "browser_action",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "browser_action"
+      }
+    },
+    "/api/studio/browser/click": {
+      "post": {
+        "operationId": "browser_click",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "browser_click"
+      }
+    },
+    "/api/studio/browser/frame": {
+      "get": {
+        "operationId": "browser_frame",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "browser_frame"
+      }
+    },
+    "/api/studio/browser/key": {
+      "post": {
+        "operationId": "browser_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "key": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "text": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "browser_key"
+      }
+    },
+    "/api/studio/browser/navigate": {
+      "post": {
+        "operationId": "browser_navigate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "browser_navigate"
+      }
+    },
+    "/api/studio/browser/scroll": {
+      "post": {
+        "operationId": "browser_scroll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "delta_y": {
+                    "type": "number"
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "delta_y"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "browser_scroll"
+      }
+    },
+    "/api/studio/bundles/export": {
+      "get": {
+        "operationId": "bundles_export",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "bundles_export"
+      }
+    },
+    "/api/studio/bundles/import": {
+      "post": {
+        "operationId": "bundles_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "bundle": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "exported_at": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "hooks": {
+                        "items": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "command": {
+                              "type": "string"
+                            },
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "timeout_secs": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "mcp_servers": {},
+                      "rules": {},
+                      "skills": {},
+                      "version": {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "exported_at",
+                      "rules",
+                      "skills",
+                      "hooks",
+                      "mcp_servers"
+                    ],
+                    "type": "object"
+                  },
+                  "merge": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "bundle"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "bundles_import"
+      }
+    },
+    "/api/studio/cache/clear": {
+      "post": {
+        "operationId": "cache_clear",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_clear"
+      }
+    },
+    "/api/studio/cache/compact": {
+      "post": {
+        "operationId": "cache_compact",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "conversation_id": {
+                    "type": "string"
+                  },
+                  "focus": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "messages": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "conversation_id",
+                  "messages"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_compact"
+      }
+    },
+    "/api/studio/cache/index": {
+      "post": {
+        "operationId": "cache_auto_index",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "assistant_reply": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "user_prompt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "user_prompt",
+                  "assistant_reply"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_auto_index"
+      }
+    },
+    "/api/studio/cache/memories": {
+      "get": {
+        "operationId": "cache_list_memories",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_list_memories"
+      },
+      "post": {
+        "operationId": "cache_store_memory",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "scope": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_store_memory"
+      }
+    },
+    "/api/studio/cache/memories/{id}": {
+      "delete": {
+        "operationId": "cache_delete_memory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_delete_memory"
+      }
+    },
+    "/api/studio/cache/memories/{id}/pin": {
+      "post": {
+        "operationId": "cache_pin_memory",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "pinned": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "pinned"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_pin_memory"
+      }
+    },
+    "/api/studio/cache/recall": {
+      "post": {
+        "operationId": "cache_recall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "max_tokens": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_recall"
+      }
+    },
+    "/api/studio/cache/stats": {
+      "get": {
+        "operationId": "cache_stats",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cache_stats"
+      }
+    },
+    "/api/studio/checkpoints": {
+      "get": {
+        "operationId": "list_checkpoints",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_checkpoints"
+      }
+    },
+    "/api/studio/checkpoints/{id}/restore": {
+      "post": {
+        "operationId": "restore_checkpoint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "restore_checkpoint"
+      }
+    },
+    "/api/studio/conversations": {
+      "get": {
+        "operationId": "list_conversations",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_conversations"
+      }
+    },
+    "/api/studio/conversations/search": {
+      "get": {
+        "operationId": "search_conversations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "search_conversations"
+      }
+    },
+    "/api/studio/conversations/{id}": {
+      "delete": {
+        "operationId": "delete_conversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_conversation"
+      },
+      "get": {
+        "operationId": "get_conversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "get_conversation"
+      },
+      "put": {
+        "operationId": "upsert_conversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "active_skills": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "created_at": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "folder": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "messages": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "attachments": {
+                          "items": {
+                            "additionalProperties": true,
+                            "properties": {
+                              "data_base64": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Conteúdo base64 puro ou `data:<mime>;base64,<payload>` para novos anexos."
+                              },
+                              "filename": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "id": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "ID de anexo já salvo no SQLite (evita reenvio de bytes em turnos seguintes)."
+                              },
+                              "mime_type": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "content": {
+                          "type": "string"
+                        },
+                        "meta": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "thinking": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "pinned": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "starred": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "system_prompt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tags": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_conversation"
+      }
+    },
+    "/api/studio/conversations/{id}/export": {
+      "get": {
+        "operationId": "export_conversation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "export_conversation"
+      }
+    },
+    "/api/studio/conversations/{id}/meta": {
+      "patch": {
+        "operationId": "update_conversation_meta",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "active_skills": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "folder": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "pinned": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "starred": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "system_prompt": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tags": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "update_conversation_meta"
+      }
+    },
+    "/api/studio/documents/extract": {
+      "post": {
+        "operationId": "extract_document",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "content_base64": {
+                    "type": "string"
+                  },
+                  "filename": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "filename",
+                  "content_base64"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "extract_document"
+      }
+    },
+    "/api/studio/files/grep": {
+      "get": {
+        "operationId": "files_grep",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "files_grep"
+      }
+    },
+    "/api/studio/files/read": {
+      "post": {
+        "operationId": "files_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "max_chars": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "files_read"
+      }
+    },
+    "/api/studio/files/search": {
+      "get": {
+        "operationId": "files_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "files_search"
+      }
+    },
+    "/api/studio/files/tree": {
+      "get": {
+        "operationId": "files_tree",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "files_tree"
+      }
+    },
+    "/api/studio/files/view": {
+      "get": {
+        "operationId": "files_view",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "files_view"
+      }
+    },
+    "/api/studio/files/write": {
+      "post": {
+        "operationId": "files_write",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "files_write"
+      }
+    },
+    "/api/studio/fs/browse": {
+      "get": {
+        "operationId": "fs_browse",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "hidden",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "fs_browse"
+      }
+    },
+    "/api/studio/fs/mkdir": {
+      "post": {
+        "operationId": "fs_mkdir",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "parent": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "parent",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "fs_mkdir"
+      }
+    },
+    "/api/studio/git/diff": {
+      "get": {
+        "operationId": "git_diff",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "git_diff"
+      }
+    },
+    "/api/studio/git/hunk": {
+      "post": {
+        "operationId": "git_hunk",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "hunk_index": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "file",
+                  "hunk_index",
+                  "action"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "git_hunk"
+      }
+    },
+    "/api/studio/git/revert-file": {
+      "post": {
+        "operationId": "git_revert_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "file": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "git_revert_file"
+      }
+    },
+    "/api/studio/git/review": {
+      "get": {
+        "operationId": "git_review",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "git_review"
+      }
+    },
+    "/api/studio/hooks": {
+      "get": {
+        "operationId": "list_hooks",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_hooks"
+      },
+      "post": {
+        "operationId": "upsert_hook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "timeout_secs": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_hook"
+      }
+    },
+    "/api/studio/hooks/{id}": {
+      "delete": {
+        "operationId": "delete_hook",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_hook"
+      }
+    },
+    "/api/studio/mcps": {
+      "get": {
+        "operationId": "list_mcps",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_mcps"
+      },
+      "post": {
+        "operationId": "upsert_mcp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "args": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  },
+                  "env": {
+                    "type": "object"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "command"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_mcp"
+      }
+    },
+    "/api/studio/mcps/import": {
+      "post": {
+        "operationId": "import_mcp_json",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "raw_json": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "raw_json"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "import_mcp_json"
+      }
+    },
+    "/api/studio/mcps/optimize": {
+      "post": {
+        "operationId": "optimize_mcps",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "optimize_mcps"
+      }
+    },
+    "/api/studio/mcps/test": {
+      "post": {
+        "operationId": "test_mcp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "args": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "command": {
+                    "type": "string"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  },
+                  "env": {
+                    "type": "object"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "command"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "test_mcp"
+      }
+    },
+    "/api/studio/mcps/{name}": {
+      "delete": {
+        "operationId": "delete_mcp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_mcp"
+      }
+    },
+    "/api/studio/mcps/{name}/toggle": {
+      "post": {
+        "operationId": "toggle_mcp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "disabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "toggle_mcp"
+      }
+    },
+    "/api/studio/models/catalog": {
+      "get": {
+        "operationId": "models_catalog",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "models_catalog"
+      }
+    },
+    "/api/studio/models/download": {
+      "post": {
+        "operationId": "download_model",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "local_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "repo_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "download_model"
+      }
+    },
+    "/api/studio/models/downloads": {
+      "get": {
+        "operationId": "list_downloads",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_downloads"
+      }
+    },
+    "/api/studio/models/downloads/{id}/cancel": {
+      "post": {
+        "operationId": "cancel_download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "cancel_download"
+      }
+    },
+    "/api/studio/models/{name}": {
+      "delete": {
+        "operationId": "delete_model",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_model"
+      }
+    },
+    "/api/studio/notify/test": {
+      "post": {
+        "operationId": "notify_test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "body": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "title": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "notify_test"
+      }
+    },
+    "/api/studio/pty/create": {
+      "post": {
+        "operationId": "pty_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "cols": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rows": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "pty_create"
+      }
+    },
+    "/api/studio/pty/list": {
+      "get": {
+        "operationId": "pty_list",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "pty_list"
+      }
+    },
+    "/api/studio/pty/{id}": {
+      "delete": {
+        "operationId": "pty_kill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "pty_kill"
+      }
+    },
+    "/api/studio/remote/disable": {
+      "post": {
+        "operationId": "remote_disable",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_disable"
+      }
+    },
+    "/api/studio/remote/enable": {
+      "post": {
+        "operationId": "remote_enable",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "port": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_enable"
+      }
+    },
+    "/api/studio/remote/regenerate": {
+      "post": {
+        "operationId": "remote_regenerate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_regenerate"
+      }
+    },
+    "/api/studio/remote/sessions/{id}": {
+      "delete": {
+        "operationId": "remote_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_revoke"
+      }
+    },
+    "/api/studio/remote/status": {
+      "get": {
+        "operationId": "remote_status",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_status"
+      }
+    },
+    "/api/studio/remote/tunnel/start": {
+      "post": {
+        "operationId": "remote_tunnel_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_tunnel_start"
+      }
+    },
+    "/api/studio/remote/tunnel/stop": {
+      "post": {
+        "operationId": "remote_tunnel_stop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "remote_tunnel_stop"
+      }
+    },
+    "/api/studio/rules": {
+      "get": {
+        "operationId": "list_rules",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_rules"
+      },
+      "post": {
+        "operationId": "upsert_rule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "integer"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "trigger": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "kind",
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_rule"
+      }
+    },
+    "/api/studio/rules/project-detected": {
+      "get": {
+        "operationId": "project_detected_rules",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "project_detected_rules"
+      }
+    },
+    "/api/studio/rules/{id}": {
+      "delete": {
+        "operationId": "delete_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_rule"
+      }
+    },
+    "/api/studio/rules/{id}/toggle": {
+      "post": {
+        "operationId": "toggle_rule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "toggle_rule"
+      }
+    },
+    "/api/studio/schedules": {
+      "get": {
+        "operationId": "list_schedules",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_schedules"
+      },
+      "post": {
+        "operationId": "upsert_schedule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "approval_mode": {
+                    "type": "string"
+                  },
+                  "cron_expr": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "enable_browser": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "interval_minutes": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "last_output": {
+                    "type": "string"
+                  },
+                  "last_run_at": {
+                    "type": "integer"
+                  },
+                  "last_status": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "next_run_at": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "prompt",
+                  "interval_minutes"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_schedule"
+      }
+    },
+    "/api/studio/schedules/{id}": {
+      "delete": {
+        "operationId": "delete_schedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_schedule"
+      }
+    },
+    "/api/studio/schedules/{id}/run": {
+      "post": {
+        "operationId": "run_schedule_now",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "run_schedule_now"
+      }
+    },
+    "/api/studio/schedules/{id}/toggle": {
+      "post": {
+        "operationId": "toggle_schedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "toggle_schedule"
+      }
+    },
+    "/api/studio/skills": {
+      "get": {
+        "operationId": "list_skills",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_skills"
+      },
+      "post": {
+        "operationId": "save_skill",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "trigger": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "save_skill"
+      }
+    },
+    "/api/studio/skills/{id}": {
+      "delete": {
+        "operationId": "delete_skill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_skill"
+      }
+    },
+    "/api/studio/stats": {
+      "get": {
+        "operationId": "stats",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "stats"
+      }
+    },
+    "/api/studio/swarm/start": {
+      "post": {
+        "operationId": "swarm_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "approval_mode": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "enable_browser": {
+                    "type": "boolean"
+                  },
+                  "enable_mcp": {
+                    "type": "boolean"
+                  },
+                  "goal": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "parallel": {
+                    "type": "boolean"
+                  },
+                  "use_worktrees": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "goal"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "swarm_start"
+      }
+    },
+    "/api/studio/swarm/{id}": {
+      "get": {
+        "operationId": "swarm_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "swarm_status"
+      }
+    },
+    "/api/studio/swarm/{id}/stop": {
+      "post": {
+        "operationId": "swarm_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "swarm_stop"
+      }
+    },
+    "/api/studio/sync/events": {
+      "get": {
+        "operationId": "sync_events",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "sync_events"
+      }
+    },
+    "/api/studio/sync/live": {
+      "post": {
+        "operationId": "sync_live",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "done": {
+                    "type": "boolean"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "meta": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "thinking": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "sync_live"
+      }
+    },
+    "/api/studio/tasks": {
+      "get": {
+        "operationId": "tasks_list",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "tasks_list"
+      },
+      "post": {
+        "operationId": "tasks_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "command"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "tasks_start"
+      }
+    },
+    "/api/studio/tasks/{id}/input": {
+      "post": {
+        "operationId": "tasks_input",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "input": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "input"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "tasks_input"
+      }
+    },
+    "/api/studio/tasks/{id}/kill": {
+      "post": {
+        "operationId": "tasks_kill",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "tasks_kill"
+      }
+    },
+    "/api/studio/tasks/{id}/logs": {
+      "get": {
+        "operationId": "tasks_logs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "tasks_logs"
+      }
+    },
+    "/api/studio/update/apply": {
+      "post": {
+        "operationId": "update_apply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "update_apply"
+      }
+    },
+    "/api/studio/update/check": {
+      "get": {
+        "operationId": "update_check",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "update_check"
+      }
+    },
+    "/api/studio/update/status": {
+      "get": {
+        "operationId": "update_status",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "update_status"
+      }
+    },
+    "/api/studio/web/search": {
+      "post": {
+        "operationId": "web_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "fetch_top": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "limit": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "query": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "query"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "web_search"
+      }
+    },
+    "/api/studio/workflows": {
+      "get": {
+        "operationId": "list_workflows",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cwd",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_workflows"
+      },
+      "post": {
+        "operationId": "upsert_workflow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "created_at": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "steps": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "command_or_prompt": {
+                          "type": "string"
+                        },
+                        "continue_on_error": {
+                          "type": "boolean"
+                        },
+                        "cwd_override": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "command_or_prompt"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_workflow"
+      }
+    },
+    "/api/studio/workflows/{id}": {
+      "delete": {
+        "operationId": "delete_workflow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_workflow"
+      }
+    },
+    "/api/studio/workflows/{id}/run": {
+      "post": {
+        "operationId": "run_workflow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "run_workflow"
+      }
+    },
+    "/api/studio/workspaces": {
+      "get": {
+        "operationId": "list_workspaces",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "list_workspaces"
+      },
+      "post": {
+        "operationId": "upsert_workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "approval_mode": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "integer"
+                  },
+                  "cwd": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "cwd"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "upsert_workspace"
+      }
+    },
+    "/api/studio/workspaces/{id}": {
+      "delete": {
+        "operationId": "delete_workspace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "delete_workspace"
+      }
+    },
+    "/api/tags": {
+      "get": {
+        "operationId": "ollama_tags",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "ollama_tags"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "health"
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "metrics"
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "openai_chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "enable_thinking": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "max_completion_tokens": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "max_tokens": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "messages": {
+                    "items": {
+                      "additionalProperties": true,
+                      "properties": {
+                        "content": {
+                          "anyOf": [
+                            {},
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "images": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "name": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reasoning": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reasoning_content": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "role": {
+                          "type": "string"
+                        },
+                        "thinking": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tool_call_id": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tool_calls": {
+                          "anyOf": [
+                            {
+                              "items": {},
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "role"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "min_p": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "presence_penalty": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reasoning_effort": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "repetition_penalty": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "response_format": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "seed": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stop": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "stream_options": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "temperature": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tool_choice": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "items": {},
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "top_k": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "top_p": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "messages"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "openai_chat"
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "openai_models",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "openai_models"
+      }
+    }
+  },
+  "security": [
+    {},
+    {
+      "bearerAuth": []
+    },
+    {
+      "apiKey": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "http://127.0.0.1:11434"
+    }
+  ]
+}

@@ -10,6 +10,8 @@ permissions:
   contents: write
 
 jobs:
+  validate-profiles:
+    uses: ./.github/workflows/profiles.yml
   build-linux:
     name: Build Linux x86_64 (.tar.gz + .deb)
     runs-on: ubuntu-22.04
@@ -59,6 +61,7 @@ jobs:
           install -m 0644 packaging/icons/icon-192.png "${DEB_ROOT}/usr/share/icons/hicolor/192x192/apps/wmap-studio.png"
           install -m 0644 packaging/icons/icon-512.png "${DEB_ROOT}/usr/share/icons/hicolor/512x512/apps/wmap-studio.png"
           install -m 0644 docs/GUIA_DE_USO.md "${DEB_ROOT}/usr/share/doc/wmap/GUIA_DE_USO.md"
+          install -m 0644 docs/COMMAND_REFERENCE.md docs/reference/CLI.md docs/reference/ADMIN_OPERATIONS.md docs/reference/admin-operations.json docs/reference/openapi.json "${DEB_ROOT}/usr/share/doc/wmap/"
           install -m 0644 docs/RELEASE_CANDIDATE.md packaging/linux/wmap-inference.service packaging/linux/inference.env.example "${DEB_ROOT}/usr/share/doc/wmap/"
           install -m 0644 LICENSE "${DEB_ROOT}/usr/share/doc/wmap/copyright"
           INSTALLED_KB=$(du -sk "${DEB_ROOT}/usr" | awk '{print $1}')
@@ -97,6 +100,17 @@ jobs:
           dpkg-deb --info "wmap_${VER}_amd64.deb"
           dpkg-deb --contents "wmap_${VER}_amd64.deb"
           sha256sum "wmap_${VER}_amd64.deb" > "wmap_${VER}_amd64.deb.sha256"
+      - name: Package headless profile and optional Studio component
+        run: |
+          mkdir -p release-stage/wmap-headless-linux-x86_64
+          engine/target/release/wmap component export studio --output release-stage/wmap-headless-linux-x86_64/studio.html
+          (cd engine && cargo build --locked --release -p wmap-cli --no-default-features --bin wmap)
+          install -m 0755 engine/target/release/wmap release-stage/wmap-headless-linux-x86_64/wmap
+          install -m 0755 install.sh release-stage/wmap-headless-linux-x86_64/install.sh
+          cp docs/HEADLESS_STUDIO.md docs/COMMAND_REFERENCE.md LICENSE release-stage/wmap-headless-linux-x86_64/
+          cp -R docs/reference release-stage/wmap-headless-linux-x86_64/
+          tar -C release-stage -czf wmap-headless-linux-x86_64.tar.gz wmap-headless-linux-x86_64
+          sha256sum wmap-headless-linux-x86_64.tar.gz > wmap-headless-linux-x86_64.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: wmap-linux-x86_64
@@ -105,6 +119,8 @@ jobs:
             wmap-linux-x86_64.sha256
             wmap_*_amd64.deb
             wmap_*_amd64.deb.sha256
+            wmap-headless-linux-x86_64.tar.gz
+            wmap-headless-linux-x86_64.sha256
 
   build-windows:
     name: Build Windows x86_64 (.exe installer + .zip)
@@ -152,6 +168,23 @@ jobs:
           if (-not (Test-Path $setup)) { throw "Installer not created: $setup" }
           Copy-Item $setup "wmap-setup-$ver-x86_64.exe"
           (Get-FileHash "wmap-setup-$ver-x86_64.exe" -Algorithm SHA256).Hash.ToLower() + "  wmap-setup-$ver-x86_64.exe" | Out-File -Encoding ascii "wmap-setup-$ver-x86_64.exe.sha256"
+      - name: Package headless profile and optional Studio component
+        shell: pwsh
+        run: |
+          $stage = "release-stage/wmap-headless-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          & engine/target/release/wmap.exe component export studio --output "$stage/studio.html"
+          if ($LASTEXITCODE -ne 0) { throw "Studio export failed" }
+          Push-Location engine
+          try {
+            cargo build --locked --release -p wmap-cli --no-default-features --bin wmap
+            if ($LASTEXITCODE -ne 0) { throw "Headless build failed" }
+          } finally { Pop-Location }
+          Copy-Item engine/target/release/wmap.exe "$stage/wmap.exe"
+          Copy-Item scripts/install-profile.ps1, docs/HEADLESS_STUDIO.md, docs/COMMAND_REFERENCE.md, LICENSE $stage
+          Copy-Item docs/reference "$stage/reference" -Recurse
+          Compress-Archive -Path $stage -DestinationPath wmap-headless-windows-x86_64.zip -Force
+          (Get-FileHash wmap-headless-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower() + "  wmap-headless-windows-x86_64.zip" | Out-File -Encoding ascii wmap-headless-windows-x86_64.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: wmap-windows-x86_64
@@ -160,10 +193,12 @@ jobs:
             wmap-windows-x86_64.sha256
             wmap-setup-*-x86_64.exe
             wmap-setup-*-x86_64.exe.sha256
+            wmap-headless-windows-x86_64.zip
+            wmap-headless-windows-x86_64.sha256
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-linux, build-windows]
+    needs: [validate-profiles, build-linux, build-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -181,6 +216,8 @@ jobs:
       - name: Publish assets to Release
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
+          make_latest: ${{ contains(github.ref_name, '-rc.') && 'false' || 'true' }}
           generate_release_notes: true
           body_path: ${{ steps.notes.outputs.path }}
           files: |
@@ -192,3 +229,7 @@ jobs:
             artifacts/wmap-setup-*-x86_64.exe.sha256
             artifacts/wmap-windows-x86_64.zip
             artifacts/wmap-windows-x86_64.sha256
+            artifacts/wmap-headless-linux-x86_64.tar.gz
+            artifacts/wmap-headless-linux-x86_64.sha256
+            artifacts/wmap-headless-windows-x86_64.zip
+            artifacts/wmap-headless-windows-x86_64.sha256

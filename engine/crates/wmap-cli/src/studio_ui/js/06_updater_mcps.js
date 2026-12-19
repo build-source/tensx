@@ -63,7 +63,9 @@
           updExePath.textContent = info.exe_path || '/usr/bin/wmap';
           const debUrl = info.deb_url || `https://github.com/build-source/wmap/releases/latest/download/wmap_${info.latest_version}_amd64.deb`;
           const debName = debUrl.split('/').pop();
-          updDebCmd.textContent = `curl -fLO ${debUrl}\nsudo apt install ./${debName}`;
+          updDebCmd.textContent = info.install_kind === 'profile-installer'
+            ? 'Atualize com o instalador de perfil WMap. Use --rollback para restaurar a versão anterior.'
+            : `curl -fLO ${debUrl}\nsudo apt install ./${debName}`;
         }
       } else {
         studioUpdateDot.classList.add('hidden');

@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["bundled-studio"]
+bundled-studio = []
+
 [[bin]]
 name = "wmap"
 path = "src/main.rs"
@@ -25,6 +29,7 @@ rusqlite.workspace = true
 reqwest.workspace = true
 rayon.workspace = true
 tungstenite.workspace = true
+tokio-tungstenite.workspace = true
 flate2.workspace = true
 ignore.workspace = true
 mimalloc.workspace = true
@@ -33,3 +38,6 @@ lopdf.workspace = true
 wmap-format = { path = "../wmap-format" }
 wmap-cuda = { path = "../wmap-cuda" }
 wmap-model = { path = "../wmap-model" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

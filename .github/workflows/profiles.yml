@@ -1,0 +1,76 @@
+name: WMap profile validation
+
+on:
+  pull_request:
+  push:
+    branches: ["main", "codex/wmap-headless-studio"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test workspace and build Studio
+        working-directory: engine
+        run: |
+          cargo test --locked --workspace
+          cargo build --locked -p wmap-cli --bin wmap
+          cp target/debug/wmap "$RUNNER_TEMP/wmap-studio"
+      - name: Test headless build
+        working-directory: engine
+        run: |
+          cargo test --locked -p wmap-cli --no-default-features
+          cargo build --locked -p wmap-cli --no-default-features --bin wmap
+          cp target/debug/wmap "$RUNNER_TEMP/wmap-headless"
+      - name: Test isolated profiles and catalog
+        env:
+          WMAP_TEST_HEADLESS: ${{ runner.temp }}/wmap-headless
+          WMAP_TEST_STUDIO: ${{ runner.temp }}/wmap-studio
+        run: |
+          python3 scripts/generate_command_reference.py --check
+          python3 scripts/generate_cli_reference.py --binary "$RUNNER_TEMP/wmap-studio" --check
+          python3 -m unittest discover -s tests -p test_capabilities.py -v
+          python3 -m unittest discover -s tests -p test_control_catalog.py -v
+          python3 -m unittest discover -s tests -p test_headless_profiles.py -v
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test headless build
+        working-directory: engine
+        run: |
+          cargo test --locked -p wmap-cli --no-default-features
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+          cargo build --locked -p wmap-cli --no-default-features --bin wmap
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          Copy-Item target/debug/wmap.exe "$env:RUNNER_TEMP/wmap-headless.exe"
+      - name: Test isolated PowerShell profiles
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "wmap-profile-test"
+          $env:WMAP_HOME = $prefix
+          try {
+            ./scripts/install-profile.ps1 -Profile headless -Prefix $prefix -Binary "$env:RUNNER_TEMP/wmap-headless.exe"
+            & "$prefix/bin/wmap-bin.exe" doctor --json
+            if ($LASTEXITCODE -ne 0) { throw "Headless doctor failed" }
+            Push-Location engine
+            try {
+              cargo build --locked -p wmap-cli --bin wmap
+              if ($LASTEXITCODE -ne 0) { throw "Studio build failed" }
+            } finally { Pop-Location }
+            & engine/target/debug/wmap.exe component export studio --output "$prefix/studio.html"
+            if ($LASTEXITCODE -ne 0) { throw "Export failed" }
+            & "$prefix/bin/wmap-bin.exe" component install studio --source "$prefix/studio.html"
+            if ($LASTEXITCODE -ne 0) { throw "Component install failed" }
+            & "$prefix/bin/wmap-bin.exe" component remove studio
+            if ($LASTEXITCODE -ne 0) { throw "Component removal failed" }
+            ./scripts/install-profile.ps1 -Prefix $prefix -Profile studio -Binary engine/target/debug/wmap.exe
+            ./scripts/install-profile.ps1 -Prefix $prefix -Rollback
+            ./scripts/install-profile.ps1 -Prefix $prefix -Uninstall
+          } finally { Remove-Item Env:WMAP_HOME -ErrorAction SilentlyContinue }
