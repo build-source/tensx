@@ -273,6 +273,7 @@ impl AgentSession {
              - Sistema operacional: {os} ({arch})\n\
              - Modo de aprovação atual: {mode}\n\
              \n\
+             Para descobrir comandos e parâmetros do WMap, use `wmap capabilities --json` e `wmap admin describe NOME` pelo shell.\n\
              Ferramentas disponíveis:\n\
              - Sistema de arquivos: `list_dir`, `search_code`, `read_file`, `write_file`, `edit_file`\n\
              - Shell local: `run_command` (executado por padrão na raiz do workspace)\n\

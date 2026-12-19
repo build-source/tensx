@@ -4,6 +4,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod components;
+mod capabilities;
 mod local_auth;
 mod control;
 mod service;
@@ -40,6 +41,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Descreve comandos e operações administrativas em JSON para automação.
+    Capabilities {
+        /// Emite a referência em JSON, formato padrão deste comando.
+        #[arg(long)]
+        json: bool,
+    },
     /// Gerencia componentes opcionais do produto.
     Component {
         #[command(subcommand)]
@@ -62,81 +69,125 @@ enum Command {
     },
     /// Diagnóstico local do executável e dos componentes.
     Doctor {
+        /// Emite o diagnóstico em JSON, formato padrão deste comando.
         #[arg(long)]
         json: bool,
     },
     /// Compila um checkpoint Safetensors (único ou sharded, denso ou MoE) para .wmap v1 em paralelo (Rust + rayon)
     Compile {
+        /// Diretório ou arquivo Safetensors de origem.
         source: PathBuf,
+        /// Destino do pacote .wmap.
         dest: PathBuf,
+        /// Identificador do modelo no manifesto.
         #[arg(long)]
         model_id: Option<String>,
+        /// Revisão da origem registrada no manifesto.
         #[arg(long)]
         revision: Option<String>,
+        /// Licença registrada no manifesto.
         #[arg(long)]
         license: Option<String>,
     },
     /// Verifica integridade SHA-256 (100% byte-a-byte) de todos os shards, tensores e recursos de um .wmap
-    Verify { bundle: PathBuf },
+    Verify {
+        /// Pacote .wmap a verificar.
+        bundle: PathBuf,
+    },
     /// Restaura um pacote .wmap de volta para os arquivos Safetensors originais (100% SHA-256)
-    Restore { bundle: PathBuf, dest: PathBuf },
+    Restore {
+        /// Pacote .wmap de origem.
+        bundle: PathBuf,
+        /// Diretório de destino dos Safetensors.
+        dest: PathBuf,
+    },
     /// Inspeciona manifesto, tensores e taxa de compressão de um pacote .wmap
-    Inspect { bundle: PathBuf },
+    Inspect {
+        /// Pacote .wmap a inspecionar.
+        bundle: PathBuf,
+    },
     /// Executa geração de texto em streaming direto na GPU via Rust + CUDA
     Run {
+        /// Pacote .wmap para inferência.
         bundle: PathBuf,
+        /// Texto de entrada para geração.
         #[arg(long, default_value = "Explique como funciona a memória de um computador.")]
         prompt: String,
+        /// Limite de tokens gerados.
         #[arg(long, default_value_t = 128)]
         tokens: usize,
+        /// Limite de sequência do modelo.
         #[arg(long, default_value_t = 4096)]
         max_seq: usize,
+        /// Verifica a integridade do pacote ao carregar.
         #[arg(long)]
         verify: bool,
+        /// Desativa o uso de CUDA Graph.
         #[arg(long)]
         no_graph: bool,
+        /// Continua a geração após o token de fim.
         #[arg(long)]
         no_stop_eos: bool,
+        /// Exibe os IDs dos tokens gerados.
         #[arg(long)]
         print_ids: bool,
+        /// Quantidade de tokens propostos por etapa especulativa.
         #[arg(long, default_value_t = 0)]
         spec_k: usize,
+        /// Número de slots do cache de especialistas na GPU.
         #[arg(long, default_value_t = 1200)]
         expert_cache: usize,
+        /// Pré-aquece o cache de especialistas na RAM. Pode consumir muita memória.
         #[arg(long)]
         prewarm: bool,
+        /// Temperatura de amostragem. Zero usa geração gulosa.
         #[arg(long, default_value_t = 0.0)]
         temperature: f32,
+        /// Limite de probabilidade acumulada da amostragem.
         #[arg(long, default_value_t = 1.0)]
         top_p: f32,
+        /// Limite de candidatos da amostragem. Zero desativa o limite.
         #[arg(long, default_value_t = 0)]
         top_k: usize,
+        /// Probabilidade mínima relativa ao candidato mais provável.
         #[arg(long, default_value_t = 0.0)]
         min_p: f32,
+        /// Penalidade por tokens já presentes.
         #[arg(long, default_value_t = 0.0)]
         presence_penalty: f32,
+        /// Fator de penalidade de repetição.
         #[arg(long, default_value_t = 1.0)]
         repetition_penalty: f32,
+        /// Semente da amostragem.
         #[arg(long, default_value_t = 42)]
         seed: u64,
+        /// Caminho da imagem de entrada para modelos com visão.
         #[arg(long)]
         image: Option<PathBuf>,
     },
     /// Mede velocidade (TTFT, tok/s, p95) e VRAM real no motor Rust + CUDA
     Bench {
+        /// Pacote .wmap usado no benchmark.
         bundle: PathBuf,
+        /// Comprimento do contexto de entrada.
         #[arg(long, default_value_t = 2048)]
         length: usize,
+        /// Quantidade de tokens por medição.
         #[arg(long, default_value_t = 256)]
         tokens: usize,
+        /// Número de execuções de aquecimento.
         #[arg(long, default_value_t = 3)]
         warmups: usize,
+        /// Número de repetições medidas.
         #[arg(long, default_value_t = 10)]
         repeats: usize,
+        /// Verifica a integridade do pacote ao carregar.
         #[arg(long)]
         verify: bool,
+        /// Desativa CUDA Graph nas medições.
         #[arg(long)]
         no_graph: bool,
+        /// Quantidade de tokens especulativos por etapa.
         #[arg(long, default_value_t = 0)]
         spec_k: usize,
         /// Número de slots de especialistas no cache GPU do Qwen4.
@@ -145,6 +196,7 @@ enum Command {
         /// Prepara o cache de especialistas na RAM antes das medições do Qwen4.
         #[arg(long)]
         prewarm: bool,
+        /// Arquivo JSON de saída do relatório.
         #[arg(long)]
         output: Option<PathBuf>,
     },
@@ -155,20 +207,28 @@ enum Command {
         /// Diretório contendo múltiplos pacotes `.wmap` para servir sob demanda (troca automática pelo campo `model`)
         #[arg(long)]
         models_dir: Option<PathBuf>,
+        /// Endereço de escuta. Fora de loopback exige chave de API.
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
+        /// Porta HTTP do servidor.
         #[arg(long, default_value_t = 11434)]
         port: u16,
+        /// Limite de sequência do modelo.
         #[arg(long, default_value_t = 16384)]
         max_seq: usize,
+        /// Nome do modelo anunciado pela API.
         #[arg(long)]
         name: Option<String>,
+        /// Verifica a integridade do pacote ao carregar.
         #[arg(long)]
         verify: bool,
+        /// Quantidade de tokens especulativos por etapa.
         #[arg(long, default_value_t = 0)]
         spec_k: usize,
+        /// Número de slots do cache de especialistas na GPU.
         #[arg(long, default_value_t = 1050)]
         expert_cache: usize,
+        /// Pré-aquece o cache de especialistas na RAM. Pode consumir muita memória.
         #[arg(long)]
         prewarm: bool,
         /// Chave de API opcional (exige `Authorization: Bearer <chave>` ou `X-API-Key` em `/api/*` e `/v1/*`)
@@ -192,12 +252,16 @@ enum Command {
         /// Diretório contendo pacotes `.wmap`
         #[arg(long)]
         models_dir: Option<PathBuf>,
+        /// Porta do servidor usado pelo Studio.
         #[arg(long, default_value_t = 11434)]
         port: u16,
+        /// Limite de sequência ao iniciar o servidor.
         #[arg(long, default_value_t = 16384)]
         max_seq: usize,
+        /// Quantidade de tokens especulativos por etapa.
         #[arg(long, default_value_t = 1)]
         spec_k: usize,
+        /// Número de slots do cache de especialistas na GPU.
         #[arg(long, default_value_t = 1050)]
         expert_cache: usize,
         /// Apenas abre no navegador padrão em vez de janela dedicada (--app)
@@ -371,6 +435,7 @@ fn bench_qwen4(
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Command::Capabilities { json: _ } => capabilities::print_all()?,
         Command::Component { action } => components::run(action)?,
         Command::Admin { action } => control::run_admin(action).await?,
         Command::Mcp { action } => control::run_mcp(action).await?,
@@ -753,10 +818,10 @@ async fn main() -> Result<()> {
         } => {
             let api_key = api_key.or_else(|| std::env::var("WMAP_API_KEY").ok())
                 .filter(|key| !key.trim().is_empty());
-            if headless && host != "localhost"
+            if host != "localhost"
                 && !host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
                 && !api_key.as_ref().is_some_and(|key| key.len() >= 24 && !key.chars().any(char::is_whitespace)) {
-                return Err(anyhow!("Headless fora de loopback exige WMAP_API_KEY com pelo menos 24 caracteres"));
+                return Err(anyhow!("Escuta fora de loopback exige WMAP_API_KEY com pelo menos 24 caracteres"));
             }
             if inference_only && api_key.is_none() {
                 return Err(anyhow!("--inference-only exige WMAP_API_KEY ou --api-key"));

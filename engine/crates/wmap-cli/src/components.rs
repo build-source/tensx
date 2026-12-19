@@ -8,22 +8,29 @@ use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
 pub enum ComponentCommand {
-    /// Install from the bundled UI or a trusted exported HTML file.
+    /// Instala o Studio embutido ou um HTML exportado de origem confiável.
     Install {
+        /// Nome do componente, atualmente studio.
         component: String,
+        /// HTML exportado por um binário da mesma versão.
         #[arg(long)]
         source: Option<PathBuf>,
-        /// Expected SHA-256 of the source HTML.
+        /// SHA-256 esperado do HTML de origem.
         #[arg(long)]
         sha256: Option<String>,
     },
+    /// Remove o componente Studio sem alterar modelos.
     Remove {
+        /// Nome do componente, atualmente studio.
         component: String,
     },
+    /// Lista componentes e seu estado.
     List,
-    /// Export the bundled Studio HTML for installation on a headless host.
+    /// Exporta o HTML do Studio para instalação em um host headless.
     Export {
+        /// Nome do componente, atualmente studio.
         component: String,
+        /// Caminho de saída do HTML.
         #[arg(long)]
         output: PathBuf,
     },

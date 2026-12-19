@@ -1,5 +1,7 @@
 # WMap Headless e WMap Studio
 
+Consulte a [referência completa de comandos](COMMAND_REFERENCE.md) ou execute `wmap capabilities --json` para descoberta por agentes.
+
 O WMap tem um motor e um servidor de administração compartilhados. O perfil Headless é compilado sem os recursos HTML, CSS e JavaScript do Studio. O perfil Studio adiciona o componente visual. Ambos mantêm os mesmos pesos, formatos e caminhos de inferência.
 
 ## Instalação Linux

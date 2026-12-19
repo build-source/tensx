@@ -3,7 +3,8 @@ name: WMap profile validation
 on:
   pull_request:
   push:
-    branches: ["codex/wmap-headless-studio"]
+    branches: ["main", "codex/wmap-headless-studio"]
+  workflow_call:
 
 permissions:
   contents: read
@@ -31,6 +32,9 @@ jobs:
           WMAP_TEST_HEADLESS: ${{ runner.temp }}/wmap-headless
           WMAP_TEST_STUDIO: ${{ runner.temp }}/wmap-studio
         run: |
+          python3 scripts/generate_command_reference.py --check
+          python3 scripts/generate_cli_reference.py --binary "$RUNNER_TEMP/wmap-studio" --check
+          python3 -m unittest discover -s tests -p test_capabilities.py -v
           python3 -m unittest discover -s tests -p test_control_catalog.py -v
           python3 -m unittest discover -s tests -p test_headless_profiles.py -v
   windows:

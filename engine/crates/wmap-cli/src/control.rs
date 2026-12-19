@@ -12,6 +12,10 @@ include!("control_operations.rs");
 pub enum AdminCommand {
     /// Lista as operações disponíveis e seus caminhos.
     List,
+    /// Exibe a especificação OpenAPI em JSON.
+    Openapi,
+    /// Descreve os parâmetros de uma operação em JSON.
+    Describe { operation: String },
     /// Conecta ao terminal PTY existente. Ctrl+] encerra a conexão.
     Terminal {
         id: String,
@@ -66,6 +70,11 @@ const DEFAULT_TOOLS: &[&str] = &[
 ];
 fn operations() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
     CORE.iter().chain(OPERATIONS.iter())
+}
+#[cfg(test)]
+pub fn all_operations() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)>
+{
+    operations()
 }
 fn operation(name: &str) -> Result<(&'static str, &'static str)> {
     operations()
@@ -167,6 +176,16 @@ pub async fn run_admin(cmd: AdminCommand) -> Result<()> {
                 .map(|(name, method, path)| json!({"name":name,"method":method,"path":path}))
                 .collect();
             println!("{}", serde_json::to_string_pretty(&items)?);
+        }
+        AdminCommand::Openapi => {
+            print!("{}", include_str!("../../../../docs/reference/openapi.json"));
+        }
+        AdminCommand::Describe { operation: name } => {
+            operation(&name)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&crate::capabilities::describe(&name)?)?
+            );
         }
         AdminCommand::Terminal { id, url } => terminal(&url, &id).await?,
         AdminCommand::Call {
@@ -301,28 +320,11 @@ async fn terminal(base: &str, id: &str) -> Result<()> {
     Ok(())
 }
 fn tool_schema(name: &str, method: &str, path: &str) -> Value {
-    let keys: Vec<_> = path
-        .split('/')
-        .filter_map(|p| p.strip_prefix(':'))
-        .collect();
-    let mut properties = serde_json::Map::new();
-    let mut path_props = serde_json::Map::new();
-    for k in &keys {
-        path_props.insert((*k).into(), json!({"type":"string"}));
-    }
-    if !keys.is_empty() {
-        properties.insert("path".into(), json!({"type":"object","properties":path_props,"required":keys,"additionalProperties":false}));
-    }
-    properties.insert(
-        "query".into(),
-        json!({"type":"object","additionalProperties":{"type":["string","number","boolean"]}}),
-    );
-    if method != "GET" {
-        properties.insert("body".into(), json!({}));
-    }
-    json!({"name":name,"description":format!("{method} {path}"),"inputSchema":{
-        "type":"object","properties":properties,"required":if keys.is_empty() {vec![]} else {vec!["path"]},
-        "additionalProperties":false}})
+    let schema = crate::capabilities::describe(name)
+        .ok()
+        .and_then(|v| v.get("inputSchema").cloned())
+        .unwrap_or_else(|| json!({"type":"object","additionalProperties":true}));
+    json!({"name":name,"description":format!("{method} {path}"),"inputSchema":schema})
 }
 fn streaming(name: &str) -> bool {
     matches!(name, "sync_events" | "agent_events")

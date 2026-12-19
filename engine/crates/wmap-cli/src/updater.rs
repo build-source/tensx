@@ -101,7 +101,7 @@ impl UpdateManager {
 }
 
 pub fn parse_semver(raw: &str) -> (u64, u64, u64) {
-    let clean = raw.trim().trim_start_matches('v').split('-').next().unwrap_or("");
+    let clean = raw.trim().trim_start_matches('v').split(['-', '+']).next().unwrap_or("");
     let mut parts = clean.split('.');
     let major = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
     let minor = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -110,7 +110,33 @@ pub fn parse_semver(raw: &str) -> (u64, u64, u64) {
 }
 
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
-    parse_semver(latest) > parse_semver(current)
+    use std::cmp::Ordering;
+    let base = parse_semver(latest).cmp(&parse_semver(current));
+    if base != Ordering::Equal { return base == Ordering::Greater; }
+    let pre = |s: &str| s.trim().trim_start_matches('v').split('+').next().unwrap_or("")
+        .split_once('-').map(|(_, p)| p.to_owned());
+    match (pre(latest), pre(current)) {
+        (None, Some(_)) => true,
+        (Some(_), None) | (None, None) => false,
+        (Some(a), Some(b)) => {
+            let mut a = a.split('.');
+            let mut b = b.split('.');
+            loop {
+                let order = match (a.next(), b.next()) {
+                    (None, None) => return false,
+                    (Some(_), None) => return true,
+                    (None, Some(_)) => return false,
+                    (Some(x), Some(y)) => match (x.parse::<u64>(), y.parse::<u64>()) {
+                        (Ok(x), Ok(y)) => x.cmp(&y),
+                        (Ok(_), Err(_)) => Ordering::Less,
+                        (Err(_), Ok(_)) => Ordering::Greater,
+                        (Err(_), Err(_)) => x.cmp(y),
+                    },
+                };
+                if order != Ordering::Equal { return order == Ordering::Greater; }
+            }
+        }
+    }
 }
 
 fn detect_install_writability() -> (PathBuf, bool, String) {
@@ -510,5 +536,8 @@ mod tests {
         assert!(is_newer_version("1.3.2", "2.0.0"));
         assert!(!is_newer_version("1.4.0", "1.4.0"));
         assert!(!is_newer_version("1.4.0", "v1.3.2"));
+        assert!(is_newer_version("2.6.0-rc.1", "2.6.0"));
+        assert!(is_newer_version("2.6.0-rc.2", "2.6.0-rc.10"));
+        assert!(!is_newer_version("2.6.0", "2.6.0-rc.1"));
     }
 }

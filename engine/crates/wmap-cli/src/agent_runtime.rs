@@ -2251,6 +2251,7 @@ fn build_agent_system_prompt(
          Workspace: `{}` | OS: {} | Aprovação: `{}` | Data/hora atual: {}\n\
          {}\n\
          {}\n\
+         Para consultar comandos e parâmetros do WMap, use `wmap capabilities --json` ou `wmap admin describe NOME` pelo shell quando disponível.\n\
          Regras:\n\
          1. Use `list_dir`, `search_code` e `read_file` para inspecionar antes de editar.\n\
          2. Prefira `edit_file` a sobrescrever arquivos inteiros; valide mudanças com `run_command` quando útil.\n\
