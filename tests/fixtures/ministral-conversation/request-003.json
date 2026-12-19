@@ -1,0 +1,28 @@
+{
+  "messages": [
+    {
+      "role": "system",
+      "content": "Responda em português."
+    },
+    {
+      "role": "user",
+      "content": "Primeira pergunta."
+    },
+    {
+      "role": "user",
+      "content": "Segunda pergunta."
+    },
+    {
+      "role": "assistant",
+      "content": "Primeira parte."
+    },
+    {
+      "role": "assistant",
+      "content": "Segunda parte."
+    },
+    {
+      "role": "user",
+      "content": "Continue."
+    }
+  ]
+}

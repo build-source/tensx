@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.1-update-button';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.2-update-button';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -901,6 +901,18 @@ fn sorted_prompt_json(value: &Value) -> String {
     sorted.to_string()
 }
 
+fn ministral_text(message: &ChatMessage) -> String {
+    match &message.content {
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+        _ => message.content_text(),
+    }
+}
+
 /// Formata mensagens + ferramentas no template oficial ChatML do Qwen3 ou Qwen4.
 fn format_chat_prompt(
     family: &str,
@@ -919,8 +931,21 @@ fn format_chat_prompt(
         }
         let available = tools.map(crate::mistral_tools::available_tools).unwrap_or_default();
         let mut tools_emitted = false;
-        for message in messages {
-            let content = message.content_text();
+        let mut index = 0;
+        while index < messages.len() {
+            let message = &messages[index];
+            let mut end = index + 1;
+            if matches!(message.role.as_str(), "user" | "assistant") {
+                while end < messages.len() && messages[end].role == message.role {
+                    end += 1;
+                }
+            }
+            let content = messages[index..end]
+                .iter()
+                .map(ministral_text)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
             match message.role.as_str() {
                 "system" | "developer" => {
                     prompt.push_str("[SYSTEM_PROMPT]");
@@ -938,7 +963,11 @@ fn format_chat_prompt(
                 }
                 "assistant" => {
                     prompt.push_str(&content);
-                    for call in message.tool_calls.iter().flatten() {
+                    for call in messages[index..end]
+                        .iter()
+                        .filter_map(|m| m.tool_calls.as_ref())
+                        .flatten()
+                    {
                         let function = call.get("function").unwrap_or(call);
                         let name = function.get("name").and_then(Value::as_str).unwrap_or("");
                         prompt.push_str(crate::mistral_tools::CALL);
@@ -961,6 +990,7 @@ fn format_chat_prompt(
                 }
                 _ => {}
             }
+            index = end;
         }
         return (prompt, false);
     }

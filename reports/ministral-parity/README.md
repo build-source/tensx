@@ -89,3 +89,22 @@ python3 scripts/validate_ministral_parity.py generate-official \
   --source "$SOURCE" --capture /tmp/ministral-agent-capture.json \
   --case request-002 --tokens 96 --output /tmp/ministral-generation.json
 ```
+
+## Validação ampliada 3.0.2
+
+A formatação agrupa mensagens consecutivas de usuário e assistente. Nos quatro exemplos de conversa, os dois com sistema explícito coincidiram com o template oficial. Nos dois sem sistema, o TensX omitiu a mensagem padrão adicionada pelo checkpoint. Essa diferença permanece intencional para não inserir instruções de identidade e de navegação do checkpoint sobre o contexto do produto.
+
+- [Templates de conversa](conversation-templates.json)
+- [Suíte Rust](workspace-tests-3.0.2.txt)
+- [Referência CPU BF16 e FP32](reference-tie.json)
+- [Logits GPU com e sem CUDA Graph](gpu-tie.json)
+- [Tarefas do agente antes da versão 3.0.2](expanded-agent-tasks.json)
+- [Tarefas do agente na versão 3.0.2](expanded-agent-tasks-3.0.2.json)
+
+A referência FP32 foi obtida pela conversão dos pesos BF16 originais para análise em CPU. A diferença observada não identifica, por si só, a operação responsável pelo desvio. As tarefas usam arquivos sintéticos em diretórios temporários, com ferramentas restritas a leitura da entrada e da saída e escrita da saída.
+
+Para repetir a suíte do agente com um servidor Ministral de teste ativo, execute
+```bash
+python3 scripts/validate_ministral_agent_tasks.py --url "$TEST_URL" \
+  --model "$MODEL" --binary "$TENSX" --repeats 2 --output /tmp/agent-tasks.json
+```

@@ -1,0 +1,8 @@
+{
+  "messages": [
+    {
+      "role": "user",
+      "content": "Quanto é 2 + 2?"
+    }
+  ]
+}

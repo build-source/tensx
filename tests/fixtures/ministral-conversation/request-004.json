@@ -1,0 +1,64 @@
+{
+  "messages": [
+    {
+      "role": "system",
+      "content": "Use ferramentas."
+    },
+    {
+      "role": "user",
+      "content": "Leia entrada.txt."
+    },
+    {
+      "role": "assistant",
+      "content": "Vou ler."
+    },
+    {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_file",
+            "arguments": "{\"path\": \"entrada.txt\"}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "17 e 25",
+      "tool_call_id": "call_1"
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Some."
+        },
+        {
+          "type": "text",
+          "text": "Responda apenas o número."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "read_file",
+        "description": "Leia um arquivo.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

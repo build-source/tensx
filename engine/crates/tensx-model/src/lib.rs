@@ -2005,3 +2005,49 @@ impl AnyTensxModel {
         }
     }
 }
+
+#[cfg(test)]
+mod tie_diagnostics {
+    use super::*;
+
+    // Diagnóstico opt-in. Requer GPU e uma captura gerada por validate_ministral_parity.py.
+    #[test]
+    #[ignore = "Requer GPU, pacote Ministral e TENSX_TIE_CAPTURE/TENSX_TIE_BUNDLE"]
+    fn ministral_bf16_tie_logits() -> Result<()> {
+        let capture: serde_json::Value = serde_json::from_slice(&std::fs::read(
+            std::env::var("TENSX_TIE_CAPTURE")?,
+        )?)?;
+        let case = capture["cases"].as_array().unwrap().iter()
+            .find(|c| c["name"] == "request-003").unwrap();
+        let input: Vec<u32> = serde_json::from_value(case["input_ids"].clone())?;
+        let expected: Vec<u32> = serde_json::from_value(case["generated"]["graph"].clone())?;
+        let bundle = std::env::var("TENSX_TIE_BUNDLE")?;
+        for graph in [false, true] {
+            let model = Qwen3TensxModel::load_ministral(Path::new(&bundle), 4096, false, graph)?;
+            let mut token = model.prefill(&input)?;
+            assert_eq!(token, expected[0]);
+            for step in 1..=12 {
+                model.upload_cpu_embed_token(token)?;
+                if let Some(ref g) = model.decode_graph {
+                    model.eng.launch_graph(g)?;
+                } else {
+                    model.enqueue_decode_step_with_argmax()?;
+                }
+                model.eng.sync()?;
+                token = model.eng.download_i32(&model.dec.token_id, 1)?[0] as u32;
+                assert_eq!(token, expected[step], "trajetória no passo {step}");
+            }
+            let logits = model.eng.download_u16(&model.dec.logits, model.cfg.vocab_size)?;
+            let score = |id: usize| f32::from_bits((logits[id] as u32) << 16);
+            let mut top: Vec<usize> = (0..logits.len()).collect();
+            top.sort_by(|&a, &b| score(b).total_cmp(&score(a)).then(a.cmp(&b)));
+            let report = serde_json::json!({
+                "graph": graph, "step": 12, "selected_id": token,
+                "candidates": [{"id": 2860, "logit": score(2860)}, {"id": 2379, "logit": score(2379)}],
+                "top5": top.iter().take(5).map(|&id| serde_json::json!({"id": id, "logit": score(id)})).collect::<Vec<_>>()
+            });
+            println!("TENSX_TIE_REPORT={report}");
+        }
+        Ok(())
+    }
+}

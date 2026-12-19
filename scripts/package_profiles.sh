@@ -3,6 +3,9 @@
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ "$(uname -s)" == Linux ]] || { echo "Use este script no Linux." >&2; exit 1; }
+target_dir="${CARGO_TARGET_DIR:-$root/engine/target}"
+[[ "$target_dir" == /* ]] || target_dir="$root/engine/$target_dir"
+export CARGO_TARGET_DIR="$target_dir"
 version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$root/engine/Cargo.toml" | head -n 1)"
 [[ -n "$version" ]] || { echo "Versão não encontrada." >&2; exit 1; }
 out="${1:-$root/dist/releases/$version}"
@@ -17,7 +20,7 @@ headless="tensx-headless-$version-linux-$arch"
 prepare_profile() {
   local name="$1"
   mkdir -p "$stage/$name/docs"
-  install -m 755 "$root/engine/target/release/tensx" "$stage/$name/tensx"
+  install -m 755 "$target_dir/release/tensx" "$stage/$name/tensx"
   install -m 755 "$root/install.sh" "$stage/$name/install.sh"
   cp "$root/LICENSE" "$root/AGENTS.md" "$root/llms.txt" "$stage/$name/"
   cp "$root/docs/HEADLESS_STUDIO.md" "$root/docs/COMMAND_REFERENCE.md" "$stage/$name/docs/"
