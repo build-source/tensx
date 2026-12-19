@@ -4,9 +4,9 @@
     <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(254,200,3,0.065),_transparent_55%)]"></div>
 
     <!-- Top Header Bar (52px — Minimal, Contextual & 100% Mobile Responsive) -->
-    <header class="relative z-20 flex justify-between items-center gap-1.5 sm:gap-3 w-full h-[52px] shrink-0 px-2.5 sm:px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/75">
+    <header id="studio-header" class="relative z-20 flex justify-between items-center gap-1.5 sm:gap-3 w-full h-[52px] shrink-0 px-2.5 sm:px-4 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/75">
       <!-- Left: Mobile Menu + Model + Segmented Chat/Agent Mode Switch -->
-      <div class="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+      <div class="studio-header-primary flex items-center gap-1.5 sm:gap-2.5 min-w-0">
         <button id="mobile-menu-btn" type="button" class="md:hidden p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors shrink-0" title="Abrir menu e conversas">
           <span class="material-symbols-outlined text-[20px]">menu</span>
         </button>
@@ -16,7 +16,7 @@
         </button>
 
         <!-- Custom Model Selector Dropdown -->
-        <div class="relative min-w-0">
+        <div class="studio-model-picker relative min-w-0">
           <button id="model-selector-btn" type="button" class="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/80 hover:border-primary/45 transition-all max-w-[132px] xs:max-w-[165px] sm:max-w-[250px] lg:max-w-[340px]">
             <span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
             <span id="selected-model-name" class="font-mono text-[11.5px] sm:text-[12.5px] font-medium text-on-surface truncate">Carregando...</span>
@@ -27,12 +27,12 @@
         </div>
 
         <!-- Tactile Segmented Mode Switch: Chat | Agente -->
-        <div class="inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/75 shrink-0" role="group" aria-label="Modo de operação">
-          <button id="mode-chat-btn" type="button" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-semibold bg-surface-container-high text-on-surface transition-all" title="Conversa direta com Visão, Cache FTS5 e Regras">
+        <div class="studio-mode-switch inline-flex items-center p-0.5 rounded-lg bg-surface-container border border-outline-variant/75 shrink-0" role="group" aria-label="Modo de operação">
+          <button id="mode-chat-btn" type="button" aria-label="Chat" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-semibold bg-surface-container-high text-on-surface transition-all" title="Conversa direta com Visão, Cache FTS5 e Regras">
             <span class="material-symbols-outlined text-[15px]">chat_bubble_outline</span>
             <span class="hidden sm:inline">Chat</span>
           </button>
-          <button id="header-agent-btn" type="button" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-all" title="Modo Agente Local (arquivos, terminal, Chrome CDP e MCPs)">
+          <button id="header-agent-btn" type="button" aria-label="Agente" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] font-medium text-on-surface-variant hover:text-on-surface transition-all" title="Modo Agente Local (arquivos, terminal, Chrome CDP e MCPs)">
             <span class="material-symbols-outlined text-[15px]">smart_toy</span>
             <span class="hidden sm:inline">Agente</span>
           </button>
@@ -45,7 +45,7 @@
       </div>
 
       <!-- Right: Focused Workspace Controls (3 actions only) -->
-      <div class="flex items-center gap-1 sm:gap-2 shrink-0">
+      <div class="studio-header-tools flex items-center gap-1 sm:gap-2 shrink-0">
         <button id="toggle-sidepane-btn" type="button" class="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-all shrink-0" title="Abrir Painel Lateral: Navegador Interno, Terminal, Arquivos e Multi-Agente Swarm">
           <span class="material-symbols-outlined text-[16px] text-primary">dock_to_left</span>
           <span class="hidden md:inline">Painel</span>
@@ -56,22 +56,27 @@
           <span class="hidden lg:inline">Parâmetros</span>
         </button>
 
+        <button id="header-more-toggle" type="button" aria-label="Mais opções" aria-expanded="false" aria-controls="header-more-items" title="Mais opções">
+          <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+        </button>
+        <div id="header-more-items">
         <button id="compact-btn" type="button" class="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 text-on-surface-variant hover:text-primary text-[12px] font-medium transition-all shrink-0" title="Compactar contexto da conversa (/compact)">
           <span class="material-symbols-outlined text-[16px]">compress</span>
-          <span class="hidden lg:inline">Compactar</span>
+          <span class="header-action-label hidden lg:inline">Compactar</span>
         </button>
 
         <button id="header-guide-btn" type="button" class="hidden sm:inline-flex p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-all shrink-0" title="Guia do WMap: como funciona e como usar (/guia)">
-          <span class="material-symbols-outlined text-[18px]">help</span>
+          <span class="material-symbols-outlined text-[18px]">help</span><span class="header-action-label">Guia</span>
         </button>
 
         <button id="btn-export-conv" type="button" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-primary transition-all shrink-0" title="Exportar conversa (.md)">
-          <span class="material-symbols-outlined text-[18px]">download</span>
+          <span class="material-symbols-outlined text-[18px]">download</span><span class="header-action-label">Exportar conversa</span>
         </button>
 
         <button id="clear-btn" type="button" class="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-error transition-all shrink-0" title="Limpar conversa atual">
-          <span class="material-symbols-outlined text-[18px]">delete_sweep</span>
+          <span class="material-symbols-outlined text-[18px]">delete_sweep</span><span class="header-action-label">Limpar conversa</span>
         </button>
+        </div>
       </div>
     </header>
 
@@ -138,7 +143,7 @@
           <!-- Welcome Empty State -->
           <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-2 sm:py-4">
             <div class="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border border-primary/25 bg-black mt-2 sm:mt-0 mb-3 sm:mb-5 shadow-[0_0_40px_rgba(254,200,3,0.22)]">
-              <img src="/icon-512.png?v=2.6.1" alt="WMap Studio" class="w-full h-full object-cover block" />
+              <img src="/icon-512.png?v=2.6.2" alt="WMap Studio" class="w-full h-full object-cover block" />
             </div>
             <h1 class="text-[21px] sm:text-[28px] font-semibold text-on-surface tracking-tight text-center mb-1.5 sm:mb-2">
               Como posso ajudar hoje?
@@ -269,8 +274,8 @@
             <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[15px] sm:text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-40 sm:max-h-48" placeholder="Envie uma mensagem, use /comandos ou @arquivos, cole uma imagem... (Enter envia)"></textarea>
 
             <!-- Action Row -->
-            <div class="flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-1.5 sm:gap-2">
-              <div class="flex items-center gap-0.5 sm:gap-1 min-w-0">
+            <div class="composer-action-row flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-1.5 sm:gap-2">
+              <div class="composer-tools flex items-center gap-0.5 sm:gap-1 min-w-0">
                 <button type="button" id="attach-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors shrink-0" title="Anexar imagem (PNG/JPEG/WebP)">
                   <span class="material-symbols-outlined text-[17px]">attach_file</span>
                   <span class="hidden sm:inline">Imagem</span>
@@ -305,7 +310,7 @@
                 <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2 truncate">16k · BF16</span>
               </div>
 
-              <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div class="composer-submit-actions flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button type="button" id="stop-btn" class="hidden items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-error-container/80 hover:bg-error-container border border-error/40 text-on-error-container text-[12px] sm:text-[12.5px] font-semibold transition-colors">
                   <span class="material-symbols-outlined text-[16px]">stop_circle</span>
                   <span>Parar</span>

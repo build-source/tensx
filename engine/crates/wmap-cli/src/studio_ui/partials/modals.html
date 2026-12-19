@@ -255,15 +255,15 @@
   </div>
 
   <!-- Update WMap Studio Modal -->
-  <div id="update-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
-      <div class="flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
-        <div class="flex items-center gap-3">
+  <div id="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="update-dialog w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col" onclick="event.stopPropagation()">
+      <div class="update-dialog-header flex items-center justify-between px-5 py-4 border-b border-outline-variant/60 bg-surface-container-low/90">
+        <div class="update-dialog-heading flex items-center gap-3">
           <div class="w-9 h-9 rounded-xl bg-secondary/15 border border-secondary/35 flex items-center justify-center text-secondary">
             <span class="material-symbols-outlined text-[20px]">system_update_alt</span>
           </div>
           <div>
-            <h2 class="text-[15.5px] font-semibold text-on-surface leading-tight">Atualizações do WMap Studio</h2>
+            <h2 id="update-dialog-title" class="text-[15.5px] font-semibold text-on-surface leading-tight">Atualizações do WMap Studio</h2>
             <p class="font-mono text-[11px] text-outline mt-0.5">GitHub Releases · build-source/wmap</p>
           </div>
         </div>
@@ -272,8 +272,8 @@
         </button>
       </div>
 
-      <div class="p-5 flex flex-col gap-4">
-        <div class="grid grid-cols-2 gap-3">
+      <div class="update-dialog-body p-5 flex flex-col gap-4">
+        <div class="update-versions grid grid-cols-2 gap-3">
           <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/55">
             <span class="text-[11px] text-outline uppercase tracking-wider">Instalada</span>
             <div id="upd-cur-ver" class="font-mono text-[16px] font-semibold text-on-surface mt-0.5">v--</div>
@@ -291,7 +291,7 @@
         <!-- Progress area (shown during self-update) -->
         <div id="upd-progress-wrap" class="hidden flex flex-col gap-1.5 p-3 rounded-xl bg-surface-container-low border border-secondary/35">
           <div class="flex items-center justify-between text-[12px] font-mono">
-            <span id="upd-progress-msg" class="text-secondary truncate">Preparando...</span>
+            <span id="upd-progress-msg" class="text-secondary">Preparando...</span>
             <span id="upd-progress-pct" class="text-on-surface-variant shrink-0">0%</span>
           </div>
           <div class="w-full h-2 rounded-full bg-surface-container-lowest overflow-hidden">
@@ -308,8 +308,8 @@
           </div>
         </div>
 
-        <div class="flex items-center justify-between gap-2 pt-1">
-          <div class="flex items-center gap-2">
+        <div class="update-actions flex items-center justify-between gap-2 pt-1">
+          <div class="update-secondary-actions flex items-center gap-2">
             <button type="button" id="recheck-update-btn" class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-container-highest border border-outline-variant/60 text-[12.5px] font-medium text-on-surface transition-colors flex items-center gap-1.5">
               <span class="material-symbols-outlined text-[16px]">refresh</span>
               Verificar agora
