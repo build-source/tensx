@@ -2,7 +2,7 @@
 
 O TensX usa um registro compartilhado para identificar famílias com executor nativo. A identidade vem do campo `model_type` de `config.json`, inclusive quando o arquivo está dentro do pacote TensX. O nome do arquivo e o nome no Hugging Face não determinam a arquitetura.
 
-O registro contém Qwen3, Qwen4 MoE e um executor **experimental textual** para Ministral 3 BF16. O último exige atenção global, cabeças de dimensão 128, RoPE YaRN e pesos de entrada e saída compatíveis com a configuração. Visão e ferramentas do Ministral ainda não estão implementadas. O checkpoint 3B Instruct foi executado em CUDA e comparado com Transformers. A paridade completa de respostas e as variantes maiores ainda exigem validação adicional. O Studio identifica o executor como experimental.
+O registro contém Qwen3, Qwen4 MoE e um executor **experimental textual** para Ministral 3 BF16. O último exige atenção global, cabeças de dimensão 128, RoPE YaRN e pesos de entrada e saída compatíveis com a configuração. Visão do Ministral ainda não está implementada. O adaptador de ferramentas usa os marcadores nativos do template Ministral 3 e é compartilhado pelas APIs OpenAI e Ollama. O checkpoint 3B Instruct foi executado em CUDA e comparado com Transformers. A paridade completa de respostas e as variantes maiores ainda exigem validação adicional. O Studio identifica o executor como experimental.
 
 O registro descreve o executor, o formato de chat e as capacidades de cada família. A visão local também exige a presença do tensor visual esperado. O Studio usa os metadados locais publicados pelo servidor.
 
@@ -75,7 +75,7 @@ O registro evita repetir decisões de identificação e apresentação em cada i
 
 ## Estado das integrações
 
-- **[Ministral 3 BF16](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-BF16)** — executor textual experimental, com validação de configuração, dimensões e tipos dos tensores antes da execução. O catálogo inclui variantes 3B, 8B e 14B, Instruct e Reasoning. O chat textual cobre mensagens simples. Os templates de raciocínio, visão e chamadas de ferramentas ainda precisam de validação ou implementação. As entradas de origem oficial exigem download do checkpoint BF16 e compilação local.
+- **[Ministral 3 BF16](https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-BF16)** — executor textual experimental, com validação de configuração, dimensões e tipos dos tensores antes da execução. O catálogo inclui variantes 3B, 8B e 14B, Instruct e Reasoning. O chat textual cobre mensagens simples. O adaptador de ferramentas usa `[AVAILABLE_TOOLS]`, `[TOOL_CALLS]`, `[ARGS]` e `[TOOL_RESULTS]`. A visão ainda exige implementação. Variantes maiores e raciocínio exigem validação adicional. As entradas de origem oficial exigem download do checkpoint BF16 e compilação local.
 - **[Kimi K2.6](https://huggingface.co/moonshotai/Kimi-K2.6)** — inventário e plano disponíveis em `model-plan`. A revisão `7eb5002f6aadc958aed6a9177b7ed26bb94011bb` contém 208.550 tensores em 64 shards, incluindo 69.120 pesos empacotados. A configuração oficial declara quantização inteira de 4 bits por grupo e atenção MLA. O executor ainda não existe.
 - **[DeepSeek V4.1 Flash](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)** — inventário e plano disponíveis. A revisão `1589ebaad349c28fa53ee02584ff0b48c1728522` contém 96.085 tensores em 48 shards. A configuração oficial declara FP8/FP4, escalas UE8M0 e mecanismos próprios de atenção, cache e MoE. O executor ainda não existe.
 
@@ -159,3 +159,15 @@ Para disponibilizar vários pacotes, informe também o diretório de modelos. O 
 ```
 
 O script abre o Studio em `127.0.0.1:19473`, com configuração e banco separados. Se o serviço local estiver ativo e ocioso, ele será pausado para liberar a GPU e restaurado ao encerrar o script com Ctrl+C. O acesso remoto fica desabilitado na configuração isolada. É possível mudar a porta com `TENSX_DEV_PORT`. O serviço de produção permanece com seu binário e seus modelos atuais.
+
+## Ferramentas Ministral
+
+O executor textual usa o protocolo de ferramentas do template oficial. Chamadas completas são convertidas para os formatos OpenAI e Ollama. Chamadas com argumentos inválidos ou nomes não declarados permanecem como texto e não são executadas. As permissões e ferramentas dos agentes continuam sendo as mesmas das outras famílias.
+
+Para verificar um servidor local autenticado, defina `TENSX_API_KEY` no ambiente e execute
+
+```bash
+python3 scripts/smoke_mistral_tools.py --url http://127.0.0.1:19473 --model ministral-3-3b-instruct
+```
+
+O teste verifica chamadas e retorno de resultados com e sem streaming nas duas APIs. A capacidade do modelo de escolher a ferramenta depende do checkpoint e do pedido.

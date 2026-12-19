@@ -87,7 +87,7 @@ const REGISTRY: &[Architecture] = &[
         capabilities: Capabilities {
             text: true,
             vision: false,
-            tools: false,
+            tools: true,
             thinking: false,
             moe: false,
         },

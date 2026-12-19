@@ -910,6 +910,8 @@ fn format_chat_prompt(
         if json_mode {
             prompt.push_str("[SYSTEM_PROMPT]Return only valid JSON. Do not include Markdown fences or text outside JSON.[/SYSTEM_PROMPT]");
         }
+        let available = tools.map(crate::mistral_tools::available_tools).unwrap_or_default();
+        let mut tools_emitted = false;
         for message in messages {
             let content = message.content_text();
             match message.role.as_str() {
@@ -919,13 +921,32 @@ fn format_chat_prompt(
                     prompt.push_str("[/SYSTEM_PROMPT]");
                 }
                 "user" => {
+                    if !tools_emitted {
+                        prompt.push_str(&available);
+                        tools_emitted = true;
+                    }
                     prompt.push_str("[INST]");
                     prompt.push_str(&content);
                     prompt.push_str("[/INST]");
                 }
                 "assistant" => {
                     prompt.push_str(&content);
+                    for call in message.tool_calls.iter().flatten() {
+                        let function = call.get("function").unwrap_or(call);
+                        let name = function.get("name").and_then(Value::as_str).unwrap_or("");
+                        let args = function.get("arguments").map(parse_tool_arguments_value)
+                            .unwrap_or_else(|| json!({}));
+                        prompt.push_str(crate::mistral_tools::CALL);
+                        prompt.push_str(name);
+                        prompt.push_str("[ARGS]");
+                        prompt.push_str(&args.to_string());
+                    }
                     prompt.push_str("</s>");
+                }
+                "tool" => {
+                    prompt.push_str("[TOOL_RESULTS]");
+                    prompt.push_str(&content);
+                    prompt.push_str("[/TOOL_RESULTS]");
                 }
                 _ => {}
             }
@@ -1131,15 +1152,17 @@ fn format_validated_chat_prompt(
     thinking: bool,
     json_mode: bool,
 ) -> Result<(String, bool)> {
-    if model.family() == "mistral3"
-        && (tools.is_some_and(|t| !t.is_empty())
-            || messages
-                .iter()
-                .any(|m| m.role == "tool" || m.tool_calls.as_ref().is_some_and(|t| !t.is_empty())))
-    {
-        bail!(
-            "O executor textual experimental Ministral ainda não suporta chamadas de ferramentas"
-        );
+    if model.family() == "mistral3" {
+        for call in messages.iter().filter_map(|m| m.tool_calls.as_ref()).flatten() {
+            let function = call.get("function").unwrap_or(call);
+            let name = function.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = function.get("arguments").map(parse_tool_arguments_value).unwrap_or_else(|| json!({}));
+            if name.is_empty() || !args.is_object()
+                || function.get("arguments").and_then(Value::as_str)
+                    .is_some_and(|s| serde_json::from_str::<Value>(s).is_err()) {
+                bail!("Histórico de ferramenta Ministral inválido");
+            }
+        }
     }
     let (mut prompt, started_think) = format_chat_prompt(
         model.family(),
@@ -1332,6 +1355,31 @@ fn parse_qwen_tool_calls(raw: &str, tools: Option<&[Value]>) -> (String, Vec<Val
     clean.push_str(rest);
 
     (clean.trim().to_string(), openai_calls, ollama_calls)
+}
+
+fn parse_tool_calls_for_family(
+    family: &str, raw: &str, tools: Option<&[Value]>,
+) -> (String, Vec<Value>, Vec<Value>) {
+    if family != "mistral3" {
+        return parse_qwen_tool_calls(raw, tools);
+    }
+    let (text, calls) = crate::mistral_tools::parse(raw, tools);
+    let mut openai = Vec::new();
+    let mut ollama = Vec::new();
+    for (name, args) in calls {
+        openai.push(json!({"id": next_tool_call_id(), "type": "function",
+            "function": {"name": name, "arguments": args.to_string()}}));
+        ollama.push(json!({"function": {"name": name, "arguments": args}}));
+    }
+    (text.to_string(), openai, ollama)
+}
+
+fn streamable_for_family<'a>(family: &str, text: &'a str, tools: bool, final_chunk: bool) -> &'a str {
+    if family == "mistral3" && tools {
+        crate::mistral_tools::streamable(text, final_chunk)
+    } else {
+        streamable_content_before_tool_call(text, tools, final_chunk)
+    }
 }
 
 fn extract_num_predict(options: &Option<Value>, default_val: usize) -> usize {
@@ -5647,7 +5695,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         let stops_bg = stops.clone();
         let tools_bg = tools.clone();
         let res = tokio::task::spawn_blocking(
-            move || -> std::result::Result<(String, String, bool, usize, f64), (StatusCode, String)> {
+            move || -> std::result::Result<(String, String, String, bool, usize, f64), (StatusCode, String)> {
                 let _g = guard;
                 let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
                 let (model, mname) = st
@@ -5700,15 +5748,15 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     .tokenizer()
                     .decode(&gen.generated_ids, false)
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-                Ok((mname, raw, started_think, gen.generated_ids.len(), gen.decode_seconds))
+                Ok((model.family().to_string(), mname, raw, started_think, gen.generated_ids.len(), gen.decode_seconds))
             },
         )
         .await;
         return match res {
-            Ok(Ok((mname, raw, started_think, count, dec_s))) => {
+            Ok(Ok((family, mname, raw, started_think, count, dec_s))) => {
                 let (thinking, body_text) = split_thinking(&raw, started_think);
                 let (body_trimmed, _) = trim_stop_sequences(&body_text, &stops);
-                let (clean, _oai, ollama_tcs) = parse_qwen_tool_calls(&body_trimmed, tools.as_deref());
+                let (clean, _oai, ollama_tcs) = parse_tool_calls_for_family(&family, &body_trimmed, tools.as_deref());
                 let clean = if json_mode {
                     match crate::harness::normalize_json_output(&clean) {
                         Some(valid) => valid.to_owned(),
@@ -5891,7 +5939,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     }
                     let (trimmed, hit_stop) = trim_stop_sequences(&cur_content_raw, &stops);
                     last_content_full = trimmed.clone();
-                    let safe_text = streamable_content_before_tool_call(&trimmed, has_tools, false);
+                    let safe_text = streamable_for_family(model.family(), &trimmed, has_tools, false);
                     if let Some(delta) = (!json_mode).then(|| next_safe_stream_delta(safe_text, &mut emitted_content_len, &stops, hit_stop && !has_tools)).flatten() {
                         let line = json!({
                             "model": mname,
@@ -5916,7 +5964,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 .tokens_generated_total
                 .fetch_add(gen.generated_ids.len() as u64, Ordering::Relaxed);
             if !cancel_bg.load(Ordering::Relaxed) {
-                let (clean_final, _oai, ollama_tcs) = parse_qwen_tool_calls(&last_content_full, tools.as_deref());
+                let (clean_final, _oai, ollama_tcs) = parse_tool_calls_for_family(model.family(), &last_content_full, tools.as_deref());
                 let normalized_json = if json_mode {
                     match crate::harness::normalize_json_output(&clean_final) {
                         Some(valid) => Some(valid),
@@ -5928,7 +5976,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                         }
                     }
                 } else { None };
-                let final_flush_src = streamable_content_before_tool_call(&last_content_full, has_tools, true);
+                let final_flush_src = streamable_for_family(model.family(), &last_content_full, has_tools, true);
                 let flush_target = if let Some(valid) = normalized_json {
                     valid
                 } else if ollama_tcs.is_empty() && !has_tools {
@@ -6060,7 +6108,7 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
         let stops_bg = stops.clone();
         let tools_bg = tools.clone();
         let res = tokio::task::spawn_blocking(
-            move || -> std::result::Result<(String, String, bool, usize, usize, bool), (StatusCode, String)> {
+            move || -> std::result::Result<(String, String, String, bool, usize, usize, bool), (StatusCode, String)> {
                 let _g = guard;
                 let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
                 let (model, mname) = st
@@ -6116,15 +6164,15 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                     .tokenizer()
                     .decode(&gen.generated_ids, false)
                     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-                Ok((mname, raw, started_think, p_len, gen.generated_ids.len(), hit_stop_seq))
+                Ok((model.family().to_string(), mname, raw, started_think, p_len, gen.generated_ids.len(), hit_stop_seq))
             },
         )
         .await;
         return match res {
-            Ok(Ok((mname, raw, started_think, p_len, c_len, hit_stop_seq))) => {
+            Ok(Ok((family, mname, raw, started_think, p_len, c_len, hit_stop_seq))) => {
                 let (thinking, body_text) = split_thinking(&raw, started_think);
                 let (body_trimmed, _) = trim_stop_sequences(&body_text, &stops);
-                let (clean, openai_tcs, _oll) = parse_qwen_tool_calls(&body_trimmed, tools.as_deref());
+                let (clean, openai_tcs, _oll) = parse_tool_calls_for_family(&family, &body_trimmed, tools.as_deref());
                 let has_tc = !openai_tcs.is_empty();
                 let content_val = if has_tc && clean.is_empty() {
                     Value::Null
@@ -6280,7 +6328,7 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
                     if hit_stop {
                         hit_stop_seq = true;
                     }
-                    let safe_text = streamable_content_before_tool_call(&trimmed, has_tools, false);
+                    let safe_text = streamable_for_family(model.family(), &trimmed, has_tools, false);
                     if let Some(delta) =
                         next_safe_stream_delta(safe_text, &mut emitted_content_len, &stops, hit_stop && !has_tools)
                     {
@@ -6313,12 +6361,12 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
             Err(_) => acc_ids.len(),
         };
         if !cancel_bg.load(Ordering::Relaxed) {
-            let (clean_final, openai_tcs, _oll) = parse_qwen_tool_calls(&last_content_full, tools.as_deref());
+            let (clean_final, openai_tcs, _oll) = parse_tool_calls_for_family(model.family(), &last_content_full, tools.as_deref());
             let flush_target = if has_tools {
                 if openai_tcs.is_empty() {
                     clean_final.as_str()
                 } else {
-                    streamable_content_before_tool_call(&last_content_full, true, true)
+                    streamable_for_family(model.family(), &last_content_full, true, true)
                 }
             } else {
                 last_content_full.as_str()
@@ -6771,6 +6819,24 @@ fn build_app_router(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ministral_tool_history_uses_native_protocol() {
+        let tools = [json!({"type":"function", "function":{"name":"weather", "description":"Weather", "parameters":{"type":"object"}}})];
+        let messages: Vec<ChatMessage> = serde_json::from_value(json!([
+            {"role":"user", "content":"Weather?"},
+            {"role":"assistant", "content":null, "tool_calls":[{"id":"call_1", "type":"function", "function":{"name":"weather", "arguments":"{\"city\":\"Recife\"}"}}]},
+            {"role":"tool", "tool_call_id":"call_1", "content":"Sunny"},
+            {"role":"user", "content":"Thanks"}
+        ])).unwrap();
+        let (prompt, _) = format_chat_prompt("mistral3", &messages, Some(&tools), false, false);
+        assert_eq!(prompt.matches("[AVAILABLE_TOOLS]").count(), 1);
+        assert!(prompt.contains("[/AVAILABLE_TOOLS][INST]Weather?[/INST]"));
+        assert!(prompt.contains("[TOOL_CALLS]weather[ARGS]{\"city\":\"Recife\"}</s>[TOOL_RESULTS]Sunny[/TOOL_RESULTS]"));
+        let (_, calls, ollama) = parse_tool_calls_for_family("mistral3", "[TOOL_CALLS]weather[ARGS]{\"city\":\"Recife\"}", Some(&tools));
+        assert_eq!(calls[0]["function"]["arguments"], "{\"city\":\"Recife\"}");
+        assert_eq!(ollama[0]["function"]["arguments"]["city"], "Recife");
+    }
 
     #[test]
     fn ollama_json_mode_accepts_only_supported_formats() {

@@ -1,0 +1,37 @@
+{
+  "observed_output": "e e",
+  "schema": 1,
+  "passed": 7,
+  "total": 8,
+  "checks": {
+    "concluido": true,
+    "resultado": false,
+    "leitura": true,
+    "escrita": true,
+    "aprovacao": true,
+    "hooks": true,
+    "checkpoint": true,
+    "skill_descoberta": true
+  },
+  "status": "done",
+  "tools": [
+    "read_file",
+    "write_file",
+    "read_file"
+  ],
+  "approvals": [
+    {
+      "name": "write_file",
+      "decision": "allow"
+    }
+  ],
+  "hooks": [
+    "pre_tool:read_file",
+    "post_tool:read_file",
+    "pre_tool:write_file",
+    "post_tool:write_file",
+    "pre_tool:read_file",
+    "post_tool:read_file",
+    "on_stop:"
+  ]
+}

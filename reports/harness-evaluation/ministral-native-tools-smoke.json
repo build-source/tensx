@@ -1,0 +1,55 @@
+{
+  "model": "ministral-smoke",
+  "passed": 4,
+  "total": 4,
+  "results": {
+    "openai-normal": {
+      "passed": true,
+      "call": {
+        "function": {
+          "arguments": "{\"cidade\":\"Recife\"}",
+          "name": "consultar_clima"
+        },
+        "id": "call_tensx_00000001",
+        "type": "function"
+      },
+      "followup": "Em Recife, atualmente está com uma temperatura de **28 graus Celsius**. Boa tarde! 😊"
+    },
+    "openai-stream": {
+      "passed": true,
+      "call": {
+        "function": {
+          "arguments": "{\"cidade\":\"Recife\"}",
+          "name": "consultar_clima"
+        },
+        "id": "call_tensx_00000002",
+        "type": "function"
+      },
+      "followup": "Em Recife, atualmente está com uma temperatura de **28 graus Celsius**. Boa tarde! 😊"
+    },
+    "ollama-normal": {
+      "passed": true,
+      "call": {
+        "function": {
+          "arguments": {
+            "cidade": "Recife"
+          },
+          "name": "consultar_clima"
+        }
+      },
+      "followup": "Em Recife, atualmente está com uma temperatura de **28 graus Celsius**. Boa tarde! 😊"
+    },
+    "ollama-stream": {
+      "passed": true,
+      "call": {
+        "function": {
+          "arguments": {
+            "cidade": "Recife"
+          },
+          "name": "consultar_clima"
+        }
+      },
+      "followup": "Em Recife, atualmente está com uma temperatura de **28 graus Celsius**. Boa tarde! 😊"
+    }
+  }
+}

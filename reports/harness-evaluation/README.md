@@ -8,7 +8,7 @@ A versão instalada 3.0.1 foi comparada ao primeiro candidato com harness, usand
 
 | Modelo | Instalado | Candidato | Observações |
 | --- | --- | --- | --- |
-| Ministral 3B Instruct | 24/40 | 28/40 | 20 casos, duas repetições. Dois erros de ferramentas em cada versão, pois o executor Ministral ainda não suporta tool calling. |
+| Ministral 3B Instruct | 24/40 | 28/40 | 20 casos, duas repetições. Dois erros de ferramentas em cada versão, pois o executor Ministral daquela versão ainda não suportava chamadas de ferramentas. |
 | Qwen4 35B A3B | 15/20 | 18/20 | 20 casos, uma repetição. |
 
 [Ministral](ministral-3-3b-instruct-comparison.json) · [Qwen](qwen4-35b-a3b-comparison.json)
@@ -39,4 +39,10 @@ Os hashes dos executáveis intermediários estão nos arquivos `binary-*.sha256`
 
 ## Limites
 
-Os critérios são estreitos e automáticos. Não cobrem qualidade geral, toda a superfície de ferramentas, todas as arquiteturas, uso prolongado ou todas as condições de rede. O suporte a ferramentas do executor Ministral permanece indisponível. O teste com Chrome usa uma página local. A descoberta de skills e os testes unitários de checkpoints, hooks e compactação ajudam a verificar componentes, mas não substituem avaliação humana e testes reais de carga.
+Os critérios são estreitos e automáticos. Não cobrem qualidade geral, toda a superfície de ferramentas, todas as arquiteturas, uso prolongado ou todas as condições de rede. Os resultados históricos acima antecedem o adaptador nativo de ferramentas do Ministral. O teste com Chrome usa uma página local. A descoberta de skills e os testes unitários de checkpoints, hooks e compactação ajudam a verificar componentes, mas não substituem avaliação humana e testes reais de carga.
+
+## Adaptador nativo Ministral
+
+O Ministral 3B Instruct BF16 foi testado em CUDA com o novo adaptador. As APIs OpenAI e Ollama passaram 4/4 verificações de chamada e retorno, incluindo streaming. [Resultado](ministral-native-tools-smoke.json). A suíte Rust passou 115/115.
+
+Os agentes conseguiram ler e escrever usando as ferramentas. A tarefa de soma permaneceu incompleta ou incorreta. A CLI passou 3/5 e atingiu o limite de passos. O Studio passou 7/8 e gravou `e e` em vez de `42`. Isso limita a confiança em tarefas autônomas com esse checkpoint. [CLI](ministral-native-cli-agent.json) · [Studio](ministral-native-studio-agent.json).

@@ -23,6 +23,7 @@ mod supported_compile;
 #[cfg(test)]
 mod hf_test_fixture;
 mod mcp_client;
+mod mistral_tools;
 mod model_plan;
 mod remote_access;
 mod server;
