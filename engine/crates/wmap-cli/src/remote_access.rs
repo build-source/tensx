@@ -627,6 +627,27 @@ pub(crate) fn browser_origin_allowed(
     true
 }
 
+// Opening a pairing link from a chat is a cross-site top-level navigation.
+// Only the public, read-only pairing page may be opened this way. The host and
+// any Origin header remain subject to the normal checks.
+fn pairing_navigation_allowed(
+    headers: &axum::http::HeaderMap,
+    allowed_host: impl Fn(&str) -> bool,
+) -> bool {
+    let is_document = headers
+        .get("sec-fetch-mode")
+        .and_then(|v| v.to_str().ok()) == Some("navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .and_then(|v| v.to_str().ok()) == Some("document");
+    if !is_document {
+        return false;
+    }
+    let mut navigation_headers = headers.clone();
+    navigation_headers.remove("sec-fetch-site");
+    browser_origin_allowed(&navigation_headers, allowed_host)
+}
+
 fn remote_host_allowed(host: &str, inner: &RemoteStateInner) -> bool {
     let host = host.trim_matches(['[', ']']);
     if host.eq_ignore_ascii_case("localhost") {
@@ -686,7 +707,11 @@ async fn remote_auth_middleware(
 ) -> Response<Body> {
     let host_ok = {
         let g = shared.lock().unwrap_or_else(|e| e.into_inner());
-        g.enabled && browser_origin_allowed(req.headers(), |host| remote_host_allowed(host, &g))
+        g.enabled
+            && (browser_origin_allowed(req.headers(), |host| remote_host_allowed(host, &g))
+                || (req.method() == Method::GET
+                    && req.uri().path() == "/pair"
+                    && pairing_navigation_allowed(req.headers(), |host| remote_host_allowed(host, &g))))
     };
     if !host_ok {
         return remote_error(StatusCode::FORBIDDEN, "Origem não autorizada.");
@@ -1367,6 +1392,26 @@ mod tests {
         assert!(!browser_origin_allowed(&h, allowed));
     }
 
+    #[test]
+    fn pairing_allows_only_trusted_host_document_navigation() {
+        let allowed = |host: &str| host == "wmap.example";
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(header::HOST, "wmap.example".parse().unwrap());
+        h.insert("sec-fetch-site", "cross-site".parse().unwrap());
+        h.insert("sec-fetch-mode", "navigate".parse().unwrap());
+        h.insert("sec-fetch-dest", "document".parse().unwrap());
+        assert!(!browser_origin_allowed(&h, allowed));
+        assert!(pairing_navigation_allowed(&h, allowed));
+        h.insert("sec-fetch-dest", "iframe".parse().unwrap());
+        assert!(!pairing_navigation_allowed(&h, allowed));
+        h.insert("sec-fetch-dest", "document".parse().unwrap());
+        h.insert(header::ORIGIN, "https://evil.example".parse().unwrap());
+        assert!(!pairing_navigation_allowed(&h, allowed));
+        h.remove(header::ORIGIN);
+        h.insert(header::HOST, "evil.example".parse().unwrap());
+        assert!(!pairing_navigation_allowed(&h, allowed));
+    }
+
     #[tokio::test]
     async fn pairing_is_single_use_and_devices_can_be_revoked() {
         use axum::routing::get;
@@ -1387,6 +1432,7 @@ mod tests {
         }));
         let app = Router::new()
             .route("/", get(|| async { "studio" }))
+            .route("/pair", get(|| async { "pair" }))
             .route("/private", get(|| async { "private" }))
             .layer(middleware::from_fn_with_state(
                 Arc::clone(&shared),
@@ -1402,6 +1448,22 @@ mod tests {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
+        assert_eq!(
+            client.get(format!("{base}/pair"))
+                .header("Sec-Fetch-Site", "cross-site")
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Sec-Fetch-Dest", "document")
+                .send().await.unwrap().status(),
+            200
+        );
+        assert_eq!(
+            client.get(format!("{base}/private"))
+                .header("Sec-Fetch-Site", "cross-site")
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Sec-Fetch-Dest", "document")
+                .send().await.unwrap().status(),
+            403
+        );
         assert_eq!(
             client
                 .get(format!("{base}/private"))
