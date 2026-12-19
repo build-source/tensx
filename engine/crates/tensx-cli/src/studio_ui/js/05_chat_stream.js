@@ -99,6 +99,9 @@
       const useWeb = typeof turnOpts.webEnabled === 'boolean' ? turnOpts.webEnabled : webSearchEnabled;
       const forceWeb = !!turnOpts.forceWeb;
       const runModel = turnOpts.model || selectedModel;
+      // Capture the request history before adding the streaming assistant placeholder.
+      const historyMsgs = conv.messages.slice();
+      const lastUserMsg = [...historyMsgs].reverse().find(message => message.role === 'user');
 
       const assistantMsg = { role: 'assistant', content: '', thinking: '', meta: 'Gerando...', attachments: [] };
       conv.messages.push(assistantMsg);
