@@ -37,4 +37,13 @@ for name in "$studio" "$headless"; do
   (cd "$stage" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
   mv -f -- "$stage/$name.tar.gz" "$stage/$name.tar.gz.sha256" "$out/"
 done
+if [[ "$arch" == x86_64 ]]; then
+  # Keep the archive name and layout used by the updater in older Studio versions.
+  mkdir -p "$stage/wmap-linux-x86_64"
+  tar -xzf "$out/$studio.tar.gz" -C "$stage"
+  install -m 755 "$stage/$studio/wmap" "$stage/wmap-linux-x86_64/wmap"
+  tar -C "$stage" -czf "$stage/wmap-linux-x86_64.tar.gz" wmap-linux-x86_64
+  (cd "$stage" && sha256sum wmap-linux-x86_64.tar.gz > wmap-linux-x86_64.sha256)
+  mv -f -- "$stage/wmap-linux-x86_64.tar.gz" "$stage/wmap-linux-x86_64.sha256" "$out/"
+fi
 echo "Pacotes locais e hashes disponíveis em $out"

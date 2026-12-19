@@ -42,6 +42,15 @@ try {
         "$Hash  $Name.zip" | Out-File -Encoding ascii "$Zip.sha256"
         Move-Item $Zip, "$Zip.sha256" $OutputDirectory -Force
     }
+    # Archive layout used by the updater in older Studio versions.
+    $Legacy = Join-Path $Stage 'wmap-windows-x86_64'
+    New-Item -ItemType Directory $Legacy | Out-Null
+    Copy-Item "$Stage/$Studio/wmap.exe" "$Legacy/wmap.exe"
+    $LegacyZip = Join-Path $Stage 'wmap-windows-x86_64.zip'
+    Compress-Archive -Path $Legacy -DestinationPath $LegacyZip
+    $LegacyHash = (Get-FileHash $LegacyZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$LegacyHash  wmap-windows-x86_64.zip" | Out-File -Encoding ascii (Join-Path $Stage 'wmap-windows-x86_64.sha256')
+    Move-Item $LegacyZip, (Join-Path $Stage 'wmap-windows-x86_64.sha256') $OutputDirectory -Force
     Write-Host "Pacotes locais disponíveis em $OutputDirectory"
 } finally {
     if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }

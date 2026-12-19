@@ -175,8 +175,8 @@ No Windows, execute `./scripts/package_profiles.ps1` no PowerShell. Os dois scri
 Para publicar os arquivos como uma GitHub Release, use uma sessão autenticada do GitHub CLI e uma tag correspondente ao commit validado. Por exemplo, para a candidata Linux
 
 ```bash
-gh release create v2.6.0-rc.2 dist/releases/2.6.0-rc.2/*.tar.gz dist/releases/2.6.0-rc.2/*.sha256 \
-  --verify-tag --prerelease --title "WMap 2.6.0-rc.2" --notes-file docs/RELEASE_NOTES_2_6_0-rc_2.md
+gh release create v2.6.0 dist/releases/2.6.0/*.tar.gz dist/releases/2.6.0/*.sha256 \
+  --verify-tag --title "WMap 2.6.0" --notes-file docs/RELEASE_NOTES_2_6_0.md
 ```
 
 Inclua os ZIPs e hashes gerados no Windows quando estiverem validados. A tag deve apontar para o commit que gerou os pacotes.
