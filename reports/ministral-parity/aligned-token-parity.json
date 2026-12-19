@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "reference": "Transformers Mistral3 BF16",
+  "transformers": "5.0.0",
+  "reference_device": "cpu",
+  "reference_mode": "causal_full_prefill_teacher_forced",
+  "tensx_binary_sha256": "a2ceeddf878562c1eb05cd4b850ffe7f09c91b45d1b5c529e6bee1dcc67c7857",
+  "tokenizer_sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135",
+  "source_sha256": {
+    "model-00001-of-00002.safetensors": "b3821ebc30884f66e3d26d339e161641f34b91ed916627011e7b08e5f1edd884",
+    "model-00002-of-00002.safetensors": "718d087fa591fd4356b7241f293c24219399d86f092d46cf36f765051498033a"
+  },
+  "resource_sha256": {
+    "config.json": "c89d1a0b4f237d2892ce911d1fe03e9e5a4834579f7149ebc715a4c3fa564214",
+    "tokenizer.json": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135",
+    "tokenizer_config.json": "9ea1ba673223b06cbb2ad13af6c01b44aa45f2a17da7c7da7829048f325b41cc",
+    "special_tokens_map.json": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb",
+    "generation_config.json": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677",
+    "model.safetensors.index.json": "7829dcf0040e34f1172b401563fcbb27cc3c5a0244ef01e6af18b7a64d63a81e",
+    "chat_template.jinja": "cd8b19160e8547fc2530c40d191959144bd5c47a5f399628b413366f271416b1"
+  },
+  "bundle_model_id": "mistralai/Ministral-3-3B-Instruct-2512-BF16",
+  "cases": [
+    {
+      "name": "request-001",
+      "input_tokens": 3106,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 30,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 30
+        },
+        "graph": {
+          "matching_prefix": 30,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 30
+        }
+      },
+      "official_template": {
+        "tokens": 3106,
+        "first_different_token": null,
+        "identical": true
+      }
+    },
+    {
+      "name": "request-002",
+      "input_tokens": 3161,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 32,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 32
+        },
+        "graph": {
+          "matching_prefix": 32,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 32
+        }
+      },
+      "official_template": {
+        "tokens": 3161,
+        "first_different_token": null,
+        "identical": true
+      }
+    },
+    {
+      "name": "request-003",
+      "input_tokens": 3270,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 12,
+          "first_divergence": {
+            "step": 12,
+            "tensx_id": 2860,
+            "reference_id": 2379,
+            "tensx_token": " como",
+            "reference_token": " para",
+            "reference_rank_of_tensx": 1,
+            "reference_margin_top2": 0.0,
+            "reference_top5": [
+              {
+                "id": 2860,
+                "token": " como",
+                "logit": 13.0625
+              },
+              {
+                "id": 2379,
+                "token": " para",
+                "logit": 13.0625
+              },
+              {
+                "id": 2173,
+                "token": " por",
+                "logit": 13.0
+              },
+              {
+                "id": 1437,
+                "token": " com",
+                "logit": 12.8125
+              },
+              {
+                "id": 14046,
+                "token": " porque",
+                "logit": 12.625
+              }
+            ]
+          },
+          "mismatches_on_tensx_path": 1,
+          "compared_steps": 32
+        },
+        "graph": {
+          "matching_prefix": 12,
+          "first_divergence": {
+            "step": 12,
+            "tensx_id": 2860,
+            "reference_id": 2379,
+            "tensx_token": " como",
+            "reference_token": " para",
+            "reference_rank_of_tensx": 1,
+            "reference_margin_top2": 0.0,
+            "reference_top5": [
+              {
+                "id": 2860,
+                "token": " como",
+                "logit": 13.0625
+              },
+              {
+                "id": 2379,
+                "token": " para",
+                "logit": 13.0625
+              },
+              {
+                "id": 2173,
+                "token": " por",
+                "logit": 13.0
+              },
+              {
+                "id": 1437,
+                "token": " com",
+                "logit": 12.8125
+              },
+              {
+                "id": 14046,
+                "token": " porque",
+                "logit": 12.625
+              }
+            ]
+          },
+          "mismatches_on_tensx_path": 1,
+          "compared_steps": 32
+        }
+      },
+      "official_template": {
+        "tokens": 3270,
+        "first_different_token": null,
+        "identical": true
+      }
+    }
+  ],
+  "note": "Após a primeira divergência, os logits são condicionados à trajetória TensX. Diferenças CPU/CUDA e prefill/decode podem afetar empates."
+}

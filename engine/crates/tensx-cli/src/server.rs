@@ -894,6 +894,13 @@ fn strip_single_protocol_newlines(s: &str) -> &str {
     s.strip_suffix("\r\n").or_else(|| s.strip_suffix('\n')).unwrap_or(s)
 }
 
+// Mantém a ordem histórica dos objetos nos prompts das outras famílias.
+fn sorted_prompt_json(value: &Value) -> String {
+    let mut sorted = value.clone();
+    sorted.sort_all_objects();
+    sorted.to_string()
+}
+
 /// Formata mensagens + ferramentas no template oficial ChatML do Qwen3 ou Qwen4.
 fn format_chat_prompt(
     family: &str,
@@ -934,12 +941,16 @@ fn format_chat_prompt(
                     for call in message.tool_calls.iter().flatten() {
                         let function = call.get("function").unwrap_or(call);
                         let name = function.get("name").and_then(Value::as_str).unwrap_or("");
-                        let args = function.get("arguments").map(parse_tool_arguments_value)
-                            .unwrap_or_else(|| json!({}));
                         prompt.push_str(crate::mistral_tools::CALL);
                         prompt.push_str(name);
                         prompt.push_str("[ARGS]");
-                        prompt.push_str(&args.to_string());
+                        match function.get("arguments") {
+                            Some(Value::String(args)) if !args.is_empty() => prompt.push_str(args),
+                            Some(args) if !args.is_null() && !args.is_string() => {
+                                prompt.push_str(&crate::mistral_tools::template_json(args));
+                            }
+                            _ => prompt.push_str("{}"),
+                        }
                     }
                     prompt.push_str("</s>");
                 }
@@ -982,7 +993,7 @@ fn format_chat_prompt(
         if has_tools {
             sys.push_str("\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n");
             for t in tools.unwrap() {
-                sys.push_str(&t.to_string());
+                sys.push_str(&sorted_prompt_json(t));
                 sys.push('\n');
             }
             sys.push_str("</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>");
@@ -1005,7 +1016,7 @@ fn format_chat_prompt(
         if has_tools {
             sys.push_str("# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n");
             for t in tools.unwrap() {
-                sys.push_str(&t.to_string());
+                sys.push_str(&sorted_prompt_json(t));
                 sys.push('\n');
             }
             sys.push_str("</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>");
@@ -1091,10 +1102,11 @@ fn format_chat_prompt(
                 if name.is_empty() {
                     continue;
                 }
-                let args = f
+                let mut args = f
                     .get("arguments")
                     .map(parse_tool_arguments_value)
                     .unwrap_or_else(|| json!({}));
+                args.sort_all_objects();
                 if need_nl {
                     prompt.push('\n');
                 }
@@ -1117,7 +1129,7 @@ fn format_chat_prompt(
                     prompt.push_str("</function>\n</tool_call>");
                 } else {
                     prompt.push_str("<tool_call>\n");
-                    prompt.push_str(&json!({"name": name, "arguments": args}).to_string());
+                    prompt.push_str(&sorted_prompt_json(&json!({"name": name, "arguments": args})));
                     prompt.push_str("\n</tool_call>");
                 }
                 need_nl = true;
@@ -6829,6 +6841,27 @@ mod tests {
         let tools = value["tools"].as_array().map(Vec::as_slice);
         let (prompt, _) = format_chat_prompt("mistral3", &messages, tools, false, false);
         println!("PARITY_PROMPT={}", json!(prompt));
+    }
+
+    #[test]
+    fn qwen_tool_prompts_keep_sorted_json() {
+        let tools: Vec<Value> = serde_json::from_str(
+            r#"[{"type":"function","function":{"name":"lookup","parameters":{"type":"object","properties":{"z":{"type":"string"},"a":{"type":"string"}}}}}]"#,
+        ).unwrap();
+        let mut sorted_tools = tools.clone();
+        sorted_tools[0].sort_all_objects();
+        let messages: Vec<ChatMessage> = serde_json::from_str(
+            r#"[{"role":"user","content":"Lookup"},{"role":"assistant","content":null,"tool_calls":[{"function":{"name":"lookup","arguments":{"z":"last","a":"first"}}}]}]"#,
+        ).unwrap();
+        let mut sorted_messages: Vec<ChatMessage> = serde_json::from_str(
+            r#"[{"role":"user","content":"Lookup"},{"role":"assistant","content":null,"tool_calls":[{"function":{"name":"lookup","arguments":{"a":"first","z":"last"}}}]}]"#,
+        ).unwrap();
+        sorted_messages[1].tool_calls.as_mut().unwrap()[0].sort_all_objects();
+        for family in ["qwen3", "qwen4_moe"] {
+            let (actual, _) = format_chat_prompt(family, &messages, Some(&tools), false, false);
+            let (expected, _) = format_chat_prompt(family, &sorted_messages, Some(&sorted_tools), false, false);
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]

@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "request-001",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 3146,
+      "official_tokens": 3146,
+      "first_different_token": null
+    },
+    {
+      "name": "request-002",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 3201,
+      "official_tokens": 3201,
+      "first_different_token": null
+    },
+    {
+      "name": "request-003",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 3265,
+      "official_tokens": 3265,
+      "first_different_token": null
+    },
+    {
+      "name": "request-004",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 3370,
+      "official_tokens": 3370,
+      "first_different_token": null
+    },
+    {
+      "name": "request-005",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 3544,
+      "official_tokens": 3544,
+      "first_different_token": null
+    },
+    {
+      "name": "request-006",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 3643,
+      "official_tokens": 3643,
+      "first_different_token": null
+    }
+  ]
+}

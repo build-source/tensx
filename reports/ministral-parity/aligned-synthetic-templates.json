@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "request-001",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 174,
+      "official_tokens": 174,
+      "first_different_token": null
+    },
+    {
+      "name": "request-002",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 195,
+      "official_tokens": 195,
+      "first_different_token": null
+    },
+    {
+      "name": "request-003",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 221,
+      "official_tokens": 221,
+      "first_different_token": null
+    }
+  ]
+}

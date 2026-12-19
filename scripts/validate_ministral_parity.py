@@ -257,6 +257,32 @@ def generate_official(args):
               "note": "A geração oficial usa o template do checkpoint. O texto TensX está limitado aos tokens da captura."}
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
+def check_templates(args):
+    """Compara o texto renderizado pelo servidor com o template do checkpoint."""
+    from transformers import AutoTokenizer
+    from tokenizers import Tokenizer
+    official = AutoTokenizer.from_pretrained(str(args.source), local_files_only=True)
+    official.chat_template = (args.source / "chat_template.jinja").read_text()
+    raw = Tokenizer.from_file(str(args.source / "tokenizer.json"))
+    results = []
+    for name, native, fixture in fixture_suite(args.fixture_dir, args.renderer, args.max_fixtures):
+        reference = official.apply_chat_template(
+            fixture["messages"], tools=fixture.get("tools"), tokenize=False,
+            add_generation_prompt=True,
+        )
+        native_ids = raw.encode(native, add_special_tokens=False).ids
+        reference_ids = raw.encode(reference, add_special_tokens=False).ids
+        first = next((i for i, (a, b) in enumerate(zip(native_ids, reference_ids)) if a != b), None)
+        if first is None and len(native_ids) != len(reference_ids):
+            first = min(len(native_ids), len(reference_ids))
+        results.append({"name": name, "text_identical": native == reference,
+                        "tokens_identical": native_ids == reference_ids,
+                        "native_tokens": len(native_ids), "official_tokens": len(reference_ids),
+                        "first_different_token": first})
+    args.output.write_text(json.dumps({"schema": 1, "cases": results}, ensure_ascii=False, indent=2) + "\n")
+    return all(r["text_identical"] for r in results)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -287,7 +313,17 @@ def main():
     gen.add_argument("--device", default="cpu")
     gen.add_argument("--threads", type=int, default=12)
     gen.add_argument("--output", type=Path, required=True)
+    templates = sub.add_parser("check-templates")
+    templates.add_argument("--source", type=Path, required=True)
+    templates.add_argument("--fixture-dir", type=Path, required=True)
+    templates.add_argument("--renderer", type=Path, required=True)
+    templates.add_argument("--max-fixtures", type=int, default=3)
+    templates.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.mode == "check-templates":
+        if args.max_fixtures < 1:
+            parser.error("--max-fixtures deve ser positivo")
+        return 0 if check_templates(args) else 1
     if args.mode == "capture":
         if args.tokens < 1 or args.max_fixtures < 1:
             parser.error("--tokens e --max-fixtures devem ser positivos")

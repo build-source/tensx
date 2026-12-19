@@ -1,6 +1,33 @@
 # Validação de equivalência do Ministral 3B Instruct
 
+## Alinhamento dos templates
+
+O servidor passou a preservar a ordem dos campos JSON e a usar a serialização com espaços do Transformers nos esquemas de ferramentas. Argumentos enviados como string mantêm sua representação original. Os pesos e o executor de inferência permanecem intactos.
+
+Os seis pedidos da nova execução do agente produziram texto e tokens idênticos aos do template oficial. Os três pedidos anteriores também coincidiram após a correção. A comparação inclui conversas com mensagem de sistema explícita. O prompt padrão de conversas sem mensagem de sistema e a agregação de mensagens consecutivas ainda podem diferir.
+
+- [Pedidos do agente](aligned-agent-templates.json) e [pedidos anteriores](aligned-previous-requests.json)
+- [Exemplos sintéticos](aligned-synthetic-templates.json)
+- [Teste isolado do agente](aligned-agent-smoke.json) passou nos cinco critérios e gravou e verificou o resultado esperado. Uma execução não garante a escolha correta de ferramentas em todas as tarefas.
+- A suíte Rust do workspace passou em 154 casos, com 6 ignorados. A suíte Python passou em 34 casos, com 27 ignorados.
+- Na comparação BF16, 93 de 94 tokens coincidiram estritamente em cada variante. No pedido 003, o token 12 divergiu da escolha de `argmax` do PyTorch. Os dois candidatos tinham logit 13,0625 na referência CPU. As variantes com e sem CUDA Graph emitiram os mesmos tokens. A comparação estrita retornou código 1. [Resultado](aligned-token-parity.json).
+
+A comparação usa os prefixos gerados pelo TensX. Ela não demonstra equivalência de todos os logits ou de todas as respostas. O empate foi observado na referência CPU, sem medição dos logits internos da GPU.
+
+O binário final reproduziu integralmente as três trajetórias capturadas para a comparação numérica, com e sem CUDA Graph. [Verificação do binário final](final-capture-check.json).
+
+Para repetir a comparação de templates com exemplos versionados, compile o executável de testes Rust e defina `RENDERER` com o caminho informado pelo Cargo.
+
+```bash
+cargo test --locked --release --manifest-path engine/Cargo.toml -p tensx-cli --no-run
+python3 scripts/validate_ministral_parity.py check-templates \
+  --source "$SOURCE" --renderer "$RENDERER" \
+  --fixture-dir tests/fixtures/ministral-templates --output /tmp/ministral-templates.json
+```
+
 ## Resultado local
+
+Os resultados abaixo registram a validação anterior ao alinhamento dos templates.
 
 - O comando `tensx verify` validou os dois shards, 7.341,61 MiB. Os SHA-256 dos dois arquivos originais e dos sete recursos coincidiram com o manifesto. [Registro](weight-verification.txt).
 - Com entradas idênticas e geração gulosa, o TensX e o Transformers 5.0.0 escolheram os mesmos tokens em cinco casos sintéticos de cálculo, JSON e ferramentas. Foram 81 posições por variante. [Captura](synthetic-capture.json) · [Comparação](synthetic-report.json).

@@ -4,17 +4,37 @@ use serde_json::Value;
 pub const CALL: &str = "[TOOL_CALLS]";
 const ARGS: &str = "[ARGS]";
 
+/// Equivalente ao json.dumps(..., ensure_ascii=False) usado pelo template Jinja.
+/// A ordem dos objetos é preservada para manter os tokens do template.
+pub fn template_json(value: &Value) -> String {
+    match value {
+        Value::Array(items) => format!(
+            "[{}]",
+            items.iter().map(template_json).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Object(fields) => format!(
+            "{{{}}}",
+            fields
+                .iter()
+                .map(|(key, value)| format!("{}: {}", serde_json::to_string(key).unwrap(), template_json(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => serde_json::to_string(value).unwrap(),
+    }
+}
+
 pub fn available_tools(tools: &[Value]) -> String {
     let definitions: Vec<Value> = tools.iter().filter_map(|tool| {
         let function = tool.get("function").unwrap_or(tool);
         let name = function.get("name")?.as_str()?;
         if name.is_empty() { return None; }
         Some(serde_json::json!({
-            "type": "function",
+            "type": tool.get("type").and_then(Value::as_str).unwrap_or("function"),
             "function": {
                 "name": name,
                 "description": function.get("description").and_then(Value::as_str).unwrap_or(""),
-                "parameters": function.get("parameters").cloned().unwrap_or_else(|| serde_json::json!({}))
+                "parameters": function.get("parameters").filter(|v| !v.is_null()).cloned().unwrap_or_else(|| serde_json::json!({}))
             }
         }))
     }).collect();
@@ -23,7 +43,7 @@ pub fn available_tools(tools: &[Value]) -> String {
     }
     format!(
         "[AVAILABLE_TOOLS]{}[/AVAILABLE_TOOLS]",
-        serde_json::to_string(&definitions).unwrap()
+        template_json(&Value::Array(definitions))
     )
 }
 
@@ -89,6 +109,18 @@ pub fn streamable(text: &str, final_chunk: bool) -> &str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn definitions_match_transformers_tojson_order_and_spacing() {
+        let tools: Vec<Value> = serde_json::from_str(
+            r#"[{"function":{"name":"ler","description":"Ação","parameters":{"type":"object","properties":{"z":{"type":"string"},"a":{"enum":["x","y"]}}}},"type":"function"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            available_tools(&tools),
+            r#"[AVAILABLE_TOOLS][{"type": "function", "function": {"name": "ler", "description": "Ação", "parameters": {"type": "object", "properties": {"z": {"type": "string"}, "a": {"enum": ["x", "y"]}}}}}][/AVAILABLE_TOOLS]"#
+        );
+    }
 
     #[test]
     fn native_calls_are_atomic_and_preserve_json() {

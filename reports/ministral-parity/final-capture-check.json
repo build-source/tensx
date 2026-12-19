@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "previous_binary_sha256": "a2ceeddf878562c1eb05cd4b850ffe7f09c91b45d1b5c529e6bee1dcc67c7857",
+  "final_binary_sha256": "c06a92fe900b7f62cc9847c9be408308c9cbeebfd01e5a6d3e1098c2cd382e12",
+  "cases_identical": true,
+  "case_count": 3,
+  "variants": [
+    "graph",
+    "no_graph"
+  ]
+}
