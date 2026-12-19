@@ -6821,6 +6821,17 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "Renderiza uma entrada sintética de diagnóstico quando solicitado"]
+    fn render_ministral_parity_fixture() {
+        let path = std::env::var("TENSX_PARITY_FIXTURE").expect("defina TENSX_PARITY_FIXTURE");
+        let value: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let messages: Vec<ChatMessage> = serde_json::from_value(value["messages"].clone()).unwrap();
+        let tools = value["tools"].as_array().map(Vec::as_slice);
+        let (prompt, _) = format_chat_prompt("mistral3", &messages, tools, false, false);
+        println!("PARITY_PROMPT={}", json!(prompt));
+    }
+
+    #[test]
     fn ministral_tool_history_uses_native_protocol() {
         let tools = [json!({"type":"function", "function":{"name":"weather", "description":"Weather", "parameters":{"type":"object"}}})];
         let messages: Vec<ChatMessage> = serde_json::from_value(json!([

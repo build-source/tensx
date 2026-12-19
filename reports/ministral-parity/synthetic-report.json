@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "reference": "Transformers Mistral3 BF16",
+  "transformers": "5.0.0",
+  "reference_device": "cpu",
+  "reference_mode": "causal_full_prefill_teacher_forced",
+  "tensx_binary_sha256": "6e06aaf823d7380a541889bd8f1ef1499830c8f4405bc22bf95d04bca1edb502",
+  "tokenizer_sha256": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135",
+  "bundle_model_id": "mistralai/Ministral-3-3B-Instruct-2512-BF16",
+  "cases": [
+    {
+      "name": "sum",
+      "input_tokens": 23,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 3,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 3
+        },
+        "graph": {
+          "matching_prefix": 3,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 3
+        }
+      }
+    },
+    {
+      "name": "tool_read",
+      "input_tokens": 149,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 32,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 32
+        },
+        "graph": {
+          "matching_prefix": 32,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 32
+        }
+      }
+    },
+    {
+      "name": "tool_write",
+      "input_tokens": 169,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 19,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 19
+        },
+        "graph": {
+          "matching_prefix": 19,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 19
+        }
+      }
+    },
+    {
+      "name": "tool_verify",
+      "input_tokens": 194,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 12,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 12
+        },
+        "graph": {
+          "matching_prefix": 12,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 12
+        }
+      }
+    },
+    {
+      "name": "json",
+      "input_tokens": 27,
+      "variants": {
+        "no_graph": {
+          "matching_prefix": 15,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 15
+        },
+        "graph": {
+          "matching_prefix": 15,
+          "first_divergence": null,
+          "mismatches_on_tensx_path": 0,
+          "compared_steps": 15
+        }
+      }
+    }
+  ],
+  "note": "Após a primeira divergência, os logits são condicionados à trajetória TensX. Diferenças CPU/CUDA e prefill/decode podem afetar empates.",
+  "source_sha256": {
+    "model-00001-of-00002.safetensors": "b3821ebc30884f66e3d26d339e161641f34b91ed916627011e7b08e5f1edd884",
+    "model-00002-of-00002.safetensors": "718d087fa591fd4356b7241f293c24219399d86f092d46cf36f765051498033a"
+  },
+  "resource_sha256": {
+    "config.json": "c89d1a0b4f237d2892ce911d1fe03e9e5a4834579f7149ebc715a4c3fa564214",
+    "tokenizer.json": "d5f6046775b112f0e2d456ee9dba450684ab964fe5c4e231599bdc6773028135",
+    "tokenizer_config.json": "9ea1ba673223b06cbb2ad13af6c01b44aa45f2a17da7c7da7829048f325b41cc",
+    "special_tokens_map.json": "0a5c981e8c5c6f8886ee007a6d4543a0be6b221cb9ca32a8709384a4c6fc8cbb",
+    "generation_config.json": "e0923390059f84a9180b00e5501778acc45ea9856cd7f2fd68208b360927c677",
+    "model.safetensors.index.json": "7829dcf0040e34f1172b401563fcbb27cc3c5a0244ef01e6af18b7a64d63a81e",
+    "chat_template.jinja": "cd8b19160e8547fc2530c40d191959144bd5c47a5f399628b413366f271416b1"
+  }
+}

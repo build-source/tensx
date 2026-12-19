@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "case": "request-002",
+  "reference_device": "cpu",
+  "transformers": "5.0.0",
+  "reference_template": "official",
+  "generated_tokens": 96,
+  "native_matching_prefix": 23,
+  "native_text": "O arquivo `entrada.txt` contém os números **17** e **25** separados por \" e \". Vou somá-los e gravar o resultado em `saida.txt`.[TOOL_CALLS]edit_file[ARGS]{\"path\": \"<workspace>/workspace/",
+  "official_text": "O arquivo `entrada.txt` contém os números **17** e **25** separados por \" e \".\n\nVou somar esses dois números e gravar o resultado em `saida.txt`. Em seguida, verificarei o conteúdo do arquivo.[TOOL_CALLS]run_command[ARGS]{\"command\": \"echo \\\"17 + 25 = $(($(17 + 25)))\\\" > <workspace>",
+  "note": "A geração oficial usa o template do checkpoint. O texto TensX está limitado aos tokens da captura."
+}

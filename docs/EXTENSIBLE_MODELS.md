@@ -171,3 +171,5 @@ python3 scripts/smoke_mistral_tools.py --url http://127.0.0.1:19473 --model mini
 ```
 
 O teste verifica chamadas e retorno de resultados com e sem streaming nas duas APIs. A capacidade do modelo de escolher a ferramenta depende do checkpoint e do pedido.
+
+A [validação de equivalência do Ministral 3B](../reports/ministral-parity/README.md) compara pesos, tokens e templates com Transformers.

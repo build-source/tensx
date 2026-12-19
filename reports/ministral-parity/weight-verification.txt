@@ -1,0 +1,2 @@
+TensX verify: 2 shards, 7341.61 MiB validados bit a bit.
+Os hashes SHA-256 dos shards e dos 7 recursos da origem conferem com o manifesto TensX.
