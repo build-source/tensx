@@ -1,4 +1,4 @@
-# WMap 2.6.0-rc.1
+# WMap 2.6.0-rc.2
 
 Candidato de lançamento dos perfis Headless e Studio.
 
@@ -10,7 +10,9 @@ Candidato de lançamento dos perfis Headless e Studio.
 - Referência para agentes em `AGENTS.md`, `llms.txt` e `docs/COMMAND_REFERENCE.md`.
 - Instalação, atualização e rollback por perfil.
 - Escuta fora de loopback exige uma chave de API forte.
+- Ajuste do tamanho da pilha do executável Windows para builds de desenvolvimento.
+- Geração local dos pacotes Studio e Headless.
 
 ## Validação e limitações
 
-Os testes automatizados cobrem os perfis, CLI, MCP, autenticação e rollback. A inferência real e o desempenho na GPU precisam de validação no hardware de destino. O console móvel administrativo e permissões granulares continuam planejados. O Windows é validado pela rotina de CI de perfis quando a release é construída.
+Os testes automatizados cobrem os perfis, CLI, MCP, autenticação e rollback. A inferência real e o desempenho na GPU precisam de validação no hardware de destino. O console móvel administrativo e permissões granulares continuam planejados. A correção do Windows requer confirmação em uma máquina Windows.

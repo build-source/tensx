@@ -161,3 +161,22 @@ WMAP_TEST_HEADLESS=/tmp/wmap-headless WMAP_TEST_STUDIO=/tmp/wmap-studio \
 ```
 
 A validação de inferência real exige GPU e modelo compatível. Os testes isolados sem GPU verificam o contrato HTTP com catálogo vazio. O gerenciamento real de serviço Windows e o instalador PowerShell precisam de validação em Windows.
+
+## Gerar uma release local
+
+Os pacotes são compilados e criados na máquina do mantenedor. O processo de release não utiliza GitHub Actions. São necessários Rust, Cargo e o linker nativo do sistema.
+
+```bash
+./scripts/package_profiles.sh
+```
+
+No Windows, execute `./scripts/package_profiles.ps1` no PowerShell. Os dois scripts geram pacotes Studio e Headless com hashes SHA-256 em `dist/releases/VERSAO`. Os pacotes usam o runtime CUDA disponível no sistema. A inferência deve ser validada com o hardware de destino.
+
+Para publicar os arquivos como uma GitHub Release, use uma sessão autenticada do GitHub CLI e uma tag correspondente ao commit validado. Por exemplo, para a candidata Linux
+
+```bash
+gh release create v2.6.0-rc.2 dist/releases/2.6.0-rc.2/*.tar.gz dist/releases/2.6.0-rc.2/*.sha256 \
+  --verify-tag --prerelease --title "WMap 2.6.0-rc.2" --notes-file docs/RELEASE_NOTES_2_6_0-rc_2.md
+```
+
+Inclua os ZIPs e hashes gerados no Windows quando estiverem validados. A tag deve apontar para o commit que gerou os pacotes.
