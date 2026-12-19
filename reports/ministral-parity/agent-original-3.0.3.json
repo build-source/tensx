@@ -1,0 +1,290 @@
+{
+  "schema": 1,
+  "model": "ministral-validation",
+  "passed": 8,
+  "total": 8,
+  "results": [
+    {
+      "case": "soma",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 4.782,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "42",
+      "observed": "42"
+    },
+    {
+      "case": "soma",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 3.229,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "42",
+      "observed": "42"
+    },
+    {
+      "case": "subtracao",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 4.296,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "53",
+      "observed": "53"
+    },
+    {
+      "case": "subtracao",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.162,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "53",
+      "observed": "53"
+    },
+    {
+      "case": "total",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.576,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "37",
+      "observed": "37"
+    },
+    {
+      "case": "total",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.622,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "37",
+      "observed": "37"
+    },
+    {
+      "case": "maior",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true
+      },
+      "exit_code": 0,
+      "seconds": 1.732,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "Bruno",
+      "observed": "Bruno"
+    },
+    {
+      "case": "maior",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true
+      },
+      "exit_code": 0,
+      "seconds": 1.717,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "Bruno",
+      "observed": "Bruno"
+    }
+  ]
+}

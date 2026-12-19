@@ -1,0 +1,425 @@
+{
+  "schema": 1,
+  "model": "ministral-validation",
+  "passed": 12,
+  "total": 12,
+  "results": [
+    {
+      "case": "soma",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 4.036,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "42",
+      "observed": "42"
+    },
+    {
+      "case": "soma",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 4.058,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "42",
+      "observed": "42"
+    },
+    {
+      "case": "soma",
+      "repeat": 2,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 4.005,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "42",
+      "observed": "42"
+    },
+    {
+      "case": "subtracao",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.674,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "53",
+      "observed": "53"
+    },
+    {
+      "case": "subtracao",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.626,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "53",
+      "observed": "53"
+    },
+    {
+      "case": "subtracao",
+      "repeat": 2,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.695,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "53",
+      "observed": "53"
+    },
+    {
+      "case": "total",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.458,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "37",
+      "observed": "37"
+    },
+    {
+      "case": "total",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.43,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "37",
+      "observed": "37"
+    },
+    {
+      "case": "total",
+      "repeat": 2,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true,
+        "calculadora": true
+      },
+      "exit_code": 0,
+      "seconds": 2.668,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "calculate",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "37",
+      "observed": "37"
+    },
+    {
+      "case": "maior",
+      "repeat": 0,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true
+      },
+      "exit_code": 0,
+      "seconds": 1.721,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "Bruno",
+      "observed": "Bruno"
+    },
+    {
+      "case": "maior",
+      "repeat": 1,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true
+      },
+      "exit_code": 0,
+      "seconds": 1.705,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "Bruno",
+      "observed": "Bruno"
+    },
+    {
+      "case": "maior",
+      "repeat": 2,
+      "checks": {
+        "processo": true,
+        "resultado": true,
+        "entrada_preservada": true,
+        "leitura": true,
+        "escrita": true,
+        "verificacao": true
+      },
+      "exit_code": 0,
+      "seconds": 1.707,
+      "events": [
+        {
+          "tool": "read_file",
+          "allowed": true
+        },
+        {
+          "tool": "write_file",
+          "allowed": true
+        },
+        {
+          "tool": "read_file",
+          "allowed": true
+        }
+      ],
+      "expected": "Bruno",
+      "observed": "Bruno"
+    }
+  ]
+}

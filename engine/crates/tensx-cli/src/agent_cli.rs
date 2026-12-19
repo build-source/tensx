@@ -48,6 +48,8 @@ pub struct AgentCliOptions {
     pub mcp_config: Option<PathBuf>,
     pub prompt: Option<String>,
     pub max_steps: usize,
+    pub require_tool: Option<String>,
+    pub tools: Vec<String>,
     pub enable_thinking: bool,
     pub temperature: f32,
     pub max_tokens: usize,
@@ -65,6 +67,8 @@ impl Default for AgentCliOptions {
             mcp_config: None,
             prompt: None,
             max_steps: 25,
+            require_tool: None,
+            tools: Vec::new(),
             enable_thinking: false,
             temperature: 0.2,
             max_tokens: 4096,
@@ -123,6 +127,8 @@ struct AgentSession {
     enable_browser: bool,
     mcp_path: PathBuf,
     max_steps: usize,
+    require_tool: Option<String>,
+    tool_filter: HashSet<String>,
     enable_thinking: bool,
     temperature: f32,
     max_tokens: usize,
@@ -165,6 +171,27 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
     let cwd = opts.cwd.canonicalize().unwrap_or_else(|_| opts.cwd.clone());
     let mcp_path = opts.mcp_config.clone().unwrap_or_else(default_mcp_config_path);
     let mcp = McpRegistry::load_from_path(&mcp_path);
+    if let Some(required) = opts.require_tool.as_deref() {
+        let available = builtin_tool_schemas(opts.enable_browser).into_iter()
+            .chain(mcp.tool_schemas())
+            .any(|t| t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str) == Some(required));
+        if matches!(required, "write_file" | "edit_file") || !available {
+            bail!("Ferramenta obrigatória inválida: {required}");
+        }
+    }
+    let tool_filter: HashSet<String> = opts.tools.iter().cloned().collect();
+    if !tool_filter.is_empty() {
+        let available: HashSet<String> = builtin_tool_schemas(opts.enable_browser).into_iter()
+            .chain(mcp.tool_schemas())
+            .filter_map(|t| t.get("function")?.get("name")?.as_str().map(str::to_owned))
+            .collect();
+        if let Some(name) = tool_filter.iter().find(|name| !available.contains(*name)) {
+            bail!("Ferramenta indisponível: {name}");
+        }
+        if opts.require_tool.as_ref().is_some_and(|name| !tool_filter.contains(name)) {
+            bail!("A ferramenta obrigatória deve constar em --tools");
+        }
+    }
     let browser = BrowserController::new();
     let db = StudioDb::open(&default_db_path()).ok();
 
@@ -182,6 +209,8 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
         enable_browser: opts.enable_browser,
         mcp_path,
         max_steps,
+        require_tool: opts.require_tool,
+        tool_filter,
         enable_thinking: opts.enable_thinking,
         temperature: opts.temperature,
         max_tokens,
@@ -246,6 +275,17 @@ impl AgentSession {
     }
 
     fn build_system_prompt(&self) -> String {
+        if !self.tool_filter.is_empty() {
+            let mut names: Vec<_> = self.tool_filter.iter().map(String::as_str).collect();
+            names.sort_unstable();
+            let mut prompt = format!(
+                "Você é o agente local do TensX. Workspace: {}. Aprovação: {}.\nFerramentas disponíveis: {}.\nUse as ferramentas solicitadas, verifique o resultado e conclua. Escritas locais são relidas automaticamente. Para operações aritméticas use calculate quando disponível. Responda no idioma do usuário.",
+                self.cwd.display(), self.approval, names.join(", ")
+            );
+            let rules = crate::studio_features::build_system_rules_prompt_for_cwd(&self.cwd.display().to_string());
+            if !rules.is_empty() { prompt.push_str("\n\n"); prompt.push_str(&rules); }
+            return prompt;
+        }
         let os_name = std::env::consts::OS;
         let arch = std::env::consts::ARCH;
         let mcp_servers = self.mcp.server_names();
@@ -295,6 +335,7 @@ impl AgentSession {
             browser = browser_section,
             mcp = mcp_section,
         );
+        prompt.push_str("\n\nPara operações aritméticas, use `calculate` para obter e conferir o resultado antes de gravá-lo ou responder. Escritas locais são relidas automaticamente. Após verificar o resultado, conclua sem repetir chamadas desnecessárias.");
         let rules = crate::studio_features::build_system_rules_prompt_for_cwd(&self.cwd.display().to_string());
         if !rules.is_empty() {
             prompt.push_str("\n\n");
@@ -306,6 +347,10 @@ impl AgentSession {
     fn collect_tool_schemas(&self) -> Vec<Value> {
         let mut tools = builtin_tool_schemas(self.enable_browser);
         tools.extend(self.mcp.tool_schemas());
+        if !self.tool_filter.is_empty() {
+            tools.retain(|t| t.get("function").and_then(|f| f.get("name"))
+                .and_then(Value::as_str).is_some_and(|name| self.tool_filter.contains(name)));
+        }
         tools
     }
 
@@ -766,6 +811,7 @@ impl AgentSession {
     }
 
     async fn run_agent_turn_inner(&mut self) -> Result<()> {
+        let mut required_tool_used = false;
         for step in 1..=self.max_steps {
             let tools = self.collect_tool_schemas();
             let turn = self.stream_completion(&tools, step).await?;
@@ -800,8 +846,45 @@ impl AgentSession {
                 return Ok(());
             }
 
+            let mut written_paths = Vec::new();
             for tc in turn.tool_calls {
-                self.process_tool_call(&tc);
+                if self.require_tool.is_some() && !required_tool_used && matches!(tc.name.as_str(), "write_file" | "edit_file") {
+                    self.messages.push(json!({
+                        "role": "tool", "tool_call_id": tc.id, "name": tc.name,
+                        "content": format!("Execute a ferramenta {} com sucesso antes de gravar.", self.require_tool.as_deref().unwrap_or_default())
+                    }));
+                    continue;
+                }
+                let success = self.process_tool_call(&tc);
+                if success && self.require_tool.as_deref() == Some(tc.name.as_str()) {
+                    required_tool_used = true;
+                }
+                if success && tc.name == "write_file" {
+                    if let Ok(args) = serde_json::from_str::<Value>(&tc.arguments) {
+                        if let Some(path) = args.get("path").and_then(Value::as_str) {
+                            written_paths.push(path.to_owned());
+                        }
+                    }
+                }
+            }
+            // Verifica escritas locais pelo mesmo fluxo de hooks, aprovação e auditoria.
+            for (index, path) in written_paths.into_iter().enumerate() {
+                let args = json!({"path": path});
+                if classify_tool_risk("read_file", &args, &self.cwd) != ToolRisk::ReadOnly {
+                    continue;
+                }
+                let call = ReassembledToolCall {
+                    id: format!("auto_verify_{step}_{index}"),
+                    call_type: "function".into(),
+                    name: "read_file".into(),
+                    arguments: args.to_string(),
+                };
+                self.messages.push(json!({
+                    "role": "assistant", "content": "",
+                    "tool_calls": [{"id": call.id, "type": "function",
+                        "function": {"name": call.name, "arguments": call.arguments}}]
+                }));
+                self.process_tool_call(&call);
             }
 
             if step == self.max_steps {
@@ -952,7 +1035,12 @@ impl AgentSession {
         })
     }
 
-    fn process_tool_call(&mut self, tc: &ReassembledToolCall) {
+    fn process_tool_call(&mut self, tc: &ReassembledToolCall) -> bool {
+        if !self.tool_filter.is_empty() && !self.tool_filter.contains(&tc.name) {
+            self.messages.push(json!({"role": "tool", "tool_call_id": tc.id, "name": tc.name,
+                "content": "Ferramenta indisponível nesta sessão. Use uma das ferramentas oferecidas."}));
+            return false;
+        }
         let parsed_args: std::result::Result<Value, serde_json::Error> =
             if tc.arguments.trim().is_empty() {
                 Ok(json!({}))
@@ -984,7 +1072,7 @@ impl AgentSession {
                     "name": tc.name,
                     "content": err_msg,
                 }));
-                return;
+                return false;
             }
         };
 
@@ -998,7 +1086,7 @@ impl AgentSession {
             self.messages.push(json!({
                 "role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": message
             }));
-            return;
+            return false;
         }
 
         let risk = classify_tool_risk(&tc.name, &args, &self.cwd);
@@ -1033,7 +1121,7 @@ impl AgentSession {
                 "name": tc.name,
                 "content": denied_msg,
             }));
-            return;
+            return false;
         }
 
         let summary_line = truncate_single_line(&preview, 100);
@@ -1061,6 +1149,7 @@ impl AgentSession {
         self.audit_log(&tc.name, decision, &preview, result.ok, &result.output);
         print_tool_result_summary(&tc.name, &result);
 
+        let ok = result.ok;
         let content_value = if let Some(b64) = result.image_base64 {
             json!([
                 {
@@ -1084,6 +1173,7 @@ impl AgentSession {
             "name": tc.name,
             "content": content_value,
         }));
+        ok
     }
 
     fn prompt_user_approval(

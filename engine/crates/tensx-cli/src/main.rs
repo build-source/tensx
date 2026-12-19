@@ -345,6 +345,12 @@ enum Command {
         /// Máximo de passos (turnos de ferramentas) por tarefa
         #[arg(long, default_value_t = 25)]
         max_steps: usize,
+        /// Exige uma chamada bem-sucedida desta ferramenta antes de gravar arquivos
+        #[arg(long)]
+        require_tool: Option<String>,
+        /// Limita as ferramentas oferecidas ao agente, separadas por vírgula
+        #[arg(long, value_delimiter = ',')]
+        tools: Vec<String>,
         /// Ativa raciocínio interno (<think>) durante o planejamento
         #[arg(long, default_value_t = true)]
         think: bool,
@@ -1039,6 +1045,8 @@ async fn main() -> Result<()> {
             mcp_config,
             prompt,
             max_steps,
+            require_tool,
+            tools,
             think,
             no_think,
             temperature,
@@ -1058,6 +1066,8 @@ async fn main() -> Result<()> {
                 mcp_config,
                 prompt,
                 max_steps,
+                require_tool,
+                tools,
                 enable_thinking: think && !no_think,
                 temperature,
                 max_tokens,

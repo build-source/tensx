@@ -78,6 +78,87 @@ pub fn reasoning_system_prompt(template: &[u8]) -> Option<&str> {
         .then_some(prompt)
 }
 
+/// Expressão literal usada pelos templates oficiais para a mensagem padrão.
+#[derive(Debug, Clone)]
+pub struct DefaultSystemTemplate(Vec<SystemPart>);
+
+#[derive(Debug, Clone)]
+enum SystemPart {
+    Text(String),
+    Today,
+    Yesterday,
+}
+
+impl DefaultSystemTemplate {
+    pub fn parse(template: &[u8]) -> Option<Self> {
+        let template = std::str::from_utf8(template).ok()?;
+        let (_, rest) = template.split_once("{%- set default_system_message = ")?;
+        let expression = rest.split_once(" %}")?.0;
+        let mut chars = expression.chars().peekable();
+        let mut parts = Vec::new();
+        loop {
+            while chars.peek().is_some_and(|c| c.is_whitespace()) { chars.next(); }
+            match chars.next()? {
+                '\'' => {
+                    let mut text = String::new();
+                    loop {
+                        match chars.next()? {
+                            '\'' => break,
+                            '\\' => match chars.next()? {
+                                '\'' => text.push('\''),
+                                '\\' => text.push('\\'),
+                                'n' => text.push('\n'),
+                                't' => text.push('\t'),
+                                _ => return None,
+                            },
+                            c => text.push(c),
+                        }
+                    }
+                    parts.push(SystemPart::Text(text));
+                }
+                c if c.is_ascii_alphabetic() => {
+                    let mut name = String::from(c);
+                    while chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+                        name.push(chars.next()?);
+                    }
+                    parts.push(match name.as_str() {
+                        "today" => SystemPart::Today,
+                        "yesterday" => SystemPart::Yesterday,
+                        _ => return None,
+                    });
+                }
+                _ => return None,
+            }
+            while chars.peek().is_some_and(|c| c.is_whitespace()) { chars.next(); }
+            if chars.peek().is_none() { break; }
+            if chars.next()? != '~' { return None; }
+        }
+        (!parts.is_empty()).then_some(Self(parts))
+    }
+
+    pub fn render(&self, today: &str, yesterday: &str) -> String {
+        self.0.iter().map(|part| match part {
+            SystemPart::Text(text) => text.as_str(),
+            SystemPart::Today => today,
+            SystemPart::Yesterday => yesterday,
+        }).collect()
+    }
+}
+
+#[cfg(test)]
+mod default_system_tests {
+    use super::DefaultSystemTemplate;
+
+    #[test]
+    fn renders_only_supported_literal_expressions() {
+        let template = br#"{%- set default_system_message = 'Today: ' ~ today ~ '. Yesterday: ' ~ yesterday ~ '. It\'s fine.' %}"#;
+        let parsed = DefaultSystemTemplate::parse(template).unwrap();
+        assert_eq!(parsed.render("2026-01-01", "2025-12-31"),
+            "Today: 2026-01-01. Yesterday: 2025-12-31. It's fine.");
+        assert!(DefaultSystemTemplate::parse(b"{%- set default_system_message = 'x' ~ dangerous() %}").is_none());
+    }
+}
+
 pub(crate) struct Rope {
     pub frequencies: Vec<f32>,
     pub scale: f32,

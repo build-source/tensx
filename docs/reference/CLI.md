@@ -359,6 +359,8 @@ Agente local estilo Codex com ferramentas de código, terminal, Chrome CDP e MCP
 | `--mcp-config` | Não | `—` | Caminho customizado do arquivo mcp.json (padrão: ~/.config/tensx/mcp.json) |
 | `-p, --prompt` | Não | `—` | Executa uma única tarefa em modo não-interativo (omita para abrir REPL interativo) |
 | `--max-steps` | Não | `25` | Máximo de passos (turnos de ferramentas) por tarefa |
+| `--require-tool` | Não | — | Exige uma chamada bem-sucedida da ferramenta antes de `write_file` ou `edit_file` |
+| `--tools` | Não | Todas | Lista de ferramentas oferecidas, separadas por vírgula |
 | `--think` | Não | `true` | Ativa raciocínio interno (<think>) durante o planejamento |
 | `--no-think` | Não | `—` | Desativa raciocínio interno (<think>) |
 | `--temperature` | Não | `0.2` | Temperatura de geração |

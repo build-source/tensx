@@ -368,6 +368,7 @@ impl DecodeBuffers {
 pub struct Qwen3TensxModel {
     pub cfg: Qwen3Config,
     mistral_reasoning_system: Option<String>,
+    mistral_default_system: Option<ministral::DefaultSystemTemplate>,
     rope_frequencies: Option<(DeviceBuf, f32, f32, i32)>,
     pub tokenizer: Tokenizer,
     /// Cabeça `lm_head` em VRAM (WXE1). Em modelos tied (0.6B/4B) também serve `embed_tokens`.
@@ -446,12 +447,16 @@ impl Qwen3TensxModel {
     ) -> Result<Self> {
         let t0 = Instant::now();
         let bundle = TensxBundle::open(bundle_path)?;
+        let template = if mistral { bundle.read_resource("chat_template.jinja").ok() } else { None };
         let mistral_reasoning_system = if mistral {
-            bundle.read_resource("chat_template.jinja").ok()
-                .and_then(|bytes| ministral::reasoning_system_prompt(&bytes).map(str::to_owned))
+            template.as_deref()
+                .and_then(ministral::reasoning_system_prompt).map(str::to_owned)
         } else {
             None
         };
+        let mistral_default_system = if mistral_reasoning_system.is_none() {
+            template.as_deref().and_then(ministral::DefaultSystemTemplate::parse)
+        } else { None };
         let cfg_bytes = bundle.read_resource("config.json")?;
         let (cfg, rope) = if mistral {
             let (cfg, rope) = ministral::parse_config(&cfg_bytes)?;
@@ -720,6 +725,7 @@ impl Qwen3TensxModel {
             eng,
             cfg,
             mistral_reasoning_system,
+            mistral_default_system,
             rope_frequencies,
             tokenizer,
             tied_head,
@@ -1865,6 +1871,13 @@ impl AnyTensxModel {
     pub fn mistral_reasoning_system(&self) -> Option<&str> {
         match self {
             Self::Qwen3(m) => m.mistral_reasoning_system.as_deref(),
+            Self::Qwen4(_) => None,
+        }
+    }
+
+    pub fn mistral_default_system(&self) -> Option<&ministral::DefaultSystemTemplate> {
+        match self {
+            Self::Qwen3(m) => m.mistral_default_system.as_ref(),
             Self::Qwen4(_) => None,
         }
     }

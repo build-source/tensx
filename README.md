@@ -16,7 +16,7 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 
 Consulte também o [contexto e roteamento de chat](docs/HARNESS.md), com exemplos de CLI e avaliação.
 
-Os números históricos abaixo foram obtidos em versões anteriores. A validação do motor TensX 3.0.0 está em [relatório Qwen4](reports/release_candidate/tensx3-qwen4-rc.json). A versão 3.0.1 corrige o envio de mensagens no Studio. A versão 3.0.2 ajusta os prompts do Ministral e documenta sua validação.
+Os números históricos abaixo foram obtidos em versões anteriores. A validação do motor TensX 3.0.0 está em [relatório Qwen4](reports/release_candidate/tensx3-qwen4-rc.json). A versão 3.0.1 corrige o envio de mensagens no Studio. A versão 3.0.2 ajusta os prompts do Ministral. A versão 3.0.3 alinha o sistema padrão ao checkpoint e adiciona cálculo e verificação de arquivos ao agente.
 
 **Zero quantização lossy · até 3,1× mais rápido que PyTorch BF16 · até 43% menor em disco e VRAM · restauração SHA-256 byte a byte dos checkpoints originais:**
 
@@ -116,10 +116,10 @@ O executável Studio inclui o motor Rust/CUDA, a interface web e o banco SQLite 
 
 ### Linux x86_64
 
-Após a publicação da versão 3.0.2, o instalador baixa o pacote da release e confere seu SHA-256.
+Após a publicação da versão 3.0.3, o instalador baixa o pacote da release e confere seu SHA-256.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.2/scripts/install-release.sh | sh
+curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.3/scripts/install-release.sh | sh
 tensx --version
 ```
 
@@ -213,7 +213,7 @@ Para configurar o serviço por usuário, consulte [Headless e Studio](docs/HEADL
 Requisitos: Rust (`cargo`), driver NVIDIA CUDA e bibliotecas `libnvrtc.so.12` / `libcublas.so.12` (detectadas automaticamente em `.venv-cuda` ou no sistema).
 
 ```bash
-git clone --branch v3.0.2 https://github.com/build-source/tensx.git
+git clone --branch v3.0.3 https://github.com/build-source/tensx.git
 cd tensx
 cd engine && cargo build --release && cd ..
 

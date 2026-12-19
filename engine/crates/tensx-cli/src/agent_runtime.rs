@@ -2266,6 +2266,7 @@ fn build_agent_system_prompt(
         browser_line,
         mcp_line
     );
+    prompt.push_str("\n\nPara operações aritméticas, use `calculate` para obter e conferir o resultado antes de gravá-lo ou responder.");
 
     if goal_mode {
         prompt.push_str(

@@ -108,3 +108,20 @@ Para repetir a suíte do agente com um servidor Ministral de teste ativo, execut
 python3 scripts/validate_ministral_agent_tasks.py --url "$TEST_URL" \
   --model "$MODEL" --binary "$TENSX" --repeats 2 --output /tmp/agent-tasks.json
 ```
+
+## Validação 3.0.3
+
+O sistema padrão do checkpoint passou a ser renderizado em conversas sem sistema explícito. Os quatro exemplos coincidiram em texto e tokens.
+O CLI relê escritas locais por meio de hooks e auditoria. A suíte com calculadora exige uma chamada bem-sucedida antes de gravar.
+
+- [Templates](conversation-templates-3.0.3.json)
+- [Tarefas originais, 8 execuções](agent-original-3.0.3.json)
+- [Tarefas com calculadora, 12 execuções](agent-calculator-3.0.3.json)
+
+Para repetir as tarefas originais com oito passos máximos e a rodada com calculadora, use
+```bash
+python3 scripts/validate_ministral_agent_tasks.py --url "$TEST_URL" --model "$MODEL" --binary "$TENSX" --repeats 2 --max-steps 8 --output /tmp/original.json
+python3 scripts/validate_ministral_agent_tasks.py --url "$TEST_URL" --model "$MODEL" --binary "$TENSX" --repeats 3 --with-calculator --output /tmp/calculator.json
+```
+
+A releitura automática conta como uma chamada real a `read_file` no registro de hooks. Os testes de tarefas usam o CLI, e a diferença numérica BF16 documentada anteriormente permanece aberta.

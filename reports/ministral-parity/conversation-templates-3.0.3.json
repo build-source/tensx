@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "request-001",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 552,
+      "official_tokens": 552,
+      "first_different_token": null
+    },
+    {
+      "name": "request-002",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 554,
+      "official_tokens": 554,
+      "first_different_token": null
+    },
+    {
+      "name": "request-003",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 32,
+      "official_tokens": 32,
+      "first_different_token": null
+    },
+    {
+      "name": "request-004",
+      "text_identical": true,
+      "tokens_identical": true,
+      "native_tokens": 102,
+      "official_tokens": 102,
+      "first_different_token": null
+    }
+  ]
+}

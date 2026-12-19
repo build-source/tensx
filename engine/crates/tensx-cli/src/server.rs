@@ -1187,6 +1187,33 @@ fn format_chat_prompt(
     (prompt, started_inside_think)
 }
 
+fn apply_ministral_system(
+    prompt: &mut String,
+    messages: &[ChatMessage],
+    reasoning: Option<&str>,
+    default: Option<&tensx_model::ministral::DefaultSystemTemplate>,
+) {
+    const SYSTEM: &str = "<s>[SYSTEM_PROMPT]";
+    if let Some(system) = reasoning {
+        if prompt.starts_with(SYSTEM) {
+            prompt.insert_str(SYSTEM.len(), &format!("{system}\n\n"));
+        } else {
+            prompt.insert_str("<s>".len(), &format!("[SYSTEM_PROMPT]{system}[/SYSTEM_PROMPT]"));
+        }
+    } else if let Some(template) = default {
+        if messages.first().is_some_and(|m| m.role != "system" && m.role != "developer") {
+            let today = chrono::Local::now().date_naive();
+            let yesterday = today.pred_opt().unwrap_or(today);
+            let system = template.render(&today.to_string(), &yesterday.to_string());
+            if prompt.starts_with(SYSTEM) {
+                prompt.insert_str(SYSTEM.len(), &format!("{system}\n\n"));
+            } else {
+                prompt.insert_str("<s>".len(), &format!("[SYSTEM_PROMPT]{system}[/SYSTEM_PROMPT]"));
+            }
+        }
+    }
+}
+
 fn format_validated_chat_prompt(
     model: &AnyTensxModel,
     messages: &[ChatMessage],
@@ -1213,14 +1240,7 @@ fn format_validated_chat_prompt(
         thinking,
         json_mode,
     );
-    if let Some(system) = model.mistral_reasoning_system() {
-        const SYSTEM: &str = "<s>[SYSTEM_PROMPT]";
-        if prompt.starts_with(SYSTEM) {
-            prompt.insert_str(SYSTEM.len(), &format!("{system}\n\n"));
-        } else {
-            prompt.insert_str("<s>".len(), &format!("[SYSTEM_PROMPT]{system}[/SYSTEM_PROMPT]"));
-        }
-    }
+    apply_ministral_system(&mut prompt, messages, model.mistral_reasoning_system(), model.mistral_default_system());
     Ok((prompt, started_think))
 }
 
@@ -3391,7 +3411,8 @@ fn run_compaction_inference_blocking(
     model
         .bind_current_thread()
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let (prompt, started_think) = format_chat_prompt(model.family(), messages, None, false, false);
+    let (mut prompt, started_think) = format_chat_prompt(model.family(), messages, None, false, false);
+    apply_ministral_system(&mut prompt, messages, model.mistral_reasoning_system(), model.mistral_default_system());
     let (prompt_ids, vis_embeds, img_grids) = encode_prompt_and_images(model, &prompt, &[])
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     check_context_limit(prompt_ids.len(), model.max_seq())?;
@@ -6869,7 +6890,12 @@ mod tests {
         let value: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         let messages: Vec<ChatMessage> = serde_json::from_value(value["messages"].clone()).unwrap();
         let tools = value["tools"].as_array().map(Vec::as_slice);
-        let (prompt, _) = format_chat_prompt("mistral3", &messages, tools, false, false);
+        let (mut prompt, _) = format_chat_prompt("mistral3", &messages, tools, false, false);
+        if let Ok(path) = std::env::var("TENSX_PARITY_TEMPLATE") {
+            let template = std::fs::read(path).unwrap();
+            let default = tensx_model::ministral::DefaultSystemTemplate::parse(&template);
+            apply_ministral_system(&mut prompt, &messages, None, default.as_ref());
+        }
         println!("PARITY_PROMPT={}", json!(prompt));
     }
 

@@ -53,7 +53,7 @@ def suite():
     ]
 
 
-def fixture_suite(directory, renderer, limit):
+def fixture_suite(directory, renderer, limit, template=None):
     paths = sorted(directory.glob("request-*.json"))[:limit]
     if not paths:
         raise ValueError("Nenhuma fixture request-*.json encontrada")
@@ -61,6 +61,8 @@ def fixture_suite(directory, renderer, limit):
     for path in paths:
         payload = json.loads(path.read_text())
         env = {**os.environ, "TENSX_PARITY_FIXTURE": str(path.resolve())}
+        if template is not None:
+            env["TENSX_PARITY_TEMPLATE"] = str(template.resolve())
         run = subprocess.run([str(renderer.resolve()), "--exact",
                               "server::tests::render_ministral_parity_fixture", "--ignored", "--nocapture"],
                              env=env, capture_output=True, text=True, check=True)
@@ -265,7 +267,7 @@ def check_templates(args):
     official.chat_template = (args.source / "chat_template.jinja").read_text()
     raw = Tokenizer.from_file(str(args.source / "tokenizer.json"))
     results = []
-    for name, native, fixture in fixture_suite(args.fixture_dir, args.renderer, args.max_fixtures):
+    for name, native, fixture in fixture_suite(args.fixture_dir, args.renderer, args.max_fixtures, args.source / "chat_template.jinja"):
         reference = official.apply_chat_template(
             fixture["messages"], tools=fixture.get("tools"), tokenize=False,
             add_generation_prompt=True,

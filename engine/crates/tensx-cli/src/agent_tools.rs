@@ -204,7 +204,8 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, workspace_root: &Path) 
                 ToolRisk::ExternalOrDangerous
             }
         }
-        "memory_search"
+        "calculate"
+        | "memory_search"
         | "sequential_thinking"
         | "mcp_discover"
         | "update_steps"
@@ -271,6 +272,18 @@ pub fn needs_approval(
 /// (e opcionalmente das ferramentas de navegador CDP).
 pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
     let mut schemas = vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "calculate",
+                "description": "Calcula uma expressão aritmética com números, +, -, *, / e parênteses. Use para conferir cálculos.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"expression": {"type": "string", "description": "Expressão, por exemplo 91 - 38."}},
+                    "required": ["expression"]
+                }
+            }
+        }),
         json!({
             "type": "function",
             "function": {
@@ -1007,6 +1020,71 @@ fn execute_builtin_tool(
     execute_builtin_tool_with_context(tool_name, args, workspace_root, ctx)
 }
 
+fn calculate_expression(args: &Value) -> Result<ToolExecResult> {
+    let expression = required_str(args, "expression")?;
+    anyhow::ensure!(expression.len() <= 256, "Expressão muito longa");
+    struct Parser<'a> { bytes: &'a [u8], pos: usize }
+    impl Parser<'_> {
+        fn peek(&mut self) -> Option<u8> {
+            while self.bytes.get(self.pos).is_some_and(u8::is_ascii_whitespace) { self.pos += 1; }
+            self.bytes.get(self.pos).copied()
+        }
+        fn expression(&mut self, depth: usize) -> Result<f64> {
+            let mut value = self.term(depth)?;
+            while let Some(op @ (b'+' | b'-')) = self.peek() {
+                self.pos += 1;
+                let rhs = self.term(depth)?;
+                value = if op == b'+' { value + rhs } else { value - rhs };
+            }
+            Ok(value)
+        }
+        fn term(&mut self, depth: usize) -> Result<f64> {
+            let mut value = self.factor(depth)?;
+            while let Some(op @ (b'*' | b'/')) = self.peek() {
+                self.pos += 1;
+                let rhs = self.factor(depth)?;
+                anyhow::ensure!(op != b'/' || rhs != 0.0, "Divisão por zero");
+                value = if op == b'*' { value * rhs } else { value / rhs };
+            }
+            Ok(value)
+        }
+        fn factor(&mut self, depth: usize) -> Result<f64> {
+            anyhow::ensure!(depth <= 16, "Expressão aninhada demais");
+            match self.peek() {
+                Some(op @ (b'+' | b'-')) => {
+                    self.pos += 1;
+                    let value = self.factor(depth + 1)?;
+                    Ok(if op == b'-' { -value } else { value })
+                }
+                Some(b'(') => {
+                    self.pos += 1;
+                    let value = self.expression(depth + 1)?;
+                    anyhow::ensure!(self.peek() == Some(b')'), "Parêntese não fechado");
+                    self.pos += 1;
+                    Ok(value)
+                }
+                _ => {
+                    let start = self.pos;
+                    while self.bytes.get(self.pos).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
+                        self.pos += 1;
+                    }
+                    let number = std::str::from_utf8(&self.bytes[start..self.pos])?;
+                    Ok(number.parse::<f64>()?)
+                }
+            }
+        }
+    }
+    let mut parser = Parser { bytes: expression.as_bytes(), pos: 0 };
+    let result = parser.expression(0)?;
+    anyhow::ensure!(parser.peek().is_none() && result.is_finite(), "Expressão inválida ou resultado fora do intervalo");
+    let number = if result.fract() == 0.0 && result.abs() <= 9_007_199_254_740_991.0 {
+        json!(result as i64)
+    } else {
+        json!(result)
+    };
+    Ok(ToolExecResult::success(json!({ "result": number }).to_string()))
+}
+
 fn execute_builtin_tool_with_context(
     tool_name: &str,
     args: &Value,
@@ -1014,6 +1092,7 @@ fn execute_builtin_tool_with_context(
     ctx: &AgentToolContext,
 ) -> Option<ToolExecResult> {
     let result = match tool_name {
+        "calculate" => calculate_expression(args),
         "read_file" => tool_read_file(args, workspace_root),
         "write_file" => tool_write_file(args, workspace_root),
         "edit_file" => tool_edit_file(args, workspace_root),
@@ -4611,6 +4690,18 @@ fn format_bytes(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calculates_with_precedence_and_rejects_invalid_input() {
+        for (expression, expected) in [("91 - 38", 53.0), ("2 + 3 * 4", 14.0), ("-(2 + 3) / 2", -2.5)] {
+            let result = calculate_expression(&json!({"expression": expression})).unwrap();
+            let output: Value = serde_json::from_str(&result.output).unwrap();
+            assert_eq!(output["result"].as_f64(), Some(expected));
+        }
+        for expression in ["1/0", "1 +", "system(1)", "(2", "1..2"] {
+            assert!(calculate_expression(&json!({"expression": expression})).is_err());
+        }
+    }
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_workspace(label: &str) -> PathBuf {
@@ -4827,11 +4918,11 @@ mod tests {
         );
         assert!(!shot_res.output.contains("iVBORw0KGgo"));
 
-        // 8. Schemas nativos e com browser (10 anteriores + 8 novos Antigravity-parity = 18)
+        // 8. Schemas nativos e com browser.
         let base_schemas = builtin_tool_schemas(false);
-        assert_eq!(base_schemas.len(), 18);
+        assert!(base_schemas.iter().any(|s| s["function"]["name"] == "calculate"));
         let full_schemas = builtin_tool_schemas(true);
-        assert!(full_schemas.len() > 18);
+        assert!(full_schemas.len() > base_schemas.len());
 
         // 9. Limpeza HTML para web_fetch nativo em Rust
         let clean_html = strip_html_to_text("<html><head><style>body{color:red}</style></head><body><h1>TensX</h1><script>alert(1)</script><p>Rápido &amp; nativo</p></body></html>");
