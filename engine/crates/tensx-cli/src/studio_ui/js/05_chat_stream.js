@@ -206,6 +206,7 @@
       let dynamicRecallBlock = '';
       let webContextBlock = '';
       const qText = (lastUserMsg && lastUserMsg.content) ? lastUserMsg.content : '';
+      const regionForTurn = await window.tensxPrepareRegion?.(qText);
       const hasLocalAttachFlag = typeof turnOpts.hasLocalAttachments === 'boolean'
         ? turnOpts.hasLocalAttachments
         : !!(lastUserMsg && ((lastUserMsg.images && lastUserMsg.images.length > 0) || (Array.isArray(lastUserMsg.attachments) && lastUserMsg.attachments.length > 0)));
@@ -269,7 +270,7 @@
             headers: { 'Content-Type': 'application/json' },
             signal: runAbort.signal,
             body: JSON.stringify({
-              query: qText.slice(0, 400),
+              query: (window.tensxRegionWebQuery?.(qText, regionForTurn) || qText).slice(0, 500),
               limit: 5,
               fetch_top: true,
             }),
@@ -357,7 +358,8 @@
             messages: apiMessages,
             stream: true,
             think: requestThink ?? turnPlan?.thinking ?? undefined,
-            tensx_context: { timezone_offset_minutes: -new Date().getTimezoneOffset() },
+            tensx_context: { timezone_offset_minutes: -new Date().getTimezoneOffset(),
+              region: regionForTurn },
             options: opts
           })
         });

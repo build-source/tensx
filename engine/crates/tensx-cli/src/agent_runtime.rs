@@ -1,6 +1,7 @@
 //! Runtime assíncrono do Modo Agente e Gerenciador Visual de servidores MCP
 //! (`~/.config/tensx/mcp.json`) para o servidor HTTP do TensX Studio (`server.rs`).
 
+use crate::harness::RegionContext;
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -1425,6 +1426,8 @@ pub struct StartAgentRunReq {
     pub grill_mode: bool,
     #[serde(default)]
     pub client_datetime: Option<String>,
+    #[serde(default)]
+    pub client_region: Option<RegionContext>,
     #[serde(default)]
     pub active_skills: Vec<String>,
     /// Sugestões de prioridade. As permissões continuam sendo verificadas pelo runtime.
@@ -3528,6 +3531,10 @@ async fn run_agent_loop(
         messages.push(item.clone());
     }
 
+    let region_prefix = if crate::harness::needs_region(&req.prompt) {
+        req.client_region.as_ref().and_then(|r| r.line().ok().flatten()).unwrap_or_default()
+    } else { String::new() };
+    let recalled_prefix = [recalled_prefix, region_prefix].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let user_content = if recalled_prefix.is_empty() {
         req.prompt.clone()
     } else {

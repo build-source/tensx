@@ -241,3 +241,11 @@ gh release create v2.6.0 dist/releases/2.6.0/*.tar.gz dist/releases/2.6.0/*.sha2
 ```
 
 Inclua os ZIPs e hashes gerados no Windows quando estiverem validados. A tag deve apontar para o commit que gerou os pacotes.
+
+## Sessões móveis e localização regional
+
+Em **Controle Remoto Mobile**, escolha a duração da próxima sessão antes de gerar o link. Há opções de 24 horas, 7 dias, 30 dias, período personalizado de 1 a 8760 horas e **Nunca expirar**. A configuração é persistida. Sessões existentes mantêm seu prazo original e podem ser desconectadas no computador.
+
+O link de pareamento continua sendo de uso único e válido por 10 minutos. Depois do primeiro pareamento, abra o endereço do Studio no mesmo navegador e domínio. Um link já utilizado também reabre uma sessão válida. Navegação privada, limpeza de cookies ou outro navegador exigem novo pareamento. Sessões sem prazo continuam revogáveis e dependem da retenção do cookie pelo navegador.
+
+O botão **Região** no compositor permite informar uma cidade ou autorizar a localização do dispositivo. A escolha é lembrada neste navegador. O GPS exige HTTPS ou localhost, é consultado automaticamente em perguntas regionais quando a permissão está concedida e é arredondado para duas casas decimais. As coordenadas ficam apenas na memória da aba por até 15 minutos. Se o navegador não permitir consultar a permissão, ele poderá solicitá-la novamente conforme suas próprias regras. A região é enviada ao TensX em perguntas reconhecidas como regionais. A opção separada de incluir a região nas pesquisas web autoriza seu envio ao provedor de busca. Sem essa opção, a busca automática do chat não acrescenta a região à consulta. A localização pode ser desativada a qualquer momento.

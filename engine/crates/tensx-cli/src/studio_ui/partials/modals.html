@@ -4,6 +4,25 @@
     <span id="studio-toast-text"></span>
   </div>
 
+  <dialog id="region-dialog" class="rounded-2xl bg-surface-container text-on-surface border border-outline-variant p-5 w-[min(92vw,420px)] shadow-2xl">
+    <div class="flex flex-col gap-3">
+      <h2 class="text-[16px] font-semibold">Localização regional</h2>
+      <p class="text-[12px] text-on-surface-variant">Opcional. Sua escolha será lembrada neste navegador. O GPS é atualizado em perguntas locais, com precisão aproximada de 1 km.</p>
+      <button type="button" id="region-gps" class="px-3 py-2 rounded-lg bg-primary/20 text-primary font-semibold text-[12px]">Usar localização do dispositivo</button>
+      <label for="region-city" class="text-[12px]">Ou informe a cidade</label>
+      <div class="flex gap-2">
+        <input id="region-city" maxlength="100" placeholder="Ex.: Curitiba, PR" class="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low px-2 py-2 text-[12px]">
+        <button type="button" id="region-save-city" class="rounded-lg border border-outline-variant px-3 text-[12px]">Salvar</button>
+      </div>
+      <label class="flex items-start gap-2 text-[12px] text-on-surface-variant"><input id="region-web" type="checkbox"> Incluir a região em pesquisas na web. Isso envia a cidade ou coordenadas aproximadas ao provedor de busca.</label>
+      <p id="region-status" role="status" class="text-[12px] text-on-surface-variant"></p>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="region-clear" class="rounded-lg border border-outline-variant px-3 py-2 text-[12px]">Desativar</button>
+        <button type="button" id="region-close" class="rounded-lg bg-primary/20 px-3 py-2 text-primary text-[12px]">Fechar</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Controle Remoto pelo Celular Modal (QR Code + LAN/Tailscale/Tunnel) -->
   <div id="remote-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="w-full max-w-lg rounded-2xl bg-surface-container border border-outline-variant/80 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]" onclick="event.stopPropagation()">
@@ -31,6 +50,19 @@
         </div>
 
         <div id="remote-active-body" class="hidden flex flex-col gap-3">
+          <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col gap-2">
+            <label for="remote-session-duration" class="text-[13px] font-semibold text-on-surface">Duração da sessão do celular</label>
+            <div class="flex flex-wrap gap-2 items-center">
+              <select id="remote-session-duration" class="min-w-0 flex-1 px-2 py-2 rounded-lg bg-surface-container border border-outline-variant text-on-surface text-[12px]">
+                <option value="24">24 horas</option><option value="168">7 dias</option>
+                <option value="720">30 dias</option><option value="custom">Período personalizado</option>
+                <option value="0">Nunca expirar</option>
+              </select>
+              <input id="remote-session-hours" type="number" min="1" max="8760" step="1" value="24" aria-label="Duração em horas" class="hidden w-24 px-2 py-2 rounded-lg bg-surface-container border border-outline-variant text-on-surface text-[12px]">
+              <button type="button" id="remote-regen-btn" class="px-3 py-2 rounded-lg bg-primary/20 border border-primary/40 text-primary text-[12px] font-semibold">Gerar novo link</button>
+            </div>
+            <p class="text-[11px] text-on-surface-variant">A duração vale para o próximo celular pareado. O link é de uso único e expira em 10 minutos. Sessões sem prazo podem ser revogadas aqui.</p>
+          </div>
           <div class="flex flex-col sm:flex-row items-center gap-4 p-4 rounded-xl bg-surface-container-lowest border border-outline-variant/60">
             <div id="remote-qr-box" class="w-44 h-44 rounded-xl bg-white p-2 shrink-0 flex items-center justify-center shadow-lg"></div>
             <div class="flex-1 min-w-0 flex flex-col gap-2 w-full">
@@ -59,7 +91,7 @@
             <div class="flex items-center gap-2">
               <span id="remote-fixed-badge" class="hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-tertiary/15 border border-tertiary/40 text-tertiary text-[11.5px] font-semibold"><span class="w-1.5 h-1.5 rounded-full bg-tertiary"></span>Domínio Fixo Ativo</span>
               <button type="button" id="remote-tunnel-btn" class="px-3 py-1.5 rounded-lg bg-secondary/15 hover:bg-secondary/25 border border-secondary/40 text-secondary text-[11.5px] font-semibold">Iniciar Túnel HTTPS</button>
-              <button type="button" id="remote-regen-btn" class="px-2.5 py-1.5 rounded-lg bg-surface-container hover:bg-error/15 border border-outline-variant/60 text-on-surface-variant hover:text-error text-[11.5px]" title="Gerar um novo QR Code temporário">Novo QR Code</button>
+
             </div>
           </div>
         </div>

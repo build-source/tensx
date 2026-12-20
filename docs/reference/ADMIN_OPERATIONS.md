@@ -11,7 +11,7 @@ Use `tensx admin describe NOME` para consultar a versão instalada.
 | `agent_audit` | GET | `/api/studio/agent/audit` | `query.limit` |
 | `agent_events` | GET | `/api/studio/agent/events/:id` | `path.id` · `query.after` |
 | `agent_info` | GET | `/api/studio/agent/info` | — |
-| `agent_run` | POST | `/api/studio/agent/run` | `body.prompt, model, approval_mode, cwd, enable_browser, enable_mcp, enable_thinking, max_steps, session_id, conv_id, history, goal_mode, verification_command, grill_mode, client_datetime, active_skills, routing_tool_groups` |
+| `agent_run` | POST | `/api/studio/agent/run` | `body.prompt, model, approval_mode, cwd, enable_browser, enable_mcp, enable_thinking, max_steps, session_id, conv_id, history, goal_mode, verification_command, grill_mode, client_datetime, client_region, active_skills, routing_tool_groups` |
 | `agent_stop` | POST | `/api/studio/agent/stop/:id` | `path.id` |
 | `auth_login` | POST | `/api/studio/auth/login` | `body.key` |
 | `auth_logout` | POST | `/api/studio/auth/logout` | — |
@@ -95,7 +95,7 @@ Use `tensx admin describe NOME` para consultar a versão instalada.
 | `pty_list` | GET | `/api/studio/pty/list` | — |
 | `remote_disable` | POST | `/api/studio/remote/disable` | — |
 | `remote_enable` | POST | `/api/studio/remote/enable` | `body.port` |
-| `remote_regenerate` | POST | `/api/studio/remote/regenerate` | — |
+| `remote_regenerate` | POST | `/api/studio/remote/regenerate` | `body.session_duration_hours` |
 | `remote_revoke` | DELETE | `/api/studio/remote/sessions/:id` | `path.id` |
 | `remote_status` | GET | `/api/studio/remote/status` | — |
 | `remote_tunnel_start` | POST | `/api/studio/remote/tunnel/start` | — |

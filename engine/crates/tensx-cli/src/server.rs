@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.8-chat-stream';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.9-chat-stream';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -2956,6 +2956,11 @@ async fn studio_agent_run(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         )
             .into_response();
     }
+    if let Some(region) = req.client_region.as_ref() {
+        if let Err(error) = region.line() {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":error.to_string()}))).into_response();
+        }
+    }
     // Uma execução de agente mantém o mesmo modelo em todos os passos. O tamanho
     // crescente das respostas de ferramentas não deve disparar trocas de modelo.
     let mut req = req;
@@ -4597,8 +4602,24 @@ async fn studio_remote_disable(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn studio_remote_regenerate(State(state): State<Arc<AppState>>) -> Response {
-    match state.remote.regenerate_token() {
+#[derive(Deserialize, Default)]
+struct RemoteRegenerateReq {
+    session_duration_hours: Option<u32>,
+}
+
+async fn studio_remote_regenerate(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let req: RemoteRegenerateReq = if body.is_empty() {
+        RemoteRegenerateReq::default()
+    } else {
+        match parse_json_lenient(&body) {
+            Ok(req) => req,
+            Err(response) => return response,
+        }
+    };
+    if req.session_duration_hours.is_some_and(|h| h > 8760) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"Duração inválida. Use até 8760 horas ou 0 para nunca expirar."}))).into_response();
+    }
+    match state.remote.regenerate_token(req.session_duration_hours) {
         Ok(st) => Json(st).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
