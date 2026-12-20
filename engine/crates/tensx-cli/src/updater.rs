@@ -188,6 +188,97 @@ struct GhAsset {
     browser_download_url: String,
 }
 
+fn parse_checksum(text: &str) -> Result<String> {
+    let value = text.split_whitespace().next().unwrap_or("");
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("SHA-256 ausente ou inválido na release");
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+// GitHub's unauthenticated API has a shared per-IP rate limit. The public
+// latest-release redirect can still identify the stable tag without that API.
+// Accept only a release under our own repository and a plain stable version.
+fn tag_from_latest_redirect(location: &str, release_base: &str) -> Result<String> {
+    let base = reqwest::Url::parse(release_base)?;
+    let url = base.join(location)?;
+    let prefix = format!("{}/tag/", base.path().trim_end_matches('/'));
+    let tag = url.path().strip_prefix(&prefix)
+        .ok_or_else(|| anyhow!("Redirecionamento de release inesperado"))?;
+    let parts: Vec<_> = tag.strip_prefix('v').unwrap_or("").split('.').collect();
+    if url.origin() != base.origin() || url.query().is_some() || url.fragment().is_some()
+        || parts.len() != 3
+        || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u64>().is_err())
+    {
+        bail!("Redirecionamento de release inesperado");
+    }
+    Ok(tag.to_string())
+}
+
+async fn release_via_redirect(
+    client: &reqwest::Client,
+    latest_url: &str,
+    release_base: &str,
+    asset: &str,
+    sha: &str,
+) -> Result<GhRelease> {
+    // The client must not follow redirects for these HEAD requests.
+    let response = client.head(latest_url).send().await?;
+    if !response.status().is_redirection() {
+        bail!("GitHub retornou HTTP {} ao consultar a página de releases", response.status());
+    }
+    let location = response.headers().get(reqwest::header::LOCATION)
+        .ok_or_else(|| anyhow!("GitHub não informou a release mais recente"))?.to_str()?;
+    let tag = tag_from_latest_redirect(location, release_base)?;
+    let base = release_base.trim_end_matches('/');
+    let asset_url = format!("{base}/download/{tag}/{asset}");
+    let sha_url = format!("{base}/download/{tag}/{sha}");
+    // Only offer an automatic update when both the archive and its checksum
+    // exist. GitHub redirects existing download URLs to its asset storage.
+    let (asset_response, sha_response) = tokio::join!(
+        client.head(&asset_url).send(),
+        client.head(&sha_url).send()
+    );
+    let exists = |r: reqwest::Result<reqwest::Response>| {
+        r.is_ok_and(|r| r.status().is_success() || r.status() == reqwest::StatusCode::FOUND
+            || r.status() == reqwest::StatusCode::TEMPORARY_REDIRECT)
+    };
+    let mut assets = Vec::new();
+    if exists(asset_response) && exists(sha_response) {
+        assets.push(GhAsset { name: asset.to_string(), browser_download_url: asset_url });
+        assets.push(GhAsset { name: sha.to_string(), browser_download_url: sha_url });
+    }
+    Ok(GhRelease {
+        html_url: format!("{base}/tag/{tag}"),
+        tag_name: tag,
+        body: String::new(),
+        published_at: String::new(),
+        assets,
+    })
+}
+
+async fn fetch_release(
+    client: &reqwest::Client,
+    api_url: &str,
+    release_base: &str,
+    asset: &str,
+    sha: &str,
+) -> Result<GhRelease> {
+    let response = client.get(api_url).send().await?;
+    if matches!(response.status(), reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS) {
+        let no_redirect = reqwest::Client::builder()
+            .user_agent(format!("tensx-studio/{}", CURRENT_VERSION))
+            .timeout(Duration::from_secs(6))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        return release_via_redirect(&no_redirect, &format!("{}/latest", release_base.trim_end_matches('/')),
+            release_base, asset, sha).await
+            .context("Limite da API do GitHub e consulta alternativa indisponível");
+    }
+    let response = response.error_for_status()?;
+    response.json::<GhRelease>().await.context("Resposta inválida do GitHub")
+}
+
 async fn fetch_latest_release() -> UpdateCheckInfo {
     let (exe_path, can_self_update, install_kind) = detect_install_writability();
     #[cfg(windows)]
@@ -233,16 +324,10 @@ async fn fetch_latest_release() -> UpdateCheckInfo {
     };
 
     let url = format!("https://api.github.com/repos/{}/releases/latest", GITHUB_REPO);
-    let resp = match client.get(&url).send().await {
+    let release_base = format!("https://github.com/{}/releases", GITHUB_REPO);
+    let rel = match fetch_release(&client, &url, &release_base, want_asset, want_sha).await {
         Ok(r) => r,
-        Err(e) => return fallback(format!("Falha ao consultar GitHub: {}", e)),
-    };
-    if !resp.status().is_success() {
-        return fallback(format!("GitHub retornou HTTP {}", resp.status()));
-    }
-    let rel: GhRelease = match resp.json().await {
-        Ok(r) => r,
-        Err(e) => return fallback(format!("Resposta inválida do GitHub: {}", e)),
+        Err(e) => return fallback(format!("Falha ao consultar GitHub: {e:#}")),
     };
 
     let latest_ver = rel.tag_name.trim_start_matches('v').to_string();
@@ -268,6 +353,7 @@ async fn fetch_latest_release() -> UpdateCheckInfo {
         .map(|a| a.browser_download_url.clone());
 
     let update_available = is_newer_version(CURRENT_VERSION, &latest_ver);
+    let can_self_update = can_self_update && asset_url.is_some() && sha256_url.is_some();
 
     UpdateCheckInfo {
         current_version: CURRENT_VERSION.to_string(),
@@ -299,6 +385,16 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
         .asset_url
         .clone()
         .ok_or_else(|| anyhow!("Asset {} não encontrado na Release {}", info.asset_name, info.latest_tag))?;
+    let sha_url = info.sha256_url.as_deref()
+        .ok_or_else(|| anyhow!("A release não fornece SHA-256 para esta plataforma"))?;
+    let client = reqwest::Client::builder()
+        .user_agent(format!("tensx-studio/{}", CURRENT_VERSION))
+        .build()?;
+    let checksum = client.get(sha_url).send().await
+        .context("Falha ao baixar SHA-256")?
+        .error_for_status().context("GitHub recusou o download do SHA-256")?
+        .text().await?;
+    let expected_sha = parse_checksum(&checksum)?;
 
     mgr.set_job(|st| {
         st.state = "downloading".to_string();
@@ -308,10 +404,6 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
         st.message = format!("Baixando {} (v{})...", info.asset_name, info.latest_version);
         st.error = None;
     });
-
-    let client = reqwest::Client::builder()
-        .user_agent(format!("tensx-studio/{}", CURRENT_VERSION))
-        .build()?;
 
     let tmp_dir = std::env::temp_dir().join(format!("tensx-self-update-{}", std::process::id()));
     let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
@@ -348,30 +440,14 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
 
     let actual_sha = hex::encode(hasher.finalize());
 
-    // 2. Validação SHA-256 obrigatória quando disponível na Release
-    if let Some(sha_url) = &info.sha256_url {
-        mgr.set_job(|st| {
-            st.state = "verifying".to_string();
-            st.message = "Verificando integridade SHA-256...".to_string();
-        });
-        let sha_resp = client.get(sha_url).send().await?;
-        if sha_resp.status().is_success() {
-            let txt = sha_resp.text().await?;
-            let expected = txt
-                .split_whitespace()
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_lowercase();
-            if !expected.is_empty() && expected != actual_sha {
-                let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
-                bail!(
-                    "Falha de verificação SHA-256! Esperado {}, obtido {}",
-                    expected,
-                    actual_sha
-                );
-            }
-        }
+    // 2. Never install an archive without a valid, matching checksum.
+    mgr.set_job(|st| {
+        st.state = "verifying".to_string();
+        st.message = "Verificando integridade SHA-256...".to_string();
+    });
+    if expected_sha != actual_sha {
+        let _ = tokio::fs::remove_dir_all(&tmp_dir).await;
+        bail!("Falha de verificação SHA-256! Esperado {}, obtido {}", expected_sha, actual_sha);
     }
 
     // 3. Extração e substituição atômica do executável
@@ -528,6 +604,61 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validates_redirect_and_checksum() {
+        let base = "https://github.com/build-source/tensx/releases";
+        assert_eq!(tag_from_latest_redirect(
+            "https://github.com/build-source/tensx/releases/tag/v3.0.5", base
+        ).unwrap(), "v3.0.5");
+        for bad in [
+            "https://evil.example/build-source/tensx/releases/tag/v3.0.5",
+            "https://github.com/other/tensx/releases/tag/v3.0.5",
+            "https://github.com/build-source/tensx/releases/tag/v3.0.5-rc.1",
+            "https://github.com/build-source/tensx/releases/tag/v3.0.5?x=1",
+            "https://github.com/build-source/tensx/releases/tag/v3.0.5%2Fother",
+        ] {
+            assert!(tag_from_latest_redirect(bad, base).is_err(), "{bad}");
+        }
+        assert_eq!(parse_checksum(&format!("{}  archive.tar.gz", "A".repeat(64))).unwrap(), "a".repeat(64));
+        assert!(parse_checksum("").is_err());
+        assert!(parse_checksum(&"z".repeat(64)).is_err());
+    }
+
+    #[tokio::test]
+    async fn rate_limited_api_uses_public_release_and_requires_both_assets() {
+        use axum::{http::{header::LOCATION, StatusCode}, response::IntoResponse, routing::get, Router};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let location = format!("{origin}/releases/tag/v3.0.5");
+        let app = Router::new()
+            .route("/api", get(|| async { StatusCode::FORBIDDEN }))
+            .route("/releases/latest", get(move || {
+                let location = location.clone();
+                async move { (StatusCode::FOUND, [(LOCATION, location)]).into_response() }
+            }))
+            .route("/releases/download/v3.0.5/archive", get(|| async { StatusCode::FOUND }))
+            .route("/releases/download/v3.0.5/checksum", get(|| async { StatusCode::FOUND }));
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+        let base = format!("{origin}/releases");
+        let release = fetch_release(&client, &format!("{origin}/api"), &base, "archive", "checksum").await.unwrap();
+        assert_eq!(release.tag_name, "v3.0.5");
+        assert_eq!(release.assets.len(), 2);
+        let missing = fetch_release(&client, &format!("{origin}/api"), &base, "archive", "missing").await.unwrap();
+        assert!(missing.assets.is_empty());
+        task.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "consulta a release pública do GitHub"]
+    async fn live_release_check() {
+        let info = fetch_latest_release().await;
+        assert!(info.check_error.is_none(), "{:?}", info.check_error);
+        assert!(info.latest_tag.starts_with('v'));
+        assert!(info.asset_url.is_some(), "pacote da plataforma ausente");
+        assert!(info.sha256_url.is_some(), "SHA-256 da plataforma ausente");
+    }
 
     #[test]
     fn test_semver_comparison() {

@@ -50,7 +50,12 @@
         updStatusBanner.className = 'p-3 rounded-xl bg-secondary/10 border border-secondary/40 text-[13px] text-on-surface leading-relaxed';
         updStatusBanner.innerHTML = `Nova versão <span class="font-mono font-semibold text-secondary">v${escHtml(info.latest_version)}</span> disponível nas GitHub Releases (você está na <span class="font-mono">v${escHtml(info.current_version)}</span>).`;
 
-        if (info.can_self_update && info.asset_url) {
+        if (!info.asset_url || !info.sha256_url) {
+          applyUpdateBtn.classList.add('hidden');
+          applyUpdateBtn.classList.remove('flex');
+          updDebBox.classList.add('hidden');
+          updStatusBanner.append(document.createTextNode(' O pacote verificado para esta plataforma não está disponível agora. Consulte a release para instalar manualmente.'));
+        } else if (info.can_self_update) {
           applyUpdateBtn.classList.remove('hidden');
           applyUpdateBtn.classList.add('flex');
           applyUpdateBtn.disabled = false;

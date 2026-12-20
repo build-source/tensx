@@ -1,8 +1,8 @@
 ﻿# Instalador 1-linha do TensX para Windows x86_64 (baixa a última Release oficial do GitHub)
 # Uso padrão (PowerShell):
-#   irm https://raw.githubusercontent.com/build-source/tensx/v3.0.5/scripts/install-release.ps1 | iex
+#   irm https://raw.githubusercontent.com/build-source/tensx/v3.0.6/scripts/install-release.ps1 | iex
 # Instalar + iniciar automaticamente junto com o Windows:
-#   $env:TENSX_AUTOSTART=1; irm https://raw.githubusercontent.com/build-source/tensx/v3.0.5/scripts/install-release.ps1 | iex
+#   $env:TENSX_AUTOSTART=1; irm https://raw.githubusercontent.com/build-source/tensx/v3.0.6/scripts/install-release.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
