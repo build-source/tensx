@@ -711,6 +711,7 @@
         .map(m => ({ role: m.role, content: m.content || '' }));
 
       try {
+        const regionForTurn = await window.tensxPrepareRegion?.(userPrompt);
         await window.loadAllSkills(agentCwd);
         const turnPlan = typeof window.planTensxTurn === 'function'
           ? await window.planTensxTurn(conv, userPrompt, { model: selectedModel, agent: true,
@@ -737,6 +738,7 @@
             verification_command: agentOpts.verification_command || null,
             grill_mode: !!agentOpts.grill_mode,
             client_datetime: typeof formatLocalDateTimeForPrompt === 'function' ? formatLocalDateTimeForPrompt() : '',
+            client_region: regionForTurn,
             active_skills: turnSkills.map(s => s.id),
             history,
           }),

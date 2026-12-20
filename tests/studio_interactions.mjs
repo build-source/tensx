@@ -64,6 +64,49 @@ try {
     await click('#composer-skills-btn'); await visible('#skills-modal');
     await click('#close-skills-modal');
   });
+  await check('localização regional opcional', async () => {
+    await page.context().grantPermissions(['geolocation']);
+    await page.context().setGeolocation({ latitude: -25.4284, longitude: -49.2733 });
+    await click('#composer-region-btn'); await visible('#region-dialog');
+    await click('#region-gps');
+    await page.getByText('GPS automático ativo neste navegador.').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.tensxRegionForRequest('Qual o clima aqui?')),
+      { latitude: -25.43, longitude: -49.27 });
+    assert.equal(await page.evaluate(() => window.tensxRegionForRequest('Quanto é 2 + 2?')), undefined);
+    assert.equal(await page.evaluate(() => window.tensxRegionWebQuery('Qual o clima aqui?')), 'Qual o clima aqui?');
+    await page.locator('#region-web').check();
+    assert.match(await page.evaluate(() => window.tensxRegionWebQuery('Qual o clima aqui?')), /-25.43/);
+    await page.reload(); await visible('#studio-header');
+    assert.deepEqual(await page.evaluate(() => window.tensxPrepareRegion('Qual o clima aqui?')),
+      { latitude: -25.43, longitude: -49.27 });
+    assert.equal(await page.evaluate(() => window.tensxPrepareRegion('Quanto é 2 + 2?')), undefined);
+    await click('#composer-region-btn'); await visible('#region-dialog');
+    await click('#region-clear'); await click('#region-close');
+  });
+  await check('duração de pareamento configurável', async () => {
+    let submitted;
+    const status = { enabled: true, port: 11436, sessions: [], session_duration_hours: 24 };
+    await page.route('**/api/studio/remote/status', route => route.fulfill({ json: status }));
+    await page.route('**/api/studio/remote/regenerate', async route => {
+      submitted = route.request().postDataJSON();
+      await route.fulfill({ json: { ...status, session_duration_hours: submitted.session_duration_hours } });
+    });
+    await station(true); await click('#open-remote-btn'); await visible('#remote-session-duration');
+    await page.locator('#remote-session-duration').selectOption('0');
+    const firstRequest = page.waitForRequest(r => r.url().endsWith('/api/studio/remote/regenerate'));
+    await click('#remote-regen-btn');
+    assert.equal((await firstRequest).postDataJSON().session_duration_hours, 0);
+    await page.waitForFunction(() => !document.querySelector('#remote-regen-btn').disabled);
+    await page.locator('#remote-session-duration').selectOption('custom');
+    await page.locator('#remote-session-hours').fill('48');
+    const secondRequest = page.waitForRequest(r => r.url().endsWith('/api/studio/remote/regenerate'));
+    await click('#remote-regen-btn');
+    assert.equal((await secondRequest).postDataJSON().session_duration_hours, 48);
+    await page.waitForFunction(() => !document.querySelector('#remote-regen-btn').disabled);
+    await click('#close-remote-modal'); await station(false);
+    await page.unroute('**/api/studio/remote/status');
+    await page.unroute('**/api/studio/remote/regenerate');
+  });
   await check('menu e filtros de conversas', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await click('#header-more-toggle'); await visible('#header-more-items');

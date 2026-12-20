@@ -14,6 +14,9 @@
     const remoteFixedBadge = document.getElementById('remote-fixed-badge');
     const remoteTunnelDesc = document.getElementById('remote-tunnel-desc');
     const remoteRegenBtn = document.getElementById('remote-regen-btn');
+    const remoteDuration = document.getElementById('remote-session-duration');
+    const remoteHours = document.getElementById('remote-session-hours');
+    remoteDuration.addEventListener('change', () => remoteHours.classList.toggle('hidden', remoteDuration.value !== 'custom'));
     const remoteErrorBox = document.getElementById('remote-error-box');
     const remoteAdminStatus = document.getElementById('remote-admin-status');
     const remoteClientBody = document.getElementById('remote-client-body');
@@ -32,6 +35,10 @@
       remoteErrorBox.classList.toggle('hidden', !st.last_error);
       if (st.last_error) remoteErrorBox.textContent = st.last_error;
       if (st.enabled) {
+        const hours = String(st.session_duration_hours ?? 24);
+        remoteDuration.value = ['24','168','720','0'].includes(hours) ? hours : 'custom';
+        remoteHours.value = hours;
+        remoteHours.classList.toggle('hidden', remoteDuration.value !== 'custom');
         remoteQrBox.innerHTML = st.qr_svg || '<span class="text-xs text-slate-600">Gere um novo QR Code</span>';
         remotePairUrl.value = st.active_pair_url || '';
         remoteDevices.replaceChildren();
@@ -47,7 +54,8 @@
           const row = document.createElement('div');
           row.className = 'flex items-center justify-between gap-2';
           const name = document.createElement('span');
-          name.textContent = device.label + ' · ' + new Date(device.created_at * 1000).toLocaleString();
+          const expiry = device.expires_at === 0 ? 'sem prazo' : 'até ' + new Date(device.expires_at * 1000).toLocaleString();
+          name.textContent = device.label + ' · ' + expiry;
           const revoke = document.createElement('button');
           revoke.type = 'button'; revoke.textContent = 'Desconectar'; revoke.className = 'text-error';
           revoke.addEventListener('click', async () => {
@@ -112,8 +120,19 @@
       else showToast('Não foi possível encerrar a sessão.');
     });
     remoteRegenBtn.addEventListener('click', async () => {
-      const res = await fetch('/api/studio/remote/regenerate', { method: 'POST' });
-      if (res.ok) { renderRemoteStatus(await res.json()); showToast('Novo QR Code temporário gerado.'); }
+      const hours = Number(remoteDuration.value === 'custom' ? remoteHours.value : remoteDuration.value);
+      if (!Number.isInteger(hours) || hours < 0 || hours > 8760 || (remoteDuration.value === 'custom' && hours === 0)) {
+        showToast('Informe de 1 a 8760 horas.'); return;
+      }
+      remoteRegenBtn.disabled = true;
+      try {
+        const res = await fetch('/api/studio/remote/regenerate', { method: 'POST',
+          headers: {'Content-Type':'application/json'}, body: JSON.stringify({session_duration_hours: hours}) });
+        const data = await res.json();
+        if (res.ok) { renderRemoteStatus(data); showToast('Novo link de pareamento gerado.'); }
+        else showToast(data.error || 'Não foi possível gerar o link.');
+      } catch { showToast('Falha ao gerar o link.'); }
+      finally { remoteRegenBtn.disabled = false; }
     });
     remoteTunnelBtn.addEventListener('click', async () => {
       const ep = (remoteState && remoteState.tunnel_running) ? '/api/studio/remote/tunnel/stop' : '/api/studio/remote/tunnel/start';

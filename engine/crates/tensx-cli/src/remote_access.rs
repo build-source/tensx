@@ -23,7 +23,12 @@ use tokio::sync::oneshot;
 const DEFAULT_REMOTE_PORT: u16 = 11435;
 const COOKIE_NAME: &str = "tensx_remote_auth";
 const PAIR_TTL: u64 = 600;
-const SESSION_TTL: u64 = 30 * 24 * 60 * 60;
+// Cookies have a browser-imposed lifetime limit. Non-expiring sessions renew it
+// while the device remains active, and can always be revoked on the computer.
+const RENEWABLE_COOKIE_TTL: u64 = 365 * 24 * 60 * 60;
+const MAX_SESSION_HOURS: u32 = 365 * 24;
+fn default_session_hours() -> u32 { 24 }
+fn session_alive(expires_at: u64, now: u64) -> bool { expires_at == 0 || expires_at > now }
 
 pub fn default_remote_config_path() -> PathBuf {
     #[cfg(windows)]
@@ -65,6 +70,8 @@ struct RemoteConfigFile {
     auto_enable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     public_url: Option<String>,
+    #[serde(default = "default_session_hours")]
+    session_duration_hours: u32, // 0 means no server-side expiration.
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +109,7 @@ pub struct RemoteStatus {
     pub cloudflared_available: bool,
     pub sessions: Vec<DeviceInfo>,
     pub pairing_expires_at: Option<u64>,
+    pub session_duration_hours: u32,
     pub qr_svg: Option<String>,
     pub active_pair_url: Option<String>,
     pub last_error: Option<String>,
@@ -233,10 +241,19 @@ impl RemoteAccessManager {
         Ok(build_status(&inner))
     }
 
-    pub fn regenerate_token(&self) -> Result<RemoteStatus> {
+    pub fn regenerate_token(&self, session_hours: Option<u32>) -> Result<RemoteStatus> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !inner.enabled {
             bail!("Ative o acesso remoto antes de gerar um QR Code.");
+        }
+        if let Some(hours) = session_hours {
+            if hours > MAX_SESSION_HOURS { bail!("A duração deve ser de 1 a 8760 horas, ou 0 para nunca expirar."); }
+            let previous = inner.cfg.session_duration_hours;
+            inner.cfg.session_duration_hours = hours;
+            if let Err(error) = save_config(&inner.cfg_path, &inner.cfg) {
+                inner.cfg.session_duration_hours = previous;
+                return Err(error);
+            }
         }
         inner.pairing = Some((generate_secure_token(), now_seconds() + PAIR_TTL));
         Ok(build_status(&inner))
@@ -433,7 +450,7 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
             .cfg
             .sessions
             .iter()
-            .filter(|s| s.expires_at > now_seconds())
+            .filter(|s| session_alive(s.expires_at, now_seconds()))
             .map(|s| DeviceInfo {
                 id: s.id.clone(),
                 label: s.label.clone(),
@@ -442,6 +459,7 @@ fn build_status(inner: &RemoteStateInner) -> RemoteStatus {
             })
             .collect(),
         pairing_expires_at: pairing.map(|(_, expires)| *expires),
+        session_duration_hours: inner.cfg.session_duration_hours,
         qr_svg,
         active_pair_url,
         last_error: inner.last_error.clone(),
@@ -453,7 +471,8 @@ fn load_or_init_config(path: &Path) -> RemoteConfigFile {
         if let Ok(mut cfg) = serde_json::from_str::<RemoteConfigFile>(&raw) {
             if cfg.port >= 1024 {
                 cfg.token.clear();
-                cfg.sessions.retain(|s| s.expires_at > now_seconds());
+                if cfg.session_duration_hours > MAX_SESSION_HOURS { cfg.session_duration_hours = default_session_hours(); }
+                cfg.sessions.retain(|s| session_alive(s.expires_at, now_seconds()));
                 let _ = save_config(path, &cfg);
                 return cfg;
             }
@@ -465,6 +484,7 @@ fn load_or_init_config(path: &Path) -> RemoteConfigFile {
         port: DEFAULT_REMOTE_PORT,
         auto_enable: false,
         public_url: None,
+        session_duration_hours: default_session_hours(),
     };
     let _ = save_config(path, &cfg);
     cfg
@@ -520,7 +540,7 @@ fn revoke_session_locked(inner: &mut RemoteStateInner, id: &str) -> Result<()> {
     inner
         .cfg
         .sessions
-        .retain(|s| s.id != id && s.expires_at > now_seconds());
+        .retain(|s| s.id != id && session_alive(s.expires_at, now_seconds()));
     if let Err(error) = save_config(&inner.cfg_path, &inner.cfg) {
         inner.cfg.sessions = old;
         return Err(error);
@@ -564,7 +584,7 @@ impl RemoteSessionGuard {
         let g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
         g.enabled
             && g.cfg.sessions.iter().any(|s| {
-                s.expires_at > now_seconds() && constant_time_eq(&s.token_hash, &self.hash)
+                session_alive(s.expires_at, now_seconds()) && constant_time_eq(&s.token_hash, &self.hash)
             })
     }
 }
@@ -788,18 +808,20 @@ async fn remote_auth_middleware(
         let created_at = now_seconds();
         let id = hash[..16].to_owned();
         let old = g.cfg.sessions.clone();
-        g.cfg.sessions.retain(|s| s.expires_at > created_at);
+        g.cfg.sessions.retain(|s| session_alive(s.expires_at, created_at));
         if g.cfg.sessions.len() >= 64 {
             g.cfg.sessions = old;
             return remote_error(StatusCode::CONFLICT, "Limite de dispositivos atingido.");
         }
         let label = format!("Dispositivo {}", &id[..6]);
+        let hours = g.cfg.session_duration_hours;
+        let lifetime = u64::from(hours) * 3600;
         g.cfg.sessions.push(DeviceSession {
             id,
             token_hash: hash,
             label,
             created_at,
-            expires_at: created_at + SESSION_TTL,
+            expires_at: if hours == 0 { 0 } else { created_at + lifetime },
         });
         if save_config(&g.cfg_path, &g.cfg).is_err() {
             g.cfg.sessions = old;
@@ -813,7 +835,7 @@ async fn remote_auth_middleware(
         let mut response = axum::Json(json!({"ok": true})).into_response();
         response.headers_mut().insert(
             header::SET_COOKIE,
-            cookie_value(&token, secure, SESSION_TTL).parse().unwrap(),
+            cookie_value(&token, secure, if hours == 0 { RENEWABLE_COOKIE_TTL } else { lifetime }).parse().unwrap(),
         );
         return remote_response_headers(response);
     }
@@ -848,7 +870,22 @@ async fn remote_auth_middleware(
         };
     }
     if path == "/api/studio/remote/status" && req.method() == Method::GET {
-        return remote_response_headers(axum::Json(json!({"remote_client": true})).into_response());
+        let mut response = axum::Json(json!({"remote_client": true})).into_response();
+        let non_expiring = {
+            let g = shared.lock().unwrap_or_else(|e| e.into_inner());
+            g.cfg.sessions.iter().any(|s| s.expires_at == 0 && constant_time_eq(&s.token_hash, &guard.hash))
+        };
+        if non_expiring {
+            // Public hostnames require HTTPS for pairing. Renew the browser cookie
+            // without extending any finite server-side session.
+            let secure = req.headers().get(header::HOST).and_then(|v| v.to_str().ok())
+                .and_then(|h| authority_url(h, "http")).and_then(|u| u.host_str().map(str::to_owned))
+                .is_some_and(|h| !h.eq_ignore_ascii_case("localhost") && h.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_err());
+            if let Some(token) = session_cookie(req.headers()) {
+                response.headers_mut().insert(header::SET_COOKIE, cookie_value(&token, secure, RENEWABLE_COOKIE_TTL).parse().unwrap());
+            }
+        }
+        return remote_response_headers(response);
     }
     if path == "/api/studio/remote/session/logout" && req.method() == Method::POST {
         let mut g = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -934,7 +971,14 @@ async function connect() {
 form.addEventListener('submit', e => { e.preventDefault(); connect(); });
 const token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (location.hash) history.replaceState(null, '', location.pathname);
-if (token) { input.value = token; connect(); }
+async function resumeOrPair() {
+  try {
+    const existing = await fetch('/api/studio/remote/status', {cache:'no-store', credentials:'same-origin'});
+    if (existing.ok) { location.replace('/'); return; }
+  } catch {}
+  if (token) { input.value = token; connect(); }
+}
+resumeOrPair();
 </script></body></html>"##;
     Response::builder().status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -1348,6 +1392,70 @@ pub fn generate_qr_svg(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn configured_session_lifetimes_persist_and_can_be_revoked() {
+        let path = std::env::temp_dir()
+            .join(format!("tensx-remote-test-{}.json", generate_secure_token()));
+        let cfg = load_or_init_config(&path);
+        assert_eq!(cfg.session_duration_hours, 24);
+        let shared = Arc::new(Mutex::new(RemoteStateInner {
+            cfg_path: path.clone(),
+            cfg,
+            enabled: true,
+            shutdown_tx: None,
+            tunnel_child: None,
+            tunnel_url: None,
+            last_error: None,
+            pairing: None,
+            pair_attempts: VecDeque::new(),
+        }));
+        let manager = RemoteAccessManager { inner: Arc::clone(&shared) };
+        let app = Router::new().layer(middleware::from_fn_with_state(
+            Arc::clone(&shared), remote_auth_middleware,
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::new();
+
+        assert!(manager.regenerate_token(Some(MAX_SESSION_HOURS + 1)).is_err());
+        assert_eq!(manager.status().session_duration_hours, 24);
+        for hours in [24, 0] {
+            let status = manager.regenerate_token(Some(hours)).unwrap();
+            assert_eq!(status.session_duration_hours, hours);
+            assert_eq!(load_or_init_config(&path).session_duration_hours, hours);
+            let token = shared.lock().unwrap().pairing.as_ref().unwrap().0.clone();
+            let response = client.post(format!("{base}/pair"))
+                .header("Origin", &base).json(&json!({"token":token})).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let cookie = response.headers().get(header::SET_COOKIE).unwrap()
+                .to_str().unwrap().to_owned();
+            assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
+            let cookie = cookie.split(';').next().unwrap().to_owned();
+            let device = shared.lock().unwrap().cfg.sessions.last().unwrap().clone();
+            if hours == 0 {
+                assert_eq!(device.expires_at, 0);
+            } else {
+                assert_eq!(device.expires_at - device.created_at, u64::from(hours) * 3600);
+            }
+            assert!(load_or_init_config(&path).sessions.iter().any(|s| s.id == device.id));
+            let response = client.get(format!("{base}/api/studio/remote/status"))
+                .header("Cookie", &cookie).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers().contains_key(header::SET_COOKIE), hours == 0);
+            // A pairing token cannot create another session.
+            assert_eq!(client.post(format!("{base}/pair")).header("Origin", &base)
+                .json(&json!({"token":token})).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+            manager.revoke_session(&device.id).unwrap();
+            assert_eq!(client.get(format!("{base}/api/studio/remote/status"))
+                .header("Cookie", &cookie).send().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        }
+        assert!(!session_alive(10, 10));
+        assert!(session_alive(0, u64::MAX));
+        task.abort();
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn test_qr_svg_generation_valid_structure() {
