@@ -1,0 +1,17 @@
+[
+  {"id":"factual","prompt":"Quanto é uma dúzia?","agent":false,"web":false,"tier":"fast","skills":[],"groups":[]},
+  {"id":"explicacao","prompt":"Explique em poucas palavras o que é uma variável.","agent":false,"web":false,"tier":"fast","skills":[],"groups":[]},
+  {"id":"rust","prompt":"Revise este código Rust quanto a problemas de ownership e concorrência.","agent":true,"web":false,"tier":"quality","skills":["rust-systems","code-review-pro"],"groups":[]},
+  {"id":"sql","prompt":"Planeje uma migração PostgreSQL idempotente com índices para a API.","agent":true,"web":false,"tier":"quality","skills":["sql-api-architect"],"groups":[]},
+  {"id":"debug","prompt":"Investigue a causa raiz do timeout lendo os logs do projeto e corrija o problema.","agent":true,"web":false,"tier":"quality","skills":["systematic-debug"],"groups":["files"]},
+  {"id":"frontend","prompt":"Ajuste o layout para celular e corrija o overflow horizontal do botão.","agent":true,"web":false,"tier":"balanced","skills":["ui-tailwind-pro"],"groups":["files"]},
+  {"id":"docs","prompt":"Escreva um README com instruções de instalação do projeto.","agent":true,"web":false,"tier":"balanced","skills":["technical-writer"],"groups":[]},
+  {"id":"calculadora","prompt":"Use a calculadora para conferir 12345 vezes 6789.","agent":true,"web":false,"tier":"fast","skills":[],"groups":["calculate"]},
+  {"id":"terminal","prompt":"Execute os testes do projeto no terminal e informe o resultado.","agent":true,"web":false,"tier":"balanced","skills":[],"groups":["terminal"]},
+  {"id":"web","prompt":"Pesquise na web a versão atual do Python e cite as fontes.","agent":false,"web":true,"tier":"balanced","skills":[],"groups":["web"]},
+  {"id":"negacao","prompt":"Explique o que é SQL sem pesquisar na web nem alterar arquivos.","agent":true,"web":false,"tier":"fast","skills":[],"groups":[]},
+  {"id":"combinado","prompt":"Revise a segurança da API SQL e a concorrência do código Rust.","agent":true,"web":false,"tier":"quality","skills":["code-review-pro","sql-api-architect","rust-systems"],"groups":[]},
+  {"id":"browser","prompt":"Abra o navegador Chrome e faça uma captura da página local.","agent":true,"web":false,"browser":true,"tier":"balanced","skills":[],"groups":["browser"]},
+  {"id":"mcp","prompt":"Descubra as ferramentas do servidor MCP de documentação e consulte a documentação da biblioteca.","agent":true,"web":false,"mcp":true,"tier":"balanced","skills":[],"groups":["mcp"]},
+  {"id":"mcp_desligado","prompt":"Explique o que é MCP sem conectar a servidores externos.","agent":true,"web":false,"tier":"fast","skills":[],"groups":[]}
+]

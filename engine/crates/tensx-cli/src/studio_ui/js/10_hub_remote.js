@@ -886,6 +886,82 @@
     window.studioAllSkills = [];
     let studioSkillTemplates = [];
     let activeSkillsTab = 'conversation';
+    let editingSkillId = '';
+    const skillModeKey = conv => `tensx_skill_mode_v1:${conv?.id || 'default'}`;
+    function skillMode(conv) {
+      try { return localStorage.getItem(skillModeKey(conv)) === 'manual' ? 'manual' : 'auto'; }
+      catch { return 'auto'; }
+    }
+    window.skillsForTurn = function (conv, prompt) {
+      return tensxSkillSelection.select(prompt, window.studioAllSkills, {
+        mode: skillMode(conv), manualIds: Array.isArray(conv?.activeSkills) ? conv.activeSkills : [],
+      });
+    };
+    // O servidor valida IDs e permissões. Se o seletor estiver indisponível, usa-se a seleção local.
+    window.planTensxTurn = async function (conv, prompt, options = {}) {
+      try {
+        const history = (conv?.messages || []).filter(m => m.role === 'user' || m.role === 'assistant')
+          .slice(-5, -1).map(m => String(m.content || '').slice(0, 600));
+        const res = await fetch('/api/studio/routing/plan', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: options.signal,
+          body: JSON.stringify({ prompt, history, cwd: agentCwd || null, model: options.model || null,
+            agent: !!options.agent, browser: !!options.browser, mcp: !!options.mcp,
+            web: !!options.web, vision: !!options.vision, thinking: options.thinking ?? null }),
+        });
+        if (!res.ok) return null;
+        const plan = await res.json();
+        return ['semantic', 'rules'].includes(plan.source) ? plan : null;
+      } catch { return null; }
+    };
+    window.skillsForPlannedTurn = function (conv, prompt, plan) {
+      if (!plan || plan.source === 'rules' || skillMode(conv) === 'manual') return window.skillsForTurn(conv, prompt);
+      // Correspondências locais explícitas têm prioridade sobre sugestões adicionais do modelo.
+      const local = window.skillsForTurn(conv, prompt);
+      if (local.length) return local;
+      const ids = new Set(Array.isArray(plan.skills) ? plan.skills : []);
+      // Atalhos explícitos continuam funcionando mesmo se o seletor os omitir.
+      const words = String(prompt || '').toLowerCase().split(/\s+/);
+      return window.studioAllSkills.filter(s => s.enabled !== false && s.content && tensxSkillSelection.allows(s, prompt) &&
+        (ids.has(s.id) || (s.trigger && words.includes(s.trigger.toLowerCase()))));
+    };
+    const routerSelect = document.getElementById('semantic-router-model');
+    async function refreshRouterSettings() {
+      if (!routerSelect) return;
+      try {
+        const res = await fetch('/api/studio/routing/settings');
+        if (!res.ok) return;
+        const data = await res.json();
+        routerSelect.replaceChildren(new Option('Seleção local padrão', ''));
+        for (const name of data.models || []) routerSelect.add(new Option(name, name));
+        routerSelect.value = data.router_model || '';
+      } catch {}
+    }
+    routerSelect?.addEventListener('change', async () => {
+      routerSelect.disabled = true;
+      try {
+        const res = await fetch('/api/studio/routing/settings', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ router_model: routerSelect.value || null }) });
+        if (!res.ok) throw new Error('Não foi possível salvar o seletor.');
+        showToast('Roteamento atualizado.');
+      } catch (e) { showToast(e.message); }
+      finally { await refreshRouterSettings(); routerSelect.disabled = false; }
+    });
+    document.getElementById('skill-selection-mode')?.addEventListener('change', e => {
+      const conv = typeof getActiveConv === 'function' ? getActiveConv() : null;
+      try { localStorage.setItem(skillModeKey(conv), e.target.value === 'manual' ? 'manual' : 'auto'); } catch {}
+      renderSkillsModalContent();
+    });
+
+    function resetSkillEditor() {
+      editingSkillId = '';
+      for (const id of ['sk-name', 'sk-trigger', 'sk-desc', 'sk-content']) {
+        document.getElementById(id).value = '';
+      }
+      document.getElementById('sk-cancel-edit')?.classList.add('hidden');
+    }
+
+    document.getElementById('sk-cancel-edit')?.addEventListener('click', resetSkillEditor);
 
     window.syncComposerSkillsBadge = function () {
       const conv = typeof getActiveConv === 'function' ? getActiveConv() : null;
@@ -952,13 +1028,23 @@
       const activeIds = new Set((conv && Array.isArray(conv.activeSkills)) ? conv.activeSkills : []);
       const skills = window.studioAllSkills || [];
 
+      const mode = skillMode(conv);
+      const modeSelect = document.getElementById('skill-selection-mode');
+      const hint = document.getElementById('skill-selection-hint');
+      if (modeSelect) modeSelect.value = mode;
+      const lastUser = [...(conv?.messages || [])].reverse().find(m => m.role === 'user');
+      const selected = window.skillsForTurn(conv, lastUser?.content || '');
+      if (hint) hint.textContent = mode === 'auto'
+        ? 'Seleciona as Skills relevantes para cada mensagem. ' + (lastUser ? 'Para a última mensagem: ' + (selected.map(s => s.name).join(', ') || 'nenhuma') + '.' : 'Nenhuma é adicionada sem relação com a tarefa.')
+        : 'Escolha abaixo as Skills que serão incluídas em todas as mensagens desta conversa neste navegador.';
+
       if (convList) {
         if (!skills.length) {
           convList.innerHTML = '<div class="py-8 text-center text-[12px] text-outline">Nenhuma skill criada ainda. Veja a aba <b>Templates Prontos</b> ou crie em <b>Minhas Skills</b>!</div>';
         } else {
           convList.innerHTML = '';
           skills.forEach((sk) => {
-            const on = activeIds.has(sk.id);
+            const on = mode === 'auto' ? selected.some(s => s.id === sk.id) : activeIds.has(sk.id);
             const row = document.createElement('div');
             row.className = `p-3 rounded-xl bg-surface-container-low border ${on ? 'border-primary/50 bg-primary/5' : 'border-outline-variant/60'} flex items-start justify-between gap-3`;
             const scopeBadge = sk.scope === 'project'
@@ -973,9 +1059,9 @@
                 </div>
                 ${sk.description ? `<p class="text-[11.5px] text-on-surface-variant mt-0.5">${escHtml(sk.description)}</p>` : ''}
               </div>
-              <button type="button" class="conv-sk-toggle px-3 py-1 rounded-lg border text-[11.5px] font-semibold shrink-0 transition-colors ${on ? 'bg-primary text-[#070709] border-primary' : 'bg-surface-container hover:bg-surface-container-high border-outline-variant/60 text-on-surface-variant'}">${on ? 'Ativa ✓' : 'Ativar'}</button>
+              ${mode === 'manual' ? `<button type="button" class="conv-sk-toggle px-3 py-1 rounded-lg border text-[11.5px] font-semibold shrink-0 transition-colors ${on ? 'bg-primary text-[#070709] border-primary' : 'bg-surface-container hover:bg-surface-container-high border-outline-variant/60 text-on-surface-variant'}">${on ? 'Ativa ✓' : 'Ativar'}</button>` : `<span class="text-[11px] text-outline shrink-0">${on ? 'Selecionada' : 'Em espera'}</span>`}
             `;
-            row.querySelector('.conv-sk-toggle').addEventListener('click', () => toggleSkillInActiveConv(sk.id));
+            row.querySelector('.conv-sk-toggle')?.addEventListener('click', () => toggleSkillInActiveConv(sk.id));
             convList.appendChild(row);
           });
         }
@@ -1005,6 +1091,8 @@
               </div>
             `;
             row.querySelector('.lib-sk-edit').addEventListener('click', () => {
+              editingSkillId = sk.id;
+              document.getElementById('sk-cancel-edit')?.classList.remove('hidden');
               document.getElementById('sk-name').value = sk.name || '';
               document.getElementById('sk-trigger').value = sk.trigger || '';
               document.getElementById('sk-scope').value = sk.scope === 'project' ? 'project' : 'global';
@@ -1093,7 +1181,7 @@
 
     window.openSkillsModal = async function (tab = 'conversation') {
       skillsModal?.classList.remove('hidden');
-      await window.loadAllSkills(agentCwd);
+      await Promise.all([window.loadAllSkills(agentCwd), refreshRouterSettings()]);
       switchSkillsTab(tab);
     };
 
@@ -1115,17 +1203,14 @@
       if (!name || !content) { showToast('Informe nome e instruções da skill.'); return; }
       const res = await fetch('/api/studio/skills', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: '', name, description, trigger, content, scope, cwd: agentCwd || null }),
+        body: JSON.stringify({ id: editingSkillId, name, description, trigger, content, scope, cwd: agentCwd || null }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
         showToast(d.error || 'Erro ao salvar SKILL.md');
         return;
       }
-      document.getElementById('sk-name').value = '';
-      document.getElementById('sk-trigger').value = '';
-      document.getElementById('sk-desc').value = '';
-      document.getElementById('sk-content').value = '';
+      resetSkillEditor();
       await window.loadAllSkills(agentCwd);
       showToast('SKILL.md salvo!');
     });

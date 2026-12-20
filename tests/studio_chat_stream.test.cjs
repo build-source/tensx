@@ -16,6 +16,7 @@ function setup(chatResponse) {
     detectedGpuName: 'GPU', availableModels: [], supportsVision: () => false, speedHint: {},
     tempSlider: { value: 0 }, toppSlider: { value: 1 }, tokensSlider: { value: 64 },
     stopSequences: [], agentCwd: '', serverOnline: true,
+    window: { loadAllSkills: async () => {}, skillsForTurn: () => [] },
     syncComposerState() {}, renderSidebar() {}, pushLiveSyncSnapshot() {},
     formatLocalDateTimeForPrompt: () => 'hoje', shouldRunChatWebSearch: () => false,
     persistConversation: async () => true, pollTelemetry() {}, getConvQueue: () => [],

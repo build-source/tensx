@@ -232,12 +232,21 @@
         }
       } catch {}
       const sysParts = [];
+      let turnPlan = null;
       if (conv.systemPrompt && conv.systemPrompt.trim()) {
         sysParts.push(conv.systemPrompt.trim());
       }
-      if (Array.isArray(conv.activeSkills) && conv.activeSkills.length > 0 && Array.isArray(window.studioAllSkills)) {
-        const activeIds = new Set(conv.activeSkills);
-        const activeSkillDocs = window.studioAllSkills.filter(s => activeIds.has(s.id) && s.content);
+      {
+        await window.loadAllSkills(agentCwd);
+        if (typeof window.planTensxTurn === 'function') {
+          turnPlan = await window.planTensxTurn(conv, qText, {
+            model: runModel, web: useWeb, thinking: requestThink,
+            vision: historyMsgs.some(m => !!(m.images?.length || m.attachments?.length)),
+            signal: runAbort.signal,
+          });
+        }
+        const activeSkillDocs = typeof window.skillsForPlannedTurn === 'function'
+          ? window.skillsForPlannedTurn(conv, qText, turnPlan) : window.skillsForTurn(conv, qText);
         if (activeSkillDocs.length > 0) {
           sysParts.push('## Skills Ativas da Conversa\n' + activeSkillDocs.map(s => `\n### ${s.name}\n${s.content}`).join('\n'));
         }
@@ -249,7 +258,7 @@
         apiMessages.push({ role: 'system', content: sysParts.join('\n\n') });
       }
 
-      if (shouldRunChatWebSearch(qText, hasLocalAttachFlag, forceWeb, useWeb)) {
+      if (shouldRunChatWebSearch(qText, hasLocalAttachFlag, forceWeb || !!turnPlan?.tool_groups?.includes('web'), useWeb)) {
         const waitUi = getLiveUi();
         if (waitUi && waitUi.mdBody) {
           waitUi.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-primary text-[13px]"><span class="material-symbols-outlined text-[16px] animate-spin">language</span>Pesquisando na web...</span>`;
@@ -344,10 +353,10 @@
           headers: { 'Content-Type': 'application/json' },
           signal: runAbort.signal,
           body: JSON.stringify({
-            model: runModel,
+            model: turnPlan?.model || runModel,
             messages: apiMessages,
             stream: true,
-            think: requestThink,
+            think: requestThink ?? turnPlan?.thinking ?? undefined,
             tensx_context: { timezone_offset_minutes: -new Date().getTimezoneOffset() },
             options: opts
           })

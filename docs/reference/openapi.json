@@ -745,6 +745,20 @@
                   "prompt": {
                     "type": "string"
                   },
+                  "routing_tool_groups": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Sugestões de prioridade. As permissões continuam sendo verificadas pelo runtime."
+                  },
                   "session_id": {
                     "anyOf": [
                       {
@@ -4366,6 +4380,163 @@
           }
         },
         "summary": "remote_tunnel_stop"
+      }
+    },
+    "/api/studio/routing/plan": {
+      "post": {
+        "operationId": "routing_plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "agent": {
+                    "type": "boolean"
+                  },
+                  "browser": {
+                    "type": "boolean"
+                  },
+                  "cwd": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "history": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "mcp": {
+                    "type": "boolean"
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "thinking": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "vision": {
+                    "type": "boolean"
+                  },
+                  "web": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "prompt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "routing_plan"
+      }
+    },
+    "/api/studio/routing/settings": {
+      "get": {
+        "operationId": "routing_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "routing_settings"
+      },
+      "post": {
+        "operationId": "set_routing_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "router_model": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "*/*": {
+                "schema": {}
+              },
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Resposta da operação"
+          },
+          "default": {
+            "description": "Erro HTTP ou resposta específica do handler"
+          }
+        },
+        "summary": "set_routing_settings"
       }
     },
     "/api/studio/rules": {

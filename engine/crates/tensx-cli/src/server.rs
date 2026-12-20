@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.7-chat-stream';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.8-chat-stream';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -353,6 +353,13 @@ fn resolve_requested_model(
     if !crate::auto_routing::is_auto(requested) {
         return Ok(requested.map(str::to_owned));
     }
+    let tier = crate::auto_routing::classify(text, history_chars);
+    resolve_model_at_tier(state, tier, needs)
+}
+
+fn resolve_model_at_tier(
+    state: &AppState, tier: crate::auto_routing::Tier, needs: crate::auto_routing::Requirements,
+) -> Result<Option<String>> {
     let prefs = crate::auto_routing::read_preferences(&state.cfg.models_dir)?;
     let catalog = state.catalog.read().unwrap_or_else(|e| e.into_inner());
     let candidates: Vec<_> = catalog.values().filter(|m| m.supported).map(|m| {
@@ -368,7 +375,6 @@ fn resolve_requested_model(
     }).collect();
     let snapshot = state.active_snapshot.read().unwrap_or_else(|e| e.into_inner());
     let active = snapshot.loaded.then_some(snapshot.name.as_str());
-    let tier = crate::auto_routing::classify(text, history_chars);
     let name = crate::auto_routing::select(&candidates, tier, needs, &prefs, active)?;
     Ok(Some(name.to_owned()))
 }
@@ -4221,6 +4227,127 @@ async fn studio_fs_mkdir(body: Bytes) -> Response {
     }
 }
 
+// O seletor semântico é opcional e nunca concede permissões de execução.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoutingSettingsReq {
+    router_model: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoutingPlanReq {
+    prompt: String,
+    #[serde(default)]
+    history: Vec<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    agent: bool,
+    #[serde(default)]
+    browser: bool,
+    #[serde(default)]
+    mcp: bool,
+    #[serde(default)]
+    web: bool,
+    #[serde(default)]
+    vision: bool,
+    #[serde(default)]
+    thinking: Option<bool>,
+}
+
+async fn studio_routing_settings(State(state): State<Arc<AppState>>) -> Response {
+    match crate::auto_routing::read_preferences(&state.cfg.models_dir) {
+        Ok(prefs) => {
+            let catalog = state.catalog.read().unwrap_or_else(|e| e.into_inner());
+            let mut models: Vec<_> = catalog.values().filter(|m| m.supported).map(|m| m.name.clone()).collect();
+            models.sort();
+            Json(json!({"router_model":prefs.router_model,"models":models})).into_response()
+        }
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"Configuração de roteamento inválida."}))).into_response(),
+    }
+}
+
+async fn studio_set_routing_settings(State(state): State<Arc<AppState>>, Json(req): Json<RoutingSettingsReq>) -> Response {
+    static SETTINGS_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = SETTINGS_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner());
+    let model = req.router_model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    if let Some(ref name) = model {
+        let catalog = state.catalog.read().unwrap_or_else(|e| e.into_inner());
+        if !catalog.values().any(|m| m.supported && m.name == *name) {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"Selecione um modelo local instalado e compatível."}))).into_response();
+        }
+    }
+    let mut prefs = match crate::auto_routing::read_preferences(&state.cfg.models_dir) {
+        Ok(p) => p,
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"Configuração de roteamento inválida."}))).into_response(),
+    };
+    prefs.router_model = model;
+    let saved = serde_json::to_string_pretty(&prefs).map_err(anyhow::Error::from)
+        .and_then(|s| crate::studio_features::atomic_write_string(&state.cfg.models_dir.join("auto-routing.json"), &s));
+    match saved {
+        Ok(()) => Json(json!({"ok":true,"router_model":prefs.router_model})).into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":"Não foi possível salvar a configuração."}))).into_response(),
+    }
+}
+
+async fn studio_routing_plan(State(state): State<Arc<AppState>>, Json(req): Json<RoutingPlanReq>) -> Response {
+    let fallback = || Json(json!({"source":"local"})).into_response();
+    if req.prompt.trim().is_empty() || req.prompt.len() > 65536 { return fallback(); }
+    if crate::semantic_routing::is_simple_greeting(&req.prompt) {
+        return Json(json!({"source":"local","reason":"simple_greeting"})).into_response();
+    }
+    if !req.agent && !req.web && !req.vision
+        && crate::semantic_routing::is_simple_chat(&req.prompt, &req.history) {
+        return Json(json!({"source":"local","reason":"simple_chat"})).into_response();
+    }
+    let prefs = match crate::auto_routing::read_preferences(&state.cfg.models_dir) {
+        Ok(p) => p, Err(_) => return fallback(),
+    };
+    let Some(model) = prefs.router_model.as_deref() else { return fallback() };
+    if !state.catalog.read().unwrap_or_else(|e| e.into_inner()).values().any(|m| m.supported && m.name == model) {
+        return fallback();
+    }
+    if let Some(groups) = crate::semantic_routing::clear_local_groups(
+        &req.prompt, req.agent, req.browser, req.mcp, req.web
+    ) {
+        return Json(json!({"source":"rules","tool_groups":groups})).into_response();
+    }
+    let cwd = req.cwd.clone();
+    let skills = tokio::task::spawn_blocking(move || list_all_skills(cwd.as_deref())).await.unwrap_or_default();
+    let host = if state.cfg.host == "0.0.0.0" || state.cfg.host == "::" { "127.0.0.1" } else { state.cfg.host.as_str() };
+    let base_url = format!("http://{}:{}", host, state.cfg.port);
+    let decision = crate::semantic_routing::decide_interactive(&base_url, state.cfg.api_key.as_deref(), model,
+        &req.prompt, &req.history, &skills, req.agent, req.browser, req.mcp, req.web).await;
+    let Ok((decision, cached)) = decision else { return fallback() };
+    // O nível efetivo usa regras locais calibráveis. O modelo fornece uma sugestão adicional.
+    let tier = crate::auto_routing::classify(&req.prompt, req.history.iter().map(|s| s.chars().count()).sum());
+    let auto = crate::auto_routing::is_auto(req.model.as_deref());
+    let thinking = if auto {
+        let available = state.catalog.read().unwrap_or_else(|e| e.into_inner()).values()
+            .any(|m| m.supported && (!req.vision || m.vision)
+                && (!req.agent || tensx_architectures::find(&m.family).is_some_and(|a| a.capabilities.tools))
+                && thinking_mode(&m.family, m.reasoning) != "unsupported");
+        Some(crate::auto_routing::choose_thinking(tier, req.thinking, available, prefs.quality_thinking))
+    } else { req.thinking };
+    let selected = if auto {
+        resolve_model_at_tier(&state, tier, crate::auto_routing::Requirements {
+            vision: req.vision, tools: req.agent, thinking: thinking.unwrap_or(false),
+        }).ok().flatten()
+    } else { None };
+    let groups = crate::semantic_routing::ground_tool_groups(&req.prompt, &decision.tool_groups);
+    let effective_tier = match tier {
+        crate::auto_routing::Tier::Fast => "fast",
+        crate::auto_routing::Tier::Balanced => "balanced",
+        crate::auto_routing::Tier::Quality => "quality",
+    };
+    Json(json!({"source":"semantic","cached":cached,"tier":effective_tier,
+        "suggested_tier":decision.tier,"skills":decision.skills,
+        "tool_groups":groups,"model":selected,"thinking":thinking})).into_response()
+}
+
 // Gerenciador de Skills (3 níveis: Conversa · Projeto · Global)
 #[derive(Deserialize)]
 struct SkillsScopeQuery {
@@ -6937,6 +7064,8 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/workspaces/:id", delete(studio_delete_workspace))
         .route("/api/studio/fs/browse", get(studio_fs_browse))
         .route("/api/studio/fs/mkdir", post(studio_fs_mkdir))
+        .route("/api/studio/routing/settings", get(studio_routing_settings).post(studio_set_routing_settings))
+        .route("/api/studio/routing/plan", post(studio_routing_plan))
         .route("/api/studio/skills", get(studio_list_skills).post(studio_save_skill))
         .route("/api/studio/skills/:id", delete(studio_delete_skill))
         .route("/api/studio/tasks", get(studio_tasks_list).post(studio_tasks_start))

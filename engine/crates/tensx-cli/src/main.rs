@@ -17,6 +17,7 @@ mod browser_ctrl;
 mod browser_mcp_matrix_tests;
 mod context_cache;
 mod auto_routing;
+mod semantic_routing;
 mod harness;
 mod chat_cli;
 mod hub;

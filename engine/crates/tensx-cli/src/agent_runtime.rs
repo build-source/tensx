@@ -1427,6 +1427,9 @@ pub struct StartAgentRunReq {
     pub client_datetime: Option<String>,
     #[serde(default)]
     pub active_skills: Vec<String>,
+    /// Sugestões de prioridade. As permissões continuam sendo verificadas pelo runtime.
+    #[serde(default)]
+    pub routing_tool_groups: Option<Vec<String>>,
 }
 
 /// Alias compatível para `StartAgentRunReq`.
@@ -1954,9 +1957,11 @@ fn strip_schema_descriptions(schema: &mut Value) {
 }
 
 fn context_tool_priority(name: &str, prompt: &str) -> usize {
+    // A descoberta deve permanecer acessível mesmo com contexto reduzido.
+    if name == "request_tool_group" { return 0; }
     // Preserve tools named explicitly by the user before general topic matches.
     if !name.is_empty() && prompt.to_ascii_lowercase().contains(name) {
-        return 0;
+        return 1;
     }
     let groups: &[(&[&str], &[&str])] = &[
         (&["calcul", "somar", "soma", "multiplic", "aritm", "quanto", "divis"], &["calculate"]),
@@ -3406,13 +3411,16 @@ async fn run_agent_loop(
         (Vec::new(), Vec::new(), false)
     };
 
-    let tool_schemas = select_agent_tool_schemas(
-        builtin_tool_schemas(req.enable_browser),
-        raw_mcp_tools,
-        &req.prompt,
-        &req.history,
-    );
-    let tools_count = tool_schemas.len();
+    let mut routing_groups: Option<HashSet<String>> = req.routing_tool_groups.as_ref().map(|groups|
+        groups.iter().filter(|g| crate::semantic_routing::allowed_group(g, req.enable_browser, req.enable_mcp)).cloned().collect());
+    let routing_prompt = format!("{}\n{}", req.prompt, crate::semantic_routing::tool_hints(
+        req.routing_tool_groups.as_deref().unwrap_or_default()));
+    let all_prompt = if routing_groups.is_some() {
+        format!("{}\n browser mcp", routing_prompt)
+    } else { routing_prompt.clone() };
+    let all_tool_schemas = select_agent_tool_schemas(
+        builtin_tool_schemas(req.enable_browser), raw_mcp_tools, &all_prompt, &req.history);
+    let tools_count = all_tool_schemas.len();
 
     run.emit(
         "status",
@@ -3480,7 +3488,7 @@ async fn run_agent_loop(
             req.active_skills.iter().map(String::as_str).collect();
         let active_list: Vec<&crate::studio_features::DiscoveredSkill> = discovered_skills
             .iter()
-            .filter(|s| selected_set.contains(s.id.as_str()))
+            .filter(|s| s.enabled && selected_set.contains(s.id.as_str()))
             .collect();
         if !active_list.is_empty() {
             system_prompt.push_str("\n\n## Skills Ativas da Conversa\n");
@@ -3490,23 +3498,6 @@ async fn run_agent_loop(
                     sk.name, sk.scope, sk.content
                 ));
             }
-        }
-        let other_names: Vec<String> = discovered_skills
-            .iter()
-            .filter(|s| !selected_set.contains(s.id.as_str()))
-            .take(12)
-            .map(|s| {
-                if s.description.is_empty() {
-                    format!("{} ({})", s.name, s.scope)
-                } else {
-                    format!("{} [{}]: {}", s.name, s.scope, s.description)
-                }
-            })
-            .collect();
-        if !other_names.is_empty() {
-            system_prompt.push_str("\n\n[Skills disponíveis no projeto/global: ");
-            system_prompt.push_str(&other_names.join(" | "));
-            system_prompt.push(']');
         }
     }
 
@@ -3608,11 +3599,15 @@ async fn run_agent_loop(
             }),
         );
 
+        let tool_schemas = match routing_groups.as_ref() {
+            Some(groups) => crate::semantic_routing::scoped_schemas(&all_tool_schemas, groups, req.enable_browser, req.enable_mcp),
+            None => all_tool_schemas.clone(),
+        };
         let mut retry_budget = None;
         let completion = loop {
             let mut payload = agent_context_payload(
                 &messages, &tool_schemas, &base_system_prompt, &compact_system_prompt,
-                &req.prompt, context_level,
+                &routing_prompt, context_level,
             );
             if finish_web { payload.as_object_mut().unwrap().remove("tools"); }
             payload["enable_thinking"] = Value::Bool(req.enable_thinking);
@@ -3885,6 +3880,12 @@ async fn run_agent_loop(
                     continue;
                 }
             };
+            if routing_groups.is_some() && !tool_schemas.iter().any(|s|
+                s.pointer("/function/name").and_then(Value::as_str) == Some(tool_name.as_str())) {
+                let message = "Ferramenta fora dos grupos disponíveis. Solicite o grupo com request_tool_group.";
+                messages.push(json!({"role":"tool","tool_call_id":call_id,"name":tool_name,"content":message}));
+                continue;
+            }
             let risk = classify_tool_risk(&tool_name, &args_val, &cwd);
             let risk_str = risk_label(risk);
             let preview = preview_action(&tool_name, &args_val, &cwd);
@@ -4162,6 +4163,16 @@ async fn run_agent_loop(
                     image_base64: None, diff_preview: None,
                 }
             } else { match tool_name.as_str() {
+                "request_tool_group" => {
+                    let group = args_val.get("group").and_then(Value::as_str).unwrap_or("");
+                    let allowed = crate::semantic_routing::allowed_group(group, req.enable_browser, req.enable_mcp);
+                    if allowed {
+                        if let Some(groups) = routing_groups.as_mut() { groups.insert(group.to_owned()); }
+                    }
+                    ToolExecResult { ok: allowed, output: json!({"ok":allowed,"group":group,
+                        "message":"O grupo estará disponível no próximo passo se habilitado."}).to_string(),
+                        image_base64: None, diff_preview: None }
+                }
                 "update_steps" => match parse_step_items(&args_val) {
                     Ok(steps) => {
                         let count = steps.len();

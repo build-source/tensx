@@ -448,7 +448,8 @@
       // Verifica Skills customizadas salvas em Regras & Skills
       const matchedSkill = customSlashSkills.find(s => s.trigger && s.trigger.toLowerCase() === cmd);
       if (matchedSkill) {
-        promptInput.value = `${matchedSkill.content}\n\n${arg}`.trim();
+        // A seleção por turno inclui a Skill explicitamente, uma única vez.
+        promptInput.value = `${cmd} ${arg}`.trim();
         return false;
       }
       return false;
