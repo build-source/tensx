@@ -1,0 +1,52 @@
+{
+  "date": "2026-12-20",
+  "suite": {
+    "passed": 11,
+    "failed": 0,
+    "rust_passed": 174,
+    "rust_ignored": 12,
+    "python_passed": 56,
+    "python_skipped": 18
+  },
+  "studio_agent": {
+    "model": "ministral-3-8b-instruct",
+    "browser_navigate": true,
+    "browser_read": true,
+    "filesystem_mcp": true,
+    "memory_mcp": true
+  },
+  "remote": {
+    "isolated_http_pairing": "passed",
+    "public_unauthenticated_admin": "rejected",
+    "physical_phone": "not_tested"
+  },
+  "cuda": {
+    "group_and_router_tests": "5 passed",
+    "tokenizer": "4 context levels passed",
+    "bf16_tie": "synthetic fixture, graph on and off; original trajectory not reproduced"
+  },
+  "installation": {
+    "headless_studio": "passed",
+    "powershell_on_linux": "passed",
+    "windows_cross_build": "linked before final change; final source cargo check passed",
+    "native_windows": "not_tested"
+  },
+  "storage": {
+    "linux_loop_ext4_read_only": "passed",
+    "physical_disk_already_mounted_read_only": "detected",
+    "initially_unmounted_physical_disk": "not_tested"
+  },
+  "update": {
+    "published_3_0_5": "restart port race reproduced",
+    "fixed_3_0_5_test_build_to_public_3_0_6": "passed",
+    "rollback": "passed"
+  },
+  "soak_report": "tensx-soak-2026-12-20.json",
+  "bf16_gpu_report": "tensx-bf16-gpu-comparison-2026-12-20.json",
+  "limitations": [
+    "No native Windows execution",
+    "No mounting an initially unmounted physical disk",
+    "No physical phone test",
+    "Small BF16 sample and short soak"
+  ]
+}

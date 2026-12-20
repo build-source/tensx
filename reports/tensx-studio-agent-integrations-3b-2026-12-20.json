@@ -1,0 +1,29 @@
+{
+  "status": "done",
+  "checks": {
+    "completed": true,
+    "browser_navigate": true,
+    "browser_read": false,
+    "mcp_discover": false,
+    "filesystem": false,
+    "memory": false
+  },
+  "successful_tools": [
+    "browser_navigate"
+  ],
+  "approvals": [
+    {
+      "name": "browser_navigate",
+      "decision": "allow"
+    }
+  ],
+  "calls": [
+    {
+      "name": "browser_navigate",
+      "mcp_tool": null,
+      "argument_keys": [
+        "url"
+      ]
+    }
+  ]
+}

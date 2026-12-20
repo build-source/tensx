@@ -50,6 +50,7 @@
       webSearchEnabled = !!val;
       try { localStorage.setItem(WEB_SEARCH_KEY, webSearchEnabled ? '1' : '0'); } catch {}
       if (!composerWebBtn) return;
+      composerWebBtn.setAttribute('aria-pressed', String(webSearchEnabled));
       if (webSearchEnabled) {
         composerWebBtn.classList.add('bg-primary/15', 'border-primary/40', 'text-primary');
         composerWebBtn.classList.remove('bg-surface-container-low/80', 'bg-surface-container-low', 'border-outline-variant/60', 'text-on-surface-variant');

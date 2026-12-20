@@ -738,6 +738,7 @@
           throw new Error(startData.error || `HTTP ${startRes.status}`);
         }
         const runId = startData.run_id;
+        const resolvedModel = startData.resolved_model || '';
         activeAgentRunId = runId;
         agentRunRec.agentRunId = runId;
 
@@ -773,8 +774,12 @@
               renderSubagentBadge(ev);
             } else if (ev.type === 'step_start') {
               finalSteps = ev.step || finalSteps;
+              fullContent = '';
+              ui.mdBody.innerHTML = '';
               setLiveStatus(`Passo ${ev.step}/${ev.max_steps || 20}`, 'running');
             } else if (ev.type === 'generation_retry') {
+              fullContent = '';
+              ui.mdBody.innerHTML = '';
               fullThink = '';
               assistantMsg.thinking = '';
               ui.thinkBody.textContent = '';
@@ -839,7 +844,7 @@
                 decision: ev.decision || 'auto',
               });
             } else if (ev.type === 'done') {
-              if (ev.final_text && (!fullContent || ev.final_text.length >= fullContent.length)) {
+              if (typeof ev.final_text === 'string' && (!ev.stopped || ev.final_text)) {
                 fullContent = ev.final_text;
                 ui.mdBody.innerHTML = renderMarkdown(fullContent);
               }
@@ -895,7 +900,7 @@
           if (!fullContent) {
             ui.mdBody.innerHTML = '<p class="text-outline italic text-[13px]">Tarefa concluída pelo agente.</p>';
           }
-          assistantMsg.meta = `Modo Agente (${agentApprovalMode}) · ${finalSteps || 1} passo(s) · ${toolSummaries.length} ferramenta(s) · ${totalS}s`;
+          assistantMsg.meta = `Modo Agente (${agentApprovalMode})${resolvedModel ? ` · ${resolvedModel}` : ''} · ${finalSteps || 1} passo(s) · ${toolSummaries.length} ferramenta(s) · ${totalS}s`;
           if (typeof window.dispatchStudioNotification === 'function') {
             window.dispatchStudioNotification('TensX Agente concluiu', conv.title || 'Tarefa finalizada', `done_${conv.id}`);
           }

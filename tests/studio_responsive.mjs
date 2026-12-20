@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { studioTestEnv } from './studio_test_env.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const temp = await mkdtemp(join(tmpdir(), 'tensx-responsive-'));
@@ -18,7 +19,7 @@ await new Promise(r => socket.close(r));
 const binary = process.env.TENSX_BINARY || resolve('engine/target/debug/tensx');
 const server = spawn(binary, ['serve', '--models-dir', models, '--port', String(port),
   '--db-path', join(temp, 'studio.db')], {
-  env: { ...process.env, HOME: temp, XDG_CONFIG_HOME: join(temp, 'config'), XDG_DATA_HOME: join(temp, 'data') },
+    env: studioTestEnv(temp),
   stdio: 'ignore'
 });
 let chrome, ws;

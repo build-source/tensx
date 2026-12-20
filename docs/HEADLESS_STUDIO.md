@@ -93,6 +93,22 @@ tensx admin call stats
 
 O servidor normal disponibiliza o Studio quando o componente está instalado. `serve --headless` desativa a página visual explicitamente e mantém a administração. `serve --inference-only` continua sendo o modo restrito de inferência existente, sem a administração. Esse último modo conserva seus requisitos próprios de chave e modelo.
 
+## Modelos em discos Linux
+
+O TensX pode montar volumes cadastrados automaticamente ao iniciar `tensx serve` ou `tensx studio`. Crie `model-storage.json` no diretório TensX (`~/.local/share/tensx` por padrão, ou `TENSX_HOME`). Informe o UUID da partição e o caminho relativo que contém os pacotes `.tensx`.
+
+```json
+{
+  "volumes": [
+    { "uuid": "UUID_DA_PARTICAO", "models_subdir": "tensx-development" }
+  ]
+}
+```
+
+Consulte o UUID com `lsblk -f`. No Linux, a montagem usa `udisksctl` em modo somente leitura e sem interação de senha. A política do sistema precisa permitir a montagem pelo usuário. Volumes já montados são usados sem alterar suas opções. Os pacotes encontrados são vinculados à pasta de modelos configurada no servidor. Os arquivos originais permanecem no volume.
+
+Se o disco estiver desconectado, `udisksctl` estiver indisponível ou a política negar a montagem, o TensX continua iniciando e registra o problema no log. Conecte o disco e reinicie o serviço ou abra o Studio novamente. A montagem automática é opt-in e não se aplica a `--inference-only` com bundle explícito.
+
 O catálogo administrativo reutiliza os handlers HTTP do servidor. `admin list` mostra os nomes, métodos e caminhos disponíveis. Para operações com identificadores, forneça `path`. Parâmetros de consulta ficam em `query` e o corpo JSON em `body`. O argumento `--input -` lê o objeto JSON de stdin. Respostas em streaming são encaminhadas para stdout conforme chegam.
 
 ```bash
