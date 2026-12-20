@@ -546,6 +546,13 @@
 
     async function patchConversationMeta(id, patch) {
       try {
+        // A new conversation is local until its first save. Persist it before
+        // updating metadata so pin/favorite also work before the first message.
+        const local = conversations.find(x => x.id === id);
+        if (local && !local.revision && !(await persistConversation(local))) {
+          showToast('Não foi possível salvar a conversa.');
+          return false;
+        }
         const res = await fetch(`/api/studio/conversations/${encodeURIComponent(id)}/meta`, {
           method: 'PATCH',
           headers: {

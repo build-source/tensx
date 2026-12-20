@@ -1,0 +1,17 @@
+{
+  "direct": {
+    "filesystem": {
+      "ok": true,
+      "tools_count": 18
+    },
+    "memory": {
+      "ok": true,
+      "tools_count": 9
+    },
+    "browser": {
+      "active": true,
+      "screenshot": true
+    }
+  },
+  "passed": true
+}

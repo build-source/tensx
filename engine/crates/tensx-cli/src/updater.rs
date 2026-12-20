@@ -376,6 +376,12 @@ async fn fetch_latest_release() -> UpdateCheckInfo {
     }
 }
 
+#[cfg(unix)]
+fn replace_process(exe: &Path, args: &[String]) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(exe).args(args).exec()
+}
+
 /// Baixa, verifica SHA-256, substitui o binário `tensx` atomicamente e agenda o reinício gracioso.
 pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo) -> Result<()> {
     if !info.can_self_update {
@@ -525,6 +531,18 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
                     st.message = "Falha ao reiniciar o serviço".into();
                 });
             } else {
+                // Reuse the process on Unix. Spawning before exiting races the
+                // old listener for the same port and can strand the updater.
+                #[cfg(unix)]
+                {
+                    let error = replace_process(&exe_clone, &args_clone);
+                    restart_mgr.set_job(|st| {
+                        st.state = "error".into();
+                        st.error = Some(format!("Não foi possível reiniciar o TensX: {error}"));
+                        st.message = "Falha ao reiniciar o servidor".into();
+                    });
+                }
+                #[cfg(not(unix))]
                 match std::process::Command::new(&exe_clone).args(&args_clone).spawn() {
                     Ok(_) => {
                         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -604,6 +622,33 @@ pub async fn perform_self_update(mgr: Arc<UpdateManager>, info: UpdateCheckInfo)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_exec_replaces_process_without_port_race() {
+        const PHASE: &str = "TENSX_RESTART_TEST_PHASE";
+        if std::env::var(PHASE).as_deref() == Ok("1") {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            std::env::set_var("TENSX_RESTART_TEST_PORT", listener.local_addr().unwrap().port().to_string());
+            std::env::set_var(PHASE, "2");
+            let args = vec!["--exact".into(),
+                "updater::tests::unix_exec_replaces_process_without_port_race".into(), "--nocapture".into()];
+            panic!("exec falhou: {}", replace_process(&std::env::current_exe().unwrap(), &args));
+        }
+        if std::env::var(PHASE).as_deref() == Ok("2") {
+            let port = std::env::var("TENSX_RESTART_TEST_PORT").unwrap();
+            let _listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+            println!("REPLACED_PID={}", std::process::id());
+            return;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "updater::tests::unix_exec_replaces_process_without_port_race", "--nocapture"])
+            .env(PHASE, "1").stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = child.id();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("REPLACED_PID={pid}")));
+    }
 
     #[test]
     fn validates_redirect_and_checksum() {

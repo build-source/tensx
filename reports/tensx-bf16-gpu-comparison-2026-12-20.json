@@ -1,0 +1,103 @@
+{
+  "model": "mistralai/Ministral-3-3B-Instruct-2512-BF16",
+  "weights_sha256": {
+    "model-00001-of-00002.safetensors": "b3821ebc30884f66e3d26d339e161641f34b91ed916627011e7b08e5f1edd884",
+    "model-00002-of-00002.safetensors": "718d087fa591fd4356b7241f293c24219399d86f092d46cf36f765051498033a"
+  },
+  "reference": "Transformers",
+  "reference_device": "cuda",
+  "tokens": 64,
+  "repeats": 3,
+  "samples": [
+    {
+      "prompt": "Responda somente com o resultado de 17 + 25.",
+      "original": "42",
+      "original_tokens": [
+        3,
+        3,
+        3
+      ],
+      "original_seconds": [
+        0.1425,
+        0.1338,
+        0.13
+      ],
+      "tensx": "42",
+      "identical": true,
+      "tensx_tokens": [
+        2,
+        2,
+        2
+      ],
+      "tensx_seconds": [
+        0.1577,
+        0.1616,
+        0.165
+      ],
+      "median_original_seconds": 0.1338,
+      "median_tensx_seconds": 0.1616,
+      "original_over_tensx_latency_ratio": 0.828
+    },
+    {
+      "prompt": "Traduza Good morning para português. Responda só a tradução.",
+      "original": "Bom dia",
+      "original_tokens": [
+        4,
+        4,
+        4
+      ],
+      "original_seconds": [
+        0.1511,
+        0.1443,
+        0.1476
+      ],
+      "tensx": "Bom dia",
+      "identical": true,
+      "tensx_tokens": [
+        3,
+        3,
+        3
+      ],
+      "tensx_seconds": [
+        0.1765,
+        0.1875,
+        0.1747
+      ],
+      "median_original_seconds": 0.1476,
+      "median_tensx_seconds": 0.1765,
+      "original_over_tensx_latency_ratio": 0.836
+    },
+    {
+      "prompt": "Escreva uma linha de Python que imprima oi.",
+      "original": "Aqui está uma linha simples de Python que imprime \"olá\" (em inglês, \"hello\"):\n\n```python\nprint(\"oi\")\n```\n\nSe você quer \"olá\" em português, a linha é a mesma, pois \"oi\" é uma forma informal de saudação em português brasileiro. �",
+      "original_tokens": [
+        64,
+        64,
+        64
+      ],
+      "original_seconds": [
+        1.3291,
+        1.3806,
+        1.3462
+      ],
+      "tensx": "Aqui está uma linha simples de Python que imprime \"olá\" (em inglês, \"hello\"):\n\n```python\nprint(\"oi\")\n```\n\nSe você quer \"olá\" em português, a linha é a mesma, pois \"oi\" é uma forma informal de saudação em português brasileiro. �",
+      "identical": true,
+      "tensx_tokens": [
+        64,
+        64,
+        64
+      ],
+      "tensx_seconds": [
+        1.1822,
+        1.1094,
+        1.0822
+      ],
+      "median_original_seconds": 1.3462,
+      "median_tensx_seconds": 1.1094,
+      "original_over_tensx_latency_ratio": 1.213
+    }
+  ],
+  "candidate_device": "TensX CUDA",
+  "note": "Tempos incluem geração e preparação. TensX inclui HTTP. Dispositivos distintos não medem ganho. Amostras idênticas não provam equivalência geral.",
+  "measurement_note": "Mesmo GPU RTX 4070, BF16, geração gulosa, 64 tokens máximos, 3 repetições após aquecimento. Original via Transformers/PyTorch e candidato via HTTP TensX. Contagens podem divergir pela inclusão de EOS. Razão de latência acima de 1 favorece TensX. Amostra pequena, sem conclusão geral de desempenho."
+}

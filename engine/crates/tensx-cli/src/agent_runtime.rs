@@ -1954,11 +1954,19 @@ fn strip_schema_descriptions(schema: &mut Value) {
 }
 
 fn context_tool_priority(name: &str, prompt: &str) -> usize {
+    // Preserve tools named explicitly by the user before general topic matches.
+    if !name.is_empty() && prompt.to_ascii_lowercase().contains(name) {
+        return 0;
+    }
     let groups: &[(&[&str], &[&str])] = &[
         (&["calcul", "somar", "soma", "multiplic", "aritm", "quanto", "divis"], &["calculate"]),
         (&["pesquis", "internet", "web", "notícia", "noticia", "atualiz"], &["search_web", "web_fetch"]),
-        (&["navegador", "chrome", "browser", "screenshot"], &["browser_navigate"]),
+        (&["navegador", "chrome", "browser", "screenshot"], &["browser_navigate", "browser_read_page"]),
         (&["mcp"], &["mcp_discover", "mcp_call"]),
+        (&["clique", "clicar", "click"], &["browser_click"]),
+        (&["digite", "preencha", "browser_type"], &["browser_type"]),
+        (&["role", "rolar", "scroll"], &["browser_scroll"]),
+        (&["screenshot", "captura de tela"], &["browser_screenshot"]),
         (&["agente", "subagente", "paraleliz"], &["invoke_subagent", "send_message", "list_subagents"]),
         (&["plano", "etapas", "passos"], &["update_steps", "update_focus"]),
         (&["program", "código", "codigo", "python", "crie", "criar", "arquivo", "file"], &["write_file", "read_file", "run_command"]),
@@ -1970,7 +1978,7 @@ fn context_tool_priority(name: &str, prompt: &str) -> usize {
     for (i, (words, tools)) in groups.iter().enumerate() {
         if words.iter().any(|w| normalized.contains(&normalize_search_text(w))) {
             if let Some(j) = tools.iter().position(|t| *t == name) {
-                return i * 10 + j;
+                return 10 + i * 10 + j;
             }
         }
     }
@@ -1991,9 +1999,9 @@ fn agent_context_payload(
 ) -> Value {
     if level == 0 {
         return json!({"messages": messages, "tools": tools, "stream": true,
-            "temperature": 0.2, "max_tokens": 2048});
+            "temperature": 0.0, "max_tokens": 2048});
     }
-    let limit = match level { 1 => 6, 2 => 4, _ => 3 };
+    let limit = match level { 1 => 10, 2 => 4, _ => 3 };
     let mut ranked: Vec<(usize, usize, Value)> = tools.iter().enumerate().map(|(i, tool)| {
         let name = tool.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
         (context_tool_priority(name, prompt), i, tool.clone())
@@ -2044,7 +2052,13 @@ fn agent_context_payload(
         }
     }
     json!({"messages": view, "tools": reduced, "stream": true,
-        "temperature": 0.2, "max_tokens": if level == 1 { 768 } else { 512 }})
+        "temperature": 0.0, "max_tokens": if level == 1 { 2048 } else if level == 2 { 768 } else { 512 }})
+}
+
+fn explicitly_without_tools(prompt: &str) -> bool {
+    let text = normalize_search_text(prompt);
+    ["sem usar ferramentas", "sem ferramentas", "nao use ferramentas", "do not use tools", "without tools"]
+        .iter().any(|phrase| text.contains(phrase))
 }
 
 fn compact_schema_node(node: &Value, depth: usize) -> Value {
@@ -2393,7 +2407,9 @@ fn build_agent_system_prompt(
          3. Em tarefas multi-etapas, mantenha o usuário informado com `update_steps` e `update_focus`. Use `create_artifact` para planos/relatórios (`request_feedback: true` quando precisar de aprovação) e `ask_question` para alinhar decisões ambíguas.\n\
          4. Você tem acesso à internet em tempo real: use `search_web` para pesquisas na web e `web_fetch` para ler URLs; use `invoke_subagent` / `send_message` / `list_subagents` para paralelizar subtarefas independentes.\n\
          5. Se o usuário negar uma aprovação, respeite e proponha alternativa segura.\n\
-         6. Responda em pt-BR de forma objetiva (ou no idioma do usuário).",
+         6. Responda em português brasileiro claro e completo, salvo se o usuário pedir outro idioma. \
+         Preserve a ortografia e use Markdown válido. Apresente código em blocos com a linguagem indicada. \
+         Ao citar um arquivo, use seu caminho completo e exato.",
         cwd.display(),
         os_info,
         approval_mode,
@@ -3031,6 +3047,7 @@ async fn stream_chat_completion_step(
     let mut raw_buf: Vec<u8> = Vec::new();
     let mut step_thinking = String::new();
     let mut step_content = String::new();
+    let mut canonical_content: Option<String> = None;
     let mut tc_acc: BTreeMap<usize, StreamedToolCallAcc> = BTreeMap::new();
     let mut next_unindexed_base: usize = 0;
     let mut done_marker = false;
@@ -3080,6 +3097,9 @@ async fn stream_chat_completion_step(
             let Ok(ev) = serde_json::from_str::<Value>(data) else {
                 continue;
             };
+            if let Some(content) = ev.get("tensx_final_content").and_then(Value::as_str) {
+                canonical_content = Some(content.to_owned());
+            }
 
             if let Some(err_msg) = ev
                 .get("error")
@@ -3231,6 +3251,9 @@ async fn stream_chat_completion_step(
         })
         .collect();
 
+    if let Some(content) = canonical_content {
+        step_content = content;
+    }
     Ok(StreamStepOutcome {
         thinking: step_thinking,
         content: step_content,
@@ -3437,7 +3460,7 @@ async fn run_agent_loop(
     } else {
         format!(
             "Você é o agente local TensX. Workspace: `{}` | OS: {} | Aprovação: `{}` | Data/hora: {}.\n\
-             Use somente as ferramentas fornecidas. Inspecione arquivos antes de editar. Prefira edit_file para alterações pontuais. Valide mudanças quando útil. Respeite negativas de aprovação. Responda no idioma do usuário. Use calculate para conferir cálculos.\n\
+             Use somente as ferramentas fornecidas. Inspecione arquivos antes de editar. Prefira edit_file para alterações pontuais. Valide mudanças quando útil. Respeite negativas de aprovação. Responda em português brasileiro, salvo pedido de outro idioma. Use Markdown válido e blocos de código com linguagem. Preserve caminhos de arquivos completos. Use calculate para conferir cálculos.\n\
              Chrome CDP: {}. MCPs: {}. Para MCPs use mcp_discover e mcp_call quando disponíveis.",
             cwd.display(), std::env::consts::OS, approval_mode, datetime_str,
             if req.enable_browser { "ativo" } else { "desativado" },
@@ -3553,7 +3576,9 @@ async fn run_agent_loop(
     let mut session_allow_all = false;
     let mut last_final_text = String::new();
     let mut completed_steps: usize = 0;
-    let mut context_level = 0usize;
+    // Evita enviar todo o catálogo de ferramentas no primeiro passo. O contexto
+    // compacto mantém as ferramentas prioritárias e ainda pode ser reduzido.
+    let mut context_level = 1usize;
     let mut fetched_urls = HashMap::<String, String>::new();
     let mut finish_web = false;
     let mut evidence = crate::tool_evidence::ToolEvidence::default();
@@ -3591,6 +3616,8 @@ async fn run_agent_loop(
             );
             if finish_web { payload.as_object_mut().unwrap().remove("tools"); }
             payload["enable_thinking"] = Value::Bool(req.enable_thinking);
+            payload["tensx_final_content"] = Value::Bool(true);
+            if explicitly_without_tools(&req.prompt) { payload.as_object_mut().unwrap().remove("tools"); }
             if let Some(budget) = retry_budget {
                 payload["max_tokens"] = json!(budget);
             }
@@ -5326,6 +5353,13 @@ mod tests {
     }
 
     #[test]
+    fn respects_explicit_no_tools_request() {
+        assert!(explicitly_without_tools("Responda em português, sem usar ferramentas."));
+        assert!(explicitly_without_tools("Do not use tools for this answer."));
+        assert!(!explicitly_without_tools("Crie um programa Python e teste no terminal."));
+    }
+
+    #[test]
     fn small_context_keeps_relevant_tools_and_current_turn() {
         let tools = select_agent_tool_schemas(builtin_tool_schemas(true), vec![], "Faça um programa em Python", &[]);
         let messages = vec![
@@ -5352,6 +5386,32 @@ mod tests {
         assert!(smallest["messages"][3]["content"].as_str().unwrap().len() < 250);
         assert!(smallest["messages"][5]["content"].as_str().unwrap().len() > 900);
         assert_eq!(messages[5]["content"].as_str().unwrap().len(), 4000);
+    }
+
+    #[test]
+    fn compact_context_keeps_explicit_browser_and_mcp_tools() {
+        let mut tools = builtin_tool_schemas(true);
+        tools.extend(crate::agent_tools::mcp_lazy_tool_schemas());
+        let prompt = "Use browser_navigate, browser_read_page, mcp_discover e mcp_call.";
+        for level in [1, 2] {
+            let payload = agent_context_payload(
+                &[json!({"role":"user","content":prompt})], &tools, "", "", prompt, level,
+            );
+            let names: Vec<_> = payload["tools"].as_array().unwrap().iter()
+                .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect();
+            for name in ["browser_navigate", "browser_read_page", "mcp_discover", "mcp_call"] {
+                assert!(names.contains(&name), "{name} ausente no nível {level}: {names:?}");
+            }
+        }
+        let payload = agent_context_payload(
+            &[json!({"role":"user","content":"Use o navegador e os MCPs."})],
+            &tools, "", "", "Use o navegador e os MCPs.", 2,
+        );
+        let names: Vec<_> = payload["tools"].as_array().unwrap().iter()
+            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect();
+        for name in ["browser_navigate", "browser_read_page", "mcp_discover", "mcp_call"] {
+            assert!(names.contains(&name), "{name} ausente: {names:?}");
+        }
     }
 
     #[test]

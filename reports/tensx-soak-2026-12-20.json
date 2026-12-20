@@ -1,0 +1,40 @@
+{
+  "status": "passed",
+  "elapsed_seconds": 307.6199480210016,
+  "iterations": 39,
+  "requests": 42,
+  "errors": [],
+  "latency_median_seconds": 9.04231350199916,
+  "latency_p95_seconds": 9.398451791999832,
+  "resource_samples": [
+    {
+      "elapsed_seconds": 9.164304073001404,
+      "rss_bytes": 18618486784,
+      "gpu_used_bytes": [
+        11900289024
+      ]
+    },
+    {
+      "elapsed_seconds": 81.32219431400154,
+      "rss_bytes": 18692931584,
+      "gpu_used_bytes": [
+        11773411328
+      ]
+    },
+    {
+      "elapsed_seconds": 158.82955831000072,
+      "rss_bytes": 18752991232,
+      "gpu_used_bytes": [
+        11927552000
+      ]
+    },
+    {
+      "elapsed_seconds": 240.76293655300105,
+      "rss_bytes": 18805751808,
+      "gpu_used_bytes": [
+        11577327616
+      ]
+    }
+  ],
+  "note": "VRAM inclui outros processos. A duração não comprova ausência de vazamentos."
+}

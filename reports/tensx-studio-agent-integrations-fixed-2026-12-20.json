@@ -1,0 +1,96 @@
+{
+  "status": "done",
+  "checks": {
+    "completed": true,
+    "browser_navigate": true,
+    "browser_read": true,
+    "mcp_discover": true,
+    "filesystem": true,
+    "memory": true
+  },
+  "direct": {
+    "filesystem": {
+      "ok": true,
+      "tools_count": 18
+    },
+    "memory": {
+      "ok": true,
+      "tools_count": 9
+    },
+    "browser": {
+      "active": true,
+      "screenshot": true
+    }
+  },
+  "successful_tools": [
+    "browser_navigate",
+    "browser_read_page",
+    "mcp_discover",
+    "mcp_call",
+    "mcp_discover",
+    "mcp_call"
+  ],
+  "approvals": [
+    {
+      "name": "browser_navigate",
+      "decision": "allow"
+    },
+    {
+      "name": "browser_read_page",
+      "decision": "allow"
+    },
+    {
+      "name": "mcp_call",
+      "decision": "allow"
+    },
+    {
+      "name": "mcp_call",
+      "decision": "allow"
+    }
+  ],
+  "calls": [
+    {
+      "name": "browser_navigate",
+      "mcp_tool": null,
+      "argument_keys": [
+        "url"
+      ]
+    },
+    {
+      "name": "browser_read_page",
+      "mcp_tool": null,
+      "argument_keys": [
+        "max_chars"
+      ]
+    },
+    {
+      "name": "mcp_discover",
+      "mcp_tool": null,
+      "argument_keys": [
+        "query"
+      ]
+    },
+    {
+      "name": "mcp_call",
+      "mcp_tool": "mcp__filesystem__read_text_file",
+      "argument_keys": [
+        "arguments",
+        "tool"
+      ]
+    },
+    {
+      "name": "mcp_discover",
+      "mcp_tool": null,
+      "argument_keys": [
+        "query"
+      ]
+    },
+    {
+      "name": "mcp_call",
+      "mcp_tool": "mcp__memory__read_graph",
+      "argument_keys": [
+        "tool"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+[
+  {
+    "suite": "python",
+    "status": "passed",
+    "seconds": 4.22
+  },
+  {
+    "suite": "javascript",
+    "status": "passed",
+    "seconds": 0.08
+  },
+  {
+    "suite": "reference",
+    "status": "passed",
+    "seconds": 0.05
+  },
+  {
+    "suite": "shell",
+    "status": "passed",
+    "seconds": 0.01
+  },
+  {
+    "suite": "rust",
+    "status": "passed",
+    "seconds": 0.51
+  },
+  {
+    "suite": "profiles",
+    "status": "passed",
+    "seconds": 1.57
+  },
+  {
+    "suite": "contracts",
+    "status": "passed",
+    "seconds": 0.18
+  },
+  {
+    "suite": "studio-api",
+    "status": "passed",
+    "seconds": 0.19
+  },
+  {
+    "suite": "studio-responsive",
+    "status": "passed",
+    "seconds": 3.92
+  },
+  {
+    "suite": "studio-interactions",
+    "status": "passed",
+    "seconds": 4.38
+  },
+  {
+    "suite": "browser-mcp",
+    "status": "passed",
+    "seconds": 51.42
+  }
+]

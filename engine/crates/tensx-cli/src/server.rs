@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.6-chat-stream';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.7-chat-stream';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -778,6 +778,9 @@ struct OpenAiChatReq {
     messages: Vec<ChatMessage>,
     #[serde(default)]
     tensx_context: Option<ContextOptions>,
+    /// Solicita ao stream interno o texto final decodificado integralmente.
+    #[serde(default)]
+    tensx_final_content: bool,
     #[serde(default)]
     tools: Option<Vec<Value>>,
     #[serde(default)]
@@ -2947,6 +2950,17 @@ async fn studio_agent_run(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         )
             .into_response();
     }
+    // Uma execução de agente mantém o mesmo modelo em todos os passos. O tamanho
+    // crescente das respostas de ferramentas não deve disparar trocas de modelo.
+    let mut req = req;
+    if crate::auto_routing::is_auto(req.model.as_deref()) {
+        match resolve_requested_model(&state, Some("auto"), &req.prompt, req.prompt.chars().count(),
+            crate::auto_routing::Requirements { tools: true, thinking: req.enable_thinking, vision: false }) {
+            Ok(model) => req.model = model,
+            Err(e) => return routing_error(e),
+        }
+    }
+    let resolved_model = req.model.clone();
     let host = if state.cfg.host == "0.0.0.0" || state.cfg.host == "::" {
         "127.0.0.1"
     } else {
@@ -2961,7 +2975,7 @@ async fn studio_agent_run(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         req,
         Some(Arc::clone(&state.db)),
     );
-    Json(json!({ "run_id": run_id })).into_response()
+    Json(json!({ "run_id": run_id, "resolved_model": resolved_model })).into_response()
 }
 
 // ---------- TensX Studio: Navegador Interno ao Vivo (Chrome CDP compartilhado) ----------
@@ -6539,15 +6553,17 @@ async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) ->
             } else {
                 "stop"
             };
-            let end_chunk = json!({
+            let mut end_chunk = json!({
                 "id": cmpl_id,
                 "object": "chat.completion.chunk",
                 "created": created_ts,
                 "model": mname,
                 "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]
-            })
-            .to_string();
-            let _ = tx.send(Event::default().data(end_chunk));
+            });
+            if req.tensx_final_content {
+                end_chunk["tensx_final_content"] = Value::String(clean_final);
+            }
+            let _ = tx.send(Event::default().data(end_chunk.to_string()));
             if include_usage {
                 let usage_chunk = json!({
                     "id": cmpl_id,

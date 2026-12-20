@@ -141,9 +141,11 @@ test('Controle web persiste a escolha e informa a mudança', () => {
   const { context, storage, notices } = toggleControls([], 'none');
   context.composerWebBtn.click();
   assert.equal(context.webSearchEnabled, true);
+  assert.equal(context.composerWebBtn.attributes['aria-pressed'], 'true');
   assert.equal(storage.get('web'), '1');
   context.composerWebBtn.click();
   assert.equal(context.webSearchEnabled, false);
+  assert.equal(context.composerWebBtn.attributes['aria-pressed'], 'false');
   assert.equal(storage.get('web'), '0');
   assert.match(notices.at(-1), /desativado/);
 });

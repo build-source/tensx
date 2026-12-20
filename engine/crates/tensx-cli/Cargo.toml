@@ -20,7 +20,7 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 jsonschema = { version = "0.66.1", default-features = false }
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 axum.workspace = true
 futures-util.workspace = true
 tokio-stream.workspace = true

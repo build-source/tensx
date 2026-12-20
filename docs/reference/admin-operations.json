@@ -3519,6 +3519,10 @@
                   }
                 ]
               },
+              "tensx_final_content": {
+                "description": "Solicita ao stream interno o texto final decodificado integralmente.",
+                "type": "boolean"
+              },
               "tool_choice": {
                 "anyOf": [
                   {},

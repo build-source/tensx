@@ -31,6 +31,7 @@ mod model_plan;
 mod remote_access;
 mod server;
 mod storage;
+mod model_storage;
 mod studio_features;
 #[cfg(feature = "bundled-studio")]
 mod studio_ui;
@@ -966,6 +967,9 @@ async fn main() -> Result<()> {
                         .unwrap_or_else(|| PathBuf::from("models"))
                 });
             let _ = std::fs::create_dir_all(&effective_models_dir);
+            if !inference_only && (models_dir.is_some() || bundle.is_none()) {
+                model_storage::prepare(&effective_models_dir).await;
+            }
             let srv_cfg = server::ServerConfig {
                 host,
                 port,
@@ -1013,7 +1017,10 @@ async fn main() -> Result<()> {
                     );
                 }
                 Some((model_name, model))
-            } else if let Some(first) = catalog.iter().find(|m| m.supported).cloned() {
+            } else if let Some(first) = catalog.iter().filter(|m| m.supported)
+                .min_by(|a, b| a.size_bytes.cmp(&b.size_bytes)
+                    .then_with(|| a.reasoning.cmp(&b.reasoning))
+                    .then_with(|| a.name.cmp(&b.name))).cloned() {
                 let model = tensx_model::AnyTensxModel::load(&first.path, max_seq, verify, true, expert_cache, prewarm)?;
                 Some((first.name, model))
             } else {
@@ -1108,6 +1115,13 @@ async fn launch_studio_window(
     expert_cache: usize,
     prefer_browser: bool,
 ) -> Result<()> {
+    let storage_models_dir = models_dir.clone().unwrap_or_else(|| {
+        storage::default_db_path()
+            .parent()
+            .map(|p| p.join("models"))
+            .unwrap_or_else(|| PathBuf::from("models"))
+    });
+    model_storage::prepare(&storage_models_dir).await;
     let url = format!("http://127.0.0.1:{}/", port);
     if !is_server_healthy(port).await {
         let effective_models_dir = models_dir.unwrap_or_else(|| {
