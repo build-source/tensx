@@ -208,6 +208,7 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, workspace_root: &Path) 
         | "memory_search"
         | "sequential_thinking"
         | "mcp_discover"
+        | "request_tool_group"
         | "update_steps"
         | "update_focus"
         | "ask_question"

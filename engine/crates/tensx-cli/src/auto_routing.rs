@@ -1,6 +1,6 @@
 //! Seleção local de modelos instalados para o modo Automático.
 use anyhow::{ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,9 +10,11 @@ pub enum Tier {
     Quality,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
+    /// Modelo local explicitamente escolhido para classificação semântica.
+    pub router_model: Option<String>,
     pub fast: Option<String>,
     pub balanced: Option<String>,
     pub quality: Option<String>,
@@ -80,6 +82,15 @@ pub fn classify(text: &str, history_chars: usize) -> Tier {
     if text.chars().count() > 2000 || history_chars > 16000 || hard.iter().any(|s| text.contains(s))
     {
         Tier::Quality
+    } else if ["revise", "revisar", "audite", "auditar"].iter().any(|v| text.trim_start().starts_with(v))
+        && ["código", "codigo", "segurança", "seguranca", "concorrência", "concorrencia", "api", "rust"]
+            .iter().any(|topic| text.contains(topic))
+    {
+        Tier::Quality
+    } else if ["ajuste ", "escreva ", "execute ", "pesquise ", "abra ", "descubra ", "consulte ",
+        "corrija ", "configure ", "gere "].iter().any(|v| text.trim_start().starts_with(v))
+    {
+        Tier::Balanced
     } else if text.chars().count() <= 180 && history_chars <= 3000 {
         Tier::Fast
     } else {

@@ -18,6 +18,7 @@ const PARTIAL_SIDE_PANE: &str = include_str!("studio_ui/partials/side_pane.html"
 const PARTIAL_MODALS: &str = include_str!("studio_ui/partials/modals.html");
 
 const JS_MODULES: &[(&str, &str)] = &[
+    ("00_skill_selection.js", include_str!("studio_ui/js/00_skill_selection.js")),
     ("00_auth.js", include_str!("studio_ui/js/00_auth.js")),
     ("01_state_helpers.js", include_str!("studio_ui/js/01_state_helpers.js")),
     ("01_sync_helpers.js", include_str!("studio_ui/js/01_sync_helpers.js")),

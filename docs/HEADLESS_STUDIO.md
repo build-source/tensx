@@ -168,6 +168,24 @@ No Windows, use `install-profile.ps1 -Rollback`. A operação alterna com o back
 
 O atualizador visual identifica instalações gerenciadas pelos instaladores de perfil e orienta a atualização pelo instalador. Instalações antigas mantêm o mecanismo anterior.
 
+## Roteamento semântico no Studio
+
+Em **Skills → Desta Conversa → Modelo de roteamento automático**, é possível escolher um modelo local instalado. Ele sugere Skills e grupos de ferramentas para pedidos que precisam de análise adicional. No modo Automático, a classificação local escolhe o nível rápido, equilibrado ou qualidade e o modelo de resposta entre os instalados que atendem aos requisitos. A seleção manual do modelo e das Skills continua disponível.
+
+O agente recebe os grupos sugeridos e pode solicitar outros com `request_tool_group`. MCPs são descobertos sob demanda por `mcp_discover`. A disponibilidade de navegador e MCP e as aprovações existentes continuam sendo verificadas pelo runtime. O seletor não executa ferramentas. O chat respeita a opção de busca web desativada.
+
+A configuração padrão usa seleção local determinística. Pedidos simples e intenções explícitas dispensam o seletor semântico. Para os demais, se o seletor estiver indisponível, exceder 15 segundos ou retornar uma decisão inválida, o Studio usa a seleção local. Após duas falhas, as chamadas ao seletor ficam em pausa por 60 segundos. A classificação recebe o pedido, até três mensagens recentes e metadados das Skills, sem o conteúdo integral delas. O servidor mantém um modelo carregado por vez, portanto um seletor separado pode aumentar a latência por troca de pesos. Meça o tempo no seu equipamento antes de habilitá-lo.
+
+Saudações isoladas dispensam a chamada ao seletor. Decisões válidas são reutilizadas por até cinco minutos quando pedido, contexto, metadados, modelo e permissões coincidem. O cache é limitado a 128 entradas e armazena hashes das entradas.
+
+As operações `routing_settings`, `set_routing_settings` e `routing_plan` estão na referência administrativa. A configuração é persistida em `auto-routing.json` no diretório de modelos.
+
+## Skills no Studio
+
+O Studio usa seleção automática por mensagem por padrão. A seleção local compara a tarefa com os temas, nomes, descrições e atalhos das Skills instaladas. Quando há correspondências locais, elas têm prioridade. O seletor semântico opcional pode sugerir Skills adicionais quando não há correspondência local. A seleção funciona no chat e no agente e pode falhar em pedidos ambíguos.
+
+Em **Skills → Desta Conversa**, a opção manual permite manter Skills fixas para a conversa neste navegador. O seletor de modo é uma preferência local do navegador. As Skills escolhidas manualmente são salvas na conversa. Um comando explícito como `/rust` ou `/docs` prioriza a Skill correspondente naquele turno. Em pedidos ambíguos, use o atalho ou o modo manual.
+
 ## MCP e IDEs
 
 Inicie o servidor TensX antes de conectar a IDE. O comando abaixo implementa MCP por stdin/stdout e consulta o servidor HTTP local.

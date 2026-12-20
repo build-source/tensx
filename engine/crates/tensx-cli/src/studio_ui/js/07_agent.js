@@ -711,17 +711,25 @@
         .map(m => ({ role: m.role, content: m.content || '' }));
 
       try {
+        await window.loadAllSkills(agentCwd);
+        const turnPlan = typeof window.planTensxTurn === 'function'
+          ? await window.planTensxTurn(conv, userPrompt, { model: selectedModel, agent: true,
+              browser: agentBrowserEnabled, mcp: agentMcpEnabled, web: true, thinking: thinkEnabled })
+          : null;
+        const turnSkills = typeof window.skillsForPlannedTurn === 'function'
+          ? window.skillsForPlannedTurn(conv, userPrompt, turnPlan) : window.skillsForTurn(conv, userPrompt);
         const startRes = await fetch('/api/studio/agent/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             prompt: userPrompt,
-            model: selectedModel,
+            model: turnPlan?.model || selectedModel,
             approval_mode: agentApprovalMode,
             cwd: agentCwd || undefined,
             enable_browser: agentBrowserEnabled,
             enable_mcp: agentMcpEnabled,
-            enable_thinking: thinkEnabled,
+            enable_thinking: turnPlan?.thinking ?? thinkEnabled,
+            routing_tool_groups: turnPlan ? (turnPlan.tool_groups || []) : undefined,
             max_steps: agentOpts.goal_mode ? 50 : 20,
             session_id: conv.id,
             conv_id: conv.id,
@@ -729,7 +737,7 @@
             verification_command: agentOpts.verification_command || null,
             grill_mode: !!agentOpts.grill_mode,
             client_datetime: typeof formatLocalDateTimeForPrompt === 'function' ? formatLocalDateTimeForPrompt() : '',
-            active_skills: Array.isArray(conv.activeSkills) ? conv.activeSkills : [],
+            active_skills: turnSkills.map(s => s.id),
             history,
           }),
         });

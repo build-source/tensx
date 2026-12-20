@@ -99,6 +99,40 @@ try {
     }
     await station(false);
   });
+  await check('templates e edição de Skills isoladas', async () => {
+    await click('#composer-skills-btn');
+    await click('[data-skilltab="templates"]');
+    assert.equal(await page.locator('.tpl-inst-global').count(), 6);
+    for (let i = 0; i < 6; i++) {
+      const response = page.waitForResponse(r => r.url().endsWith('/api/studio/skills') && r.request().method() === 'POST');
+      await page.locator('.tpl-inst-global').nth(i).click();
+      assert.ok((await response).ok());
+      await page.locator('.tpl-inst-global').nth(i).getByText('Reinstalar Global').waitFor();
+    }
+    const project = join(temp, 'skills-project');
+    await mkdir(project);
+    await page.evaluate(p => window.activateStudioProject(p, 'Projeto de teste'), project);
+    const projectSave = page.waitForResponse(r => r.url().endsWith('/api/studio/skills') && r.request().method() === 'POST');
+    await page.locator('.tpl-inst-proj').first().click();
+    assert.ok((await projectSave).ok());
+    await page.locator('[data-skilltab="library"]').click();
+    const review = page.locator('#skills-library-list > div').filter({ hasText: 'Code Review Rigoroso' });
+    await review.locator('.lib-sk-edit').click();
+    await click('#sk-cancel-edit');
+    assert.equal(await page.locator('#sk-name').inputValue(), '');
+    await review.locator('.lib-sk-edit').click();
+    await page.locator('#sk-desc').fill('Descrição editada de teste');
+    const edit = page.waitForResponse(r => r.url().endsWith('/api/studio/skills') && r.request().method() === 'POST');
+    await click('#skill-save-form button[type=submit]');
+    assert.ok((await edit).ok());
+    const data = await (await page.request.get(base + '/api/studio/skills')).json();
+    const matches = data.skills.filter(s => s.name === 'Code Review Rigoroso');
+    assert.equal(matches.length, 1, 'A edição duplicou a Skill');
+    assert.equal(matches[0].id, 'code-review-pro');
+    assert.equal(matches[0].description, 'Descrição editada de teste');
+    await page.evaluate(() => window.activateStudioProject('', ''));
+    await click('#close-skills-modal');
+  });
   await check('busca rápida e fechamento por Escape', async () => {
     await click('#open-cmd-palette-btn'); await visible('#cmd-palette-modal');
     await page.keyboard.press('Escape'); await hidden('#cmd-palette-modal');
@@ -143,6 +177,19 @@ try {
     await click('#clear-system-prompt-btn');
     assert.equal(await page.locator('#conv-system-prompt').inputValue(), '');
     await click('#close-drawer-btn');
+    await click('#composer-skills-btn');
+    await click('[data-skilltab="conversation"]');
+    await page.locator('#skill-selection-mode').selectOption('manual');
+    const skillToggles = page.locator('#skills-conv-list .conv-sk-toggle');
+    assert.equal(await skillToggles.count(), 6);
+    for (let i = 0; i < 6; i++) {
+      const activation = page.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith('/meta'));
+      await skillToggles.nth(i).click();
+      assert.ok((await activation).ok());
+      await skillToggles.nth(i).getByText('Ativa ✓').waitFor();
+    }
+    const installedSkills = (await (await page.request.get(base + '/api/studio/skills')).json()).skills;
+    await click('#close-skills-modal');
     let chatBody;
     await page.route('**/api/studio/web/search', route => route.fulfill({
       json: { context_block: '', results: [] },
@@ -164,10 +211,56 @@ try {
     await page.getByText('Resposta simulada.', { exact: true }).waitFor({ timeout: 15000 });
     assert.ok((await savedResponse).ok(), 'Falha ao salvar resposta simulada');
     assert.ok(chatBody?.messages?.some(m => m.role === 'user' && m.content.includes('Teste isolado')));
+    const systemContent = chatBody?.messages?.filter(m => m.role === 'system').map(m => m.content).join('\n') || '';
+    assert.ok(systemContent.includes('Skills Ativas da Conversa'));
+    for (const skill of installedSkills) {
+      assert.ok(systemContent.includes(skill.content), `A Skill ${skill.id} não foi enviada ao chat`);
+    }
     assert.equal(chatBody.options.temperature, 0.7);
     const saved = await (await page.request.get(base + '/api/studio/conversations/' + id)).json();
     assert.equal(saved.pinned, true);
     assert.equal(saved.starred, true);
+    await click('#composer-skills-btn');
+    await page.locator('#skill-selection-mode').selectOption('auto');
+    await click('#close-skills-modal');
+    const autoRequest = page.waitForRequest(r => r.url().endsWith('/api/chat') && r.method() === 'POST');
+    await page.locator('#prompt-input').fill('Crie uma migração SQL no PostgreSQL');
+    await click('#send-btn');
+    const autoBody = (await autoRequest).postDataJSON();
+    const autoSystem = autoBody.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+    const sqlSkill = installedSkills.find(s => s.id === 'sql-api-architect');
+    const rustSkill = installedSkills.find(s => s.id === 'rust-systems');
+    assert.ok(autoSystem.includes(sqlSkill.content), 'A Skill SQL não foi selecionada');
+    assert.ok(!autoSystem.includes(rustSkill.content), 'Uma Skill não relacionada foi enviada');
+    await page.getByText('Resposta simulada.', { exact: true }).nth(1).waitFor({ timeout: 15000 });
+    const settings = await (await page.request.get(base + '/api/studio/routing/settings')).json();
+    assert.equal(settings.router_model, null);
+    assert.equal((await page.request.post(base + '/api/studio/routing/settings', {
+      data: { router_model: 'modelo-inexistente' },
+    })).status(), 400);
+    await page.route('**/api/studio/routing/plan', route => route.fulfill({
+      json: { source: 'semantic', tier: 'quality', model: 'modelo-selecionado',
+        thinking: false, skills: [rustSkill.id], tool_groups: ['calculate', 'files'] },
+    }));
+    const semanticChat = page.waitForRequest(r => r.url().endsWith('/api/chat') && r.method() === 'POST');
+    await page.locator('#prompt-input').fill('Faça uma análise semântica');
+    await click('#send-btn');
+    const semanticBody = (await semanticChat).postDataJSON();
+    assert.equal(semanticBody.model, 'modelo-selecionado');
+    assert.ok(semanticBody.messages.some(m => m.role === 'system' && m.content.includes(rustSkill.content)));
+    await page.getByText('Resposta simulada.', { exact: true }).nth(2).waitFor({ timeout: 15000 });
+    await page.route('**/api/studio/agent/run', route => route.fulfill({ status: 400, json: { error: 'Teste isolado' } }));
+    await click('#header-agent-btn');
+    const agentRequest = page.waitForRequest(r => r.url().endsWith('/api/studio/agent/run') && r.method() === 'POST');
+    await page.locator('#prompt-input').fill('Investigue o erro de timeout, revise Rust e SQL');
+    await click('#send-btn');
+    const agentBody = (await agentRequest).postDataJSON();
+    assert.deepEqual(new Set(agentBody.active_skills), new Set(['systematic-debug', 'code-review-pro', 'rust-systems', 'sql-api-architect']));
+    assert.deepEqual(agentBody.routing_tool_groups, ['calculate', 'files']);
+    assert.equal(agentBody.model, 'modelo-selecionado');
+    await click('#mode-chat-btn');
+    await page.unroute('**/api/studio/agent/run');
+    await page.unroute('**/api/studio/routing/plan');
     await page.unroute('**/api/chat');
     await page.unroute('**/api/studio/web/search');
     await item.hover(); await item.locator('.del-conv-btn').click();

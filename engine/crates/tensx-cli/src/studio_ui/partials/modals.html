@@ -722,7 +722,20 @@
       </div>
       <div class="flex-1 overflow-y-auto p-4 min-h-0">
         <div id="skills-view-conversation" class="flex flex-col gap-3">
-          <div class="text-[12px] text-on-surface-variant">Ative apenas as skills necessárias para <b>esta conversa</b> (ou digite seu <code class="font-mono text-secondary">/comando</code> no chat). Zero desperdício de contexto!</div>
+          <div class="flex flex-col gap-1.5 p-3 rounded-xl border border-outline-variant/60">
+            <label for="semantic-router-model" class="text-[12px] font-semibold text-on-surface">Modelo de roteamento automático</label>
+            <select id="semantic-router-model" class="px-2 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-on-surface text-[12px]">
+              <option value="">Seleção local padrão</option>
+            </select>
+            <p class="text-[11px] text-on-surface-variant">Opcional. Um modelo local classifica a tarefa e sugere Skills, ferramentas e modelo. Pode causar troca de modelo e aumentar a latência. Permissões continuam sendo exigidas.</p>
+          </div>
+          <label class="flex items-center gap-2 text-[12px] text-on-surface-variant">Seleção de Skills
+            <select id="skill-selection-mode" class="px-2 py-1 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-on-surface">
+              <option value="auto">Automática (recomendada)</option>
+              <option value="manual">Manual</option>
+            </select>
+          </label>
+          <div id="skill-selection-hint" class="text-[12px] text-on-surface-variant"></div>
           <div id="skills-conv-list" class="flex flex-col gap-2"></div>
         </div>
         <div id="skills-view-library" class="hidden flex flex-col gap-3">
@@ -741,7 +754,8 @@
             </div>
             <input id="sk-desc" type="text" placeholder="Descrição curta (quando usar)" class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 text-[12px] text-on-surface" />
             <textarea id="sk-content" rows="4" placeholder="Instruções Markdown da skill..." class="px-2.5 py-1.5 rounded-lg bg-surface-container-lowest border border-outline-variant/70 font-mono text-[12px] text-on-surface"></textarea>
-            <div class="flex justify-end">
+            <div class="flex justify-end gap-2">
+              <button id="sk-cancel-edit" type="button" class="hidden px-3.5 py-1.5 rounded-lg border border-outline-variant/60 text-on-surface-variant text-[12px]">Cancelar edição</button>
               <button type="submit" class="px-3.5 py-1.5 rounded-lg bg-primary/20 hover:bg-primary/30 border border-primary/40 text-primary text-[12px] font-semibold">Salvar SKILL.md</button>
             </div>
           </form>

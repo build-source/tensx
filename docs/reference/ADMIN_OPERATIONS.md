@@ -11,7 +11,7 @@ Use `tensx admin describe NOME` para consultar a versão instalada.
 | `agent_audit` | GET | `/api/studio/agent/audit` | `query.limit` |
 | `agent_events` | GET | `/api/studio/agent/events/:id` | `path.id` · `query.after` |
 | `agent_info` | GET | `/api/studio/agent/info` | — |
-| `agent_run` | POST | `/api/studio/agent/run` | `body.prompt, model, approval_mode, cwd, enable_browser, enable_mcp, enable_thinking, max_steps, session_id, conv_id, history, goal_mode, verification_command, grill_mode, client_datetime, active_skills` |
+| `agent_run` | POST | `/api/studio/agent/run` | `body.prompt, model, approval_mode, cwd, enable_browser, enable_mcp, enable_thinking, max_steps, session_id, conv_id, history, goal_mode, verification_command, grill_mode, client_datetime, active_skills, routing_tool_groups` |
 | `agent_stop` | POST | `/api/studio/agent/stop/:id` | `path.id` |
 | `auth_login` | POST | `/api/studio/auth/login` | `body.key` |
 | `auth_logout` | POST | `/api/studio/auth/logout` | — |
@@ -101,11 +101,14 @@ Use `tensx admin describe NOME` para consultar a versão instalada.
 | `remote_tunnel_start` | POST | `/api/studio/remote/tunnel/start` | — |
 | `remote_tunnel_stop` | POST | `/api/studio/remote/tunnel/stop` | — |
 | `restore_checkpoint` | POST | `/api/studio/checkpoints/:id/restore` | `path.id` |
+| `routing_plan` | POST | `/api/studio/routing/plan` | `body.prompt, history, cwd, model, agent, browser, mcp, web, vision, thinking` |
+| `routing_settings` | GET | `/api/studio/routing/settings` | — |
 | `run_schedule_now` | POST | `/api/studio/schedules/:id/run` | `path.id` |
 | `run_workflow` | POST | `/api/studio/workflows/:id/run` | `path.id` · `body.cwd` |
 | `save_artifact` | POST | `/api/studio/artifacts` | `body.conv_id, title, kind, content, artifact_id` |
 | `save_skill` | POST | `/api/studio/skills` | `body.id, name, description, trigger, content, scope, cwd` |
 | `search_conversations` | GET | `/api/studio/conversations/search` | `query.q, limit` |
+| `set_routing_settings` | POST | `/api/studio/routing/settings` | `body.router_model` |
 | `stats` | GET | `/api/studio/stats` | — |
 | `swarm_start` | POST | `/api/studio/swarm/start` | `body.goal, model, cwd, approval_mode, enable_browser, enable_mcp, parallel, use_worktrees` |
 | `swarm_status` | GET | `/api/studio/swarm/:id` | `path.id` |

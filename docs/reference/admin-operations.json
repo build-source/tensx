@@ -345,6 +345,20 @@
               "prompt": {
                 "type": "string"
               },
+              "routing_tool_groups": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Sugestões de prioridade. As permissões continuam sendo verificadas pelo runtime."
+              },
               "session_id": {
                 "anyOf": [
                   {
@@ -4019,6 +4033,113 @@
       "method": "POST",
       "path": "/api/studio/checkpoints/:id/restore"
     },
+    "routing_plan": {
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "boolean"
+              },
+              "browser": {
+                "type": "boolean"
+              },
+              "cwd": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "history": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mcp": {
+                "type": "boolean"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "thinking": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "vision": {
+                "type": "boolean"
+              },
+              "web": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "prompt"
+            ],
+            "type": "object"
+          },
+          "query": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "type": "object"
+      },
+      "method": "POST",
+      "path": "/api/studio/routing/plan"
+    },
+    "routing_settings": {
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "method": "GET",
+      "path": "/api/studio/routing/settings"
+    },
     "run_schedule_now": {
       "inputSchema": {
         "additionalProperties": false,
@@ -4262,6 +4383,43 @@
       },
       "method": "GET",
       "path": "/api/studio/conversations/search"
+    },
+    "set_routing_settings": {
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "additionalProperties": false,
+            "properties": {
+              "router_model": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "query": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "type": "object"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "method": "POST",
+      "path": "/api/studio/routing/settings"
     },
     "stats": {
       "inputSchema": {
