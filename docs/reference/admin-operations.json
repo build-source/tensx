@@ -2920,6 +2920,14 @@
           "body": {
             "additionalProperties": true,
             "properties": {
+              "format": {
+                "anyOf": [
+                  {},
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "messages": {
                 "items": {
                   "additionalProperties": true,

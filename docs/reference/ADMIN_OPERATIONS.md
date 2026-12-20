@@ -81,7 +81,7 @@ Use `tensx admin describe NOME` para consultar a versão instalada.
 | `metrics` | GET | `/metrics` | — |
 | `models_catalog` | GET | `/api/studio/models/catalog` | — |
 | `notify_test` | POST | `/api/studio/notify/test` | `body.title, body` |
-| `ollama_chat` | POST | `/api/chat` | `body.model, messages, tools, stream, think, tensx_context, options` |
+| `ollama_chat` | POST | `/api/chat` | `body.model, messages, tools, stream, think, format, tensx_context, options` |
 | `ollama_generate` | POST | `/api/generate` | `body.model, prompt, stream, options` |
 | `ollama_ps` | GET | `/api/ps` | — |
 | `ollama_show` | POST | `/api/show` | — |

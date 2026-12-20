@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.2-update-button';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.4-chat-stream';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -537,6 +537,54 @@ struct CancelOnDropStreamGlobal<T> {
     cancel: Arc<AtomicBool>,
     finished: Arc<AtomicBool>,
     state: Arc<AppState>,
+}
+
+// Mark the worker finished on every exit, including errors and panics. Dropping
+// the sender also wakes the heartbeat so it cannot keep the response open.
+struct ChatStreamCompletion {
+    finished: Arc<AtomicBool>,
+    _signal: watch::Sender<()>,
+}
+
+impl Drop for ChatStreamCompletion {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::Relaxed);
+    }
+}
+
+fn send_chat_stream_error(tx: &mpsc::UnboundedSender<String>, code: StatusCode, message: String) {
+    let _ = tx.send(json!({
+        "error": { "message": message, "status": code.as_u16() },
+        "done": true
+    }).to_string() + "\n");
+}
+
+fn spawn_chat_heartbeat(
+    tx: mpsc::UnboundedSender<String>,
+    model: String,
+    cancel: Arc<AtomicBool>,
+    mut completion: watch::Receiver<()>,
+    interval: std::time::Duration,
+) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.tick().await;
+        loop {
+            tokio::select! {
+                _ = completion.changed() => break,
+                _ = tx.closed() => break,
+                _ = ticker.tick() => {
+                    if cancel.load(Ordering::Relaxed) ||
+                        tx.send(json!({
+                            "model": model, "message": {"role": "assistant", "content": ""},
+                            "done": false, "heartbeat": true
+                        }).to_string() + "\n").is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
 }
 
 impl<T> Stream for CancelOnDropStreamGlobal<T> {
@@ -5849,31 +5897,56 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         };
     }
 
-    let (ready_tx, ready_rx) = oneshot::channel::<std::result::Result<(), (StatusCode, String)>>();
+    // Send the first chunk before waiting for the model lock or loading weights.
+    // A cold start can otherwise exceed the reverse proxy's response timeout.
     let (tx, rx) = mpsc::unbounded_channel::<String>();
     let cancel = Arc::new(AtomicBool::new(false));
     let finished = Arc::new(AtomicBool::new(false));
+    let (completion_tx, completion_rx) = watch::channel(());
+    let stream_model = req_model.clone().unwrap_or_else(|| {
+        state.default_model.read().unwrap_or_else(|e| e.into_inner()).clone()
+    });
+    let _ = tx.send(json!({
+        "model": stream_model,
+        "message": {"role": "assistant", "content": ""},
+        "done": false, "stage": "waiting"
+    }).to_string() + "\n");
+    spawn_chat_heartbeat(
+        tx.clone(), stream_model.clone(), Arc::clone(&cancel), completion_rx,
+        std::time::Duration::from_secs(10),
+    );
     let cancel_bg = Arc::clone(&cancel);
     let finished_bg = Arc::clone(&finished);
-    let mut pending_guard = PendingCancelGuard::new(Arc::clone(&cancel), Arc::clone(&state));
     let st = Arc::clone(&state);
 
     tokio::task::spawn_blocking(move || {
+        let _completion = ChatStreamCompletion {
+            finished: Arc::clone(&finished_bg),
+            _signal: completion_tx,
+        };
         let _g = guard;
         let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
         if cancel_bg.load(Ordering::Relaxed) {
-            finished_bg.store(true, Ordering::Relaxed);
             return;
         }
+        let _ = tx.send(json!({
+            "model": stream_model,
+            "message": {"role": "assistant", "content": ""},
+            "done": false, "stage": "preparing"
+        }).to_string() + "\n");
         let (model, mname) = match st.ensure_model_loaded(&mut slot, req_model.as_deref()) {
             Ok(v) => v,
             Err(e) => {
-                let _ = ready_tx.send(Err((StatusCode::BAD_REQUEST, e.to_string())));
+                send_chat_stream_error(&tx, StatusCode::BAD_REQUEST, e.to_string());
                 return;
             }
         };
+        if cancel_bg.load(Ordering::Relaxed) {
+            st.refresh_active_snapshot(&slot);
+            return;
+        }
         if let Err(e) = model.bind_current_thread() {
-            let _ = ready_tx.send(Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())));
+            send_chat_stream_error(&tx, StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             return;
         }
         let (prompt, started_think) = match format_validated_chat_prompt(
@@ -5885,7 +5958,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         ) {
             Ok(p) => p,
             Err(e) => {
-                let _ = ready_tx.send(Err((StatusCode::BAD_REQUEST, e.to_string())));
+                send_chat_stream_error(&tx, StatusCode::BAD_REQUEST, e.to_string());
                 return;
             }
         };
@@ -5893,15 +5966,14 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
             match encode_prompt_and_images(model, &prompt, &image_sources) {
                 Ok(v) => v,
                 Err(e) => {
-                    let _ = ready_tx.send(Err((StatusCode::BAD_REQUEST, e.to_string())));
+                    send_chat_stream_error(&tx, StatusCode::BAD_REQUEST, e.to_string());
                     return;
                 }
             };
         if let Err(err) = check_context_limit(prompt_ids.len(), model.max_seq()) {
-            let _ = ready_tx.send(Err(err));
+            send_chat_stream_error(&tx, err.0, err.1);
             return;
         }
-        let _ = ready_tx.send(Ok(()));
         // Envia chunk inicial imediato + keepalive a cada 10s durante prefill longo para evitar timeout HTTP/3 QUIC (Cloudflare)
         let first_emitted = Arc::new(AtomicBool::new(false));
         let keepalive_tx = tx.clone();
@@ -6022,6 +6094,11 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                 true
             },
         );
+        if let Err(ref e) = res {
+            if !cancel_bg.load(Ordering::Relaxed) {
+                send_chat_stream_error(&tx, StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+            }
+        }
         if let Ok(gen) = res {
             st.metrics
                 .tokens_generated_total
@@ -6081,34 +6158,21 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         finished_bg.store(true, Ordering::Relaxed);
     });
 
-    match ready_rx.await {
-        Ok(Ok(())) => {
-            pending_guard.disarm();
-            let stream = CancelOnDropStreamGlobal {
-                inner: UnboundedReceiverStream::new(rx),
-                cancel,
-                finished,
-                state: Arc::clone(&state),
-            };
-            (
-                [
-                    (header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8"),
-                    (header::CACHE_CONTROL, "no-cache, no-transform"),
-                    (header::HeaderName::from_static("x-accel-buffering"), "no"),
-                ],
-                axum::body::Body::from_stream(stream),
-            )
-                .into_response()
-        }
-        Ok(Err((code, msg))) => {
-            pending_guard.disarm();
-            (code, Json(json!({"error": {"message": msg}}))).into_response()
-        }
-        Err(_) => {
-            pending_guard.disarm();
-            (StatusCode::INTERNAL_SERVER_ERROR, "Erro ao inicializar chat").into_response()
-        }
-    }
+    let stream = CancelOnDropStreamGlobal {
+        inner: UnboundedReceiverStream::new(rx),
+        cancel,
+        finished,
+        state,
+    };
+    (
+        [
+            (header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache, no-transform"),
+            (header::HeaderName::from_static("x-accel-buffering"), "no"),
+        ],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
 }
 
 async fn v1_chat_completions(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
@@ -6882,6 +6946,45 @@ fn build_app_router(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn chat_heartbeat_stops_when_worker_finishes() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (signal, completion) = watch::channel(());
+        let finished = Arc::new(AtomicBool::new(false));
+        let worker = ChatStreamCompletion {
+            finished: Arc::clone(&finished),
+            _signal: signal,
+        };
+        spawn_chat_heartbeat(
+            tx.clone(),
+            "test".into(),
+            Arc::new(AtomicBool::new(false)),
+            completion,
+            std::time::Duration::from_millis(10),
+        );
+        let line = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await.unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["heartbeat"], true);
+        drop(worker);
+        drop(tx);
+        assert!(finished.load(Ordering::Relaxed));
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while rx.recv().await.is_some() {}
+        }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chat_stream_errors_are_valid_ndjson() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        send_chat_stream_error(&tx, StatusCode::BAD_REQUEST, "Contexto excedido".into());
+        let line = rx.recv().await.unwrap();
+        assert!(line.ends_with('\n'));
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["error"]["status"], 400);
+        assert_eq!(value["error"]["message"], "Contexto excedido");
+        assert_eq!(value["done"], true);
+    }
 
     #[test]
     #[ignore = "Renderiza uma entrada sintética de diagnóstico quando solicitado"]

@@ -2,6 +2,8 @@
 
 O servidor prepara o contexto de `/api/chat` e `/v1/chat/completions` antes de aplicar o template oficial da família do modelo. O Studio e `tensx chat` usam esse mesmo caminho. `tensx run` e `/api/generate` continuam disponíveis para prompts brutos.
 
+No `/api/chat` com streaming, a resposta NDJSON começa enquanto o modelo aguarda a vez ou é preparado. Eventos com `stage` e `heartbeat` indicam atividade sem acrescentar texto à resposta. Após o início do stream, falhas de preparação ou geração são enviadas como eventos `error` com `done: true`. Clientes devem verificar esse campo e considerar uma conexão encerrada sem `done` como incompleta. Com `stream: false`, os erros continuam usando o status HTTP correspondente.
+
 ## Data e hora
 
 O relógio é consultado a cada pedido. O contexto inclui data, dia da semana, hora local e período do dia quando a pergunta parece depender de tempo ou é uma saudação curta. O histórico salvo não recebe esse relógio novo. Prefixos temporais antigos do Studio são removidos ao preparar o pedido.

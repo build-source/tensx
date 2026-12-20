@@ -353,13 +353,28 @@
           })
         });
         if (!res.ok) {
-          const errTxt = await res.text();
-          throw new Error(`HTTP ${res.status}: ${errTxt}`);
+          if (res.status === 524) {
+            if (res.body) res.body.cancel().catch(() => {});
+            throw new Error('A conexão com o servidor expirou (HTTP 524). O modelo pode estar carregando. Tente novamente.');
+          }
+          const contentType = res.headers?.get('content-type') || '';
+          if (contentType.includes('text/html')) {
+            if (res.body) res.body.cancel().catch(() => {});
+            throw new Error(`O servidor ou a conexão retornou HTTP ${res.status}. Tente novamente.`);
+          }
+          const body = await res.text();
+          let detail = '';
+          try {
+            const parsed = JSON.parse(body);
+            detail = typeof parsed.error === 'string' ? parsed.error : (parsed.error?.message || '');
+          } catch {}
+          throw new Error(`HTTP ${res.status}${detail && !/[<>]/.test(detail) ? ': ' + detail.slice(0, 300) : '. Tente novamente.'}`);
         }
 
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         let buf = '';
+        let sawDone = false;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -369,6 +384,13 @@
           for (const line of lines) {
             if (!line.trim()) continue;
             const obj = JSON.parse(line);
+            if (obj.error) {
+              const detail = typeof obj.error === 'string' ? obj.error : obj.error.message;
+              throw new Error(typeof detail === 'string' && !/[<>]/.test(detail)
+                ? detail.slice(0, 300) : 'Falha ao processar a conversa.');
+            }
+            if (obj.stage === 'waiting') runRec.statusText = 'Aguardando o modelo...';
+            if (obj.stage === 'preparing') runRec.statusText = 'Preparando o modelo...';
             if (runModel === 'auto' && obj.model && obj.model !== 'auto') {
               assistantMsg.model = obj.model;
               runRec.statusText = `Modelo automático · ${obj.model}`;
@@ -422,6 +444,7 @@
               pushLiveSyncSnapshot(conv, fullThink, fullContent, 'Gerando...', false);
             }
             if (obj.done) {
+              sawDone = true;
               runRec.prefill = null;
               flushStreamFrame(true);
               if (liveUi) hidePrefillProgress(liveUi, prefixCached);
@@ -448,6 +471,7 @@
             }
           }
         }
+        if (!sawDone) throw new Error('A conexão com o servidor foi interrompida antes do fim da resposta.');
         flushStreamFrame(true);
       } catch (err) {
         if (streamRafId) {
