@@ -41,6 +41,7 @@
     let isGenerating = false;
     let isSubmitting = false;
     let serverOnline = true;
+    let serverContextLimit = 0;
     const activeRuns = new Map(); // convId -> { abort, agentRunId, agentStopped, assistantMsg, ui, isAgent, statusText }
     const convQueues = new Map(); // convId -> Array<QueuedPayload>
     let detectedGpuName = 'GPU CUDA';

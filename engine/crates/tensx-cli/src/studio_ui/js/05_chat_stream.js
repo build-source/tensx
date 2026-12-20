@@ -449,8 +449,10 @@
               flushStreamFrame(true);
               if (liveUi) hidePrefillProgress(liveUi, prefixCached);
               if (!fullContent && fullThink) {
+                fullContent = 'O limite de tokens foi atingido durante o raciocínio. Aumente Max Tokens ou desative Thinking.';
+                assistantMsg.content = fullContent;
                 if (liveUi) {
-                  liveUi.mdBody.innerHTML = '<p class="text-outline italic text-[13px]">Limite de Max Tokens atingido durante o raciocínio (&lt;think&gt;). Expanda o bloco acima ou aumente Max Tokens em Parâmetros.</p>';
+                  liveUi.mdBody.innerHTML = renderMarkdown(fullContent);
                   liveUi.thinkBody.classList.remove('hidden');
                 }
               } else if (!fullContent && !fullThink) {
@@ -462,6 +464,7 @@
               const totalS = ((performance.now() - t0) / 1000).toFixed(2);
               const routed = runModel === 'auto' && assistantMsg.model ? `${assistantMsg.model} · ` : '';
               assistantMsg.meta = `${routed}${tps} tok/s · ${obj.eval_count || 0} tokens · TTFT ${ttftMs} ms · temp ${temp.toFixed(1)} · ${totalS}s`;
+              if (obj.done_reason === 'length') assistantMsg.meta += ' · limite de tokens atingido';
               if (liveUi) {
                 liveUi.metaStrip.textContent = assistantMsg.meta;
                 chatScroll.scrollTop = chatScroll.scrollHeight;

@@ -19,6 +19,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+jsonschema = { version = "0.66.1", default-features = false }
 tokio.workspace = true
 axum.workspace = true
 futures-util.workspace = true

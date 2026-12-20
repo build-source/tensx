@@ -96,6 +96,7 @@ struct StreamedTurn {
     content: String,
     reasoning: String,
     tool_calls: Vec<ReassembledToolCall>,
+    length_limited: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -812,9 +813,15 @@ impl AgentSession {
 
     async fn run_agent_turn_inner(&mut self) -> Result<()> {
         let mut required_tool_used = false;
+        let mut evidence = crate::tool_evidence::ToolEvidence::default();
         for step in 1..=self.max_steps {
-            let tools = self.collect_tool_schemas();
+            let tools = if evidence.is_correcting() { Vec::new() } else { self.collect_tool_schemas() };
             let turn = self.stream_completion(&tools, step).await?;
+            if self.enable_thinking && turn.length_limited && turn.content.trim().is_empty()
+                && turn.tool_calls.is_empty() && !turn.reasoning.is_empty()
+            {
+                bail!("O raciocínio atingiu o limite de tokens antes da resposta. Aumente --max-tokens ou use --no-think.");
+            }
 
             let mut assistant_msg = json!({
                 "role": "assistant",
@@ -842,7 +849,19 @@ impl AgentSession {
             }
             self.messages.push(assistant_msg);
 
+            if evidence.is_correcting() && !turn.tool_calls.is_empty() {
+                println!("\n{}", evidence.report());
+                return Ok(());
+            }
             if turn.tool_calls.is_empty() {
+                if evidence.contradicts_success(&turn.content) {
+                    if step < self.max_steps && evidence.request_correction() {
+                        println!("\nConferindo a resposta com os resultados das ferramentas...");
+                        self.messages.push(json!({"role":"user","content":evidence.correction_prompt()}));
+                        continue;
+                    }
+                    println!("\n{}", evidence.report());
+                }
                 return Ok(());
             }
 
@@ -856,6 +875,9 @@ impl AgentSession {
                     continue;
                 }
                 let success = self.process_tool_call(&tc);
+                let output = self.messages.last().and_then(|m| m.get("content"))
+                    .and_then(Value::as_str).unwrap_or("");
+                evidence.record(&tc.name, success, output);
                 if success && self.require_tool.as_deref() == Some(tc.name.as_str()) {
                     required_tool_used = true;
                 }
@@ -954,6 +976,7 @@ impl AgentSession {
 
         let mut stream = resp.bytes_stream();
         let mut done = false;
+        let mut length_limited = false;
 
         while let Some(chunk_res) = stream.next().await {
             let chunk = chunk_res.context("Erro durante leitura do stream SSE")?;
@@ -969,6 +992,7 @@ impl AgentSession {
                 }
 
                 let line_str = String::from_utf8_lossy(&raw_line);
+                length_limited |= sse_length_limited(&line_str);
                 if process_sse_line(
                     &line_str,
                     show_thinking,
@@ -994,6 +1018,7 @@ impl AgentSession {
                 line_buf.pop();
             }
             let line_str = String::from_utf8_lossy(&line_buf);
+            length_limited |= sse_length_limited(&line_str);
             let _ = process_sse_line(
                 &line_str,
                 show_thinking,
@@ -1032,10 +1057,19 @@ impl AgentSession {
             content: full_content,
             reasoning: full_reasoning,
             tool_calls,
+            length_limited,
         })
     }
 
     fn process_tool_call(&mut self, tc: &ReassembledToolCall) -> bool {
+        if !self.enable_browser && tc.name.starts_with("browser_") {
+            let message = "Navegador desativado nesta sessão.";
+            self.audit_log(&tc.name, ApprovalDecision::Denied, &tc.arguments, false, message);
+            self.messages.push(json!({
+                "role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": message
+            }));
+            return false;
+        }
         if !self.tool_filter.is_empty() && !self.tool_filter.contains(&tc.name) {
             self.messages.push(json!({"role": "tool", "tool_call_id": tc.id, "name": tc.name,
                 "content": "Ferramenta indisponível nesta sessão. Use uma das ferramentas oferecidas."}));
@@ -1150,11 +1184,12 @@ impl AgentSession {
         print_tool_result_summary(&tc.name, &result);
 
         let ok = result.ok;
+        let tool_text = crate::tool_evidence::tool_result_text(&tc.name, ok, &result.output);
         let content_value = if let Some(b64) = result.image_base64 {
             json!([
                 {
                     "type": "text",
-                    "text": result.output
+                    "text": tool_text
                 },
                 {
                     "type": "image_url",
@@ -1164,7 +1199,7 @@ impl AgentSession {
                 }
             ])
         } else {
-            Value::String(result.output)
+            Value::String(tool_text)
         };
 
         self.messages.push(json!({
@@ -1480,6 +1515,13 @@ fn resolve_target_model(requested: Option<&str>, health: &ServerHealth) -> Strin
         return first.clone();
     }
     DEFAULT_MODEL_ID.to_string()
+}
+
+fn sse_length_limited(line: &str) -> bool {
+    let Some(data) = line.trim().strip_prefix("data:") else { return false; };
+    serde_json::from_str::<Value>(data.trim()).ok()
+        .and_then(|v| v.pointer("/choices/0/finish_reason").and_then(Value::as_str).map(str::to_owned))
+        .as_deref() == Some("length")
 }
 
 #[allow(clippy::too_many_arguments)]

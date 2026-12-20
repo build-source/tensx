@@ -749,6 +749,8 @@
     function getActiveModelContextLimit() {
       const m = (availableModels || []).find(x => x.name === selectedModel);
       const raw = Number(m && (m.context_length || m.num_ctx || m.max_context)) || 0;
+      const serverLimit = typeof serverContextLimit === 'number' ? serverContextLimit : 0;
+      if (serverLimit > 0) return raw > 0 ? Math.min(raw, serverLimit) : serverLimit;
       return raw > 0 ? raw : 16384;
     }
 
@@ -776,6 +778,7 @@
       bar.classList.remove('hidden');
       bar.classList.add('flex');
       txt.textContent = `~${formatShortTokens(estTokens)} / ${formatShortTokens(maxCtx)} tok (${pct}%)`;
+      txt.title = 'Estimativa das mensagens visíveis. Instruções e ferramentas do servidor também ocupam contexto.';
       fill.style.width = `${Math.max(2, pct)}%`;
       fill.classList.remove('bg-tertiary', 'bg-primary', 'bg-error');
       if (pct >= 80) {

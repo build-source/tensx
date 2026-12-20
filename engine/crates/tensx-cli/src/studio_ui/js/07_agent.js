@@ -774,6 +774,14 @@
             } else if (ev.type === 'step_start') {
               finalSteps = ev.step || finalSteps;
               setLiveStatus(`Passo ${ev.step}/${ev.max_steps || 20}`, 'running');
+            } else if (ev.type === 'generation_retry') {
+              fullThink = '';
+              assistantMsg.thinking = '';
+              ui.thinkBody.textContent = '';
+              setLiveStatus(ev.message || 'Tentando novamente...', 'running');
+            } else if (ev.type === 'content_replace') {
+              fullContent = ev.text || '';
+              ui.mdBody.innerHTML = renderMarkdown(fullContent);
             } else if (ev.type === 'thinking_delta') {
               ui.thinkBox.classList.remove('hidden');
               fullThink += ev.delta || '';

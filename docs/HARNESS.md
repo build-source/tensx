@@ -2,6 +2,12 @@
 
 O servidor prepara o contexto de `/api/chat` e `/v1/chat/completions` antes de aplicar o template oficial da família do modelo. O Studio e `tensx chat` usam esse mesmo caminho. `tensx run` e `/api/generate` continuam disponíveis para prompts brutos.
 
+## Contexto do agente
+
+O limite `max_seq` do servidor inclui instruções, ferramentas, histórico e resposta. Quando a API informa que o prompt excedeu esse limite, o agente tenta reduzir os esquemas e selecionar ferramentas relevantes. Se necessário, omite turnos anteriores e limita saídas de ferramentas na cópia enviada ao modelo. O histórico armazenado permanece intacto. Se a tarefa ainda não couber, o agente informa como reduzir o contexto ou ajustar o servidor.
+
+O indicador do Studio estima os tokens das mensagens visíveis e usa o limite informado por `/health` quando disponível. As instruções e ferramentas também consomem espaço.
+
 No `/api/chat` com streaming, a resposta NDJSON começa enquanto o modelo aguarda a vez ou é preparado. Eventos com `stage` e `heartbeat` indicam atividade sem acrescentar texto à resposta. Após o início do stream, falhas de preparação ou geração são enviadas como eventos `error` com `done: true`. Clientes devem verificar esse campo e considerar uma conexão encerrada sem `done` como incompleta. Com `stream: false`, os erros continuam usando o status HTTP correspondente.
 
 ## Data e hora
@@ -87,3 +93,12 @@ TENSX_TEST_CHROME=/usr/bin/google-chrome PYTHONPATH=src \
 Os testes com modelo real usam `scripts/smoke_agent_harness.py` para a CLI e `scripts/smoke_studio_agent.py` para o agente Studio em ambiente temporário. O segundo inicia um servidor local próprio e exige memória disponível para o modelo. Consulte `--help` para os argumentos. Os testes reais podem levar alguns minutos.
 
 Subagentes do Studio respeitam os hooks de ferramentas e a política de aprovação. Como não têm uma aprovação interativa própria, ações que exigiriam confirmação são bloqueadas e podem ser encaminhadas ao agente principal. O limite de passos sinaliza erro quando a tarefa permanece incompleta. O teste `smoke_studio_agent.py --subagent` verifica delegação e bloqueio de escrita no modo `ask`.
+
+
+## Validação do contexto e das ferramentas
+
+Em 19/12/2026, a validação local usou o Qwen ativo com limite de 2.048 tokens. O Chat foi verificado com streaming, raciocínio, histórico sem mensagem de sistema e pesquisa web. No Agente, a solicitação de criar um programa Python passou com escrita em diretório temporário. Também foram exercitados cálculo, leitura, edição, busca de código, terminal, pesquisa web e uma sequência combinada.
+
+A consulta repetida da mesma URL chegou a exceder o contexto. O runtime agora reduz saídas antigas e reutiliza a consulta repetida, solicitando uma resposta final. A repetição com o modelo real terminou em 136 s. Esse tempo não é uma medida comparativa de desempenho.
+
+A suíte Rust do projeto passou com 123 testes e 3 ignorados por padrão. Uma cópia temporária passou com 128 testes, incluindo cinco testes adicionais e o ciclo multiagente com inferência simulada. O tokenizer real do Qwen mediu 2.656 tokens no prompt inicial e 858 no primeiro nível de redução. A delegação real ao subagente também concluiu um pedido simples com o Qwen ativo. O teste de delegação real foi executado na cópia temporária. A suíte JavaScript passou com 33 testes. A integração isolada passou com Chrome e MCP stdio reais e inferência simulada. Uma matriz separada na CLI passou com 100 pares ordenados de dez ferramentas locais. A matriz não cobre todas as combinações de navegador e MCP. Os testes reais de cada modelo e das demais integrações continuam necessários antes de uma release.

@@ -1928,6 +1928,125 @@ fn truncate_schema_text(s: &str, max_chars: usize) -> String {
     out
 }
 
+#[derive(Debug)]
+struct AgentContextOverflow(String);
+
+impl std::fmt::Display for AgentContextOverflow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AgentContextOverflow {}
+
+fn strip_schema_descriptions(schema: &mut Value) {
+    if let Some(obj) = schema.as_object_mut() {
+        obj.remove("description");
+        if let Some(properties) = obj.get_mut("properties").and_then(Value::as_object_mut) {
+            for value in properties.values_mut() {
+                strip_schema_descriptions(value);
+            }
+        }
+        if let Some(items) = obj.get_mut("items") {
+            strip_schema_descriptions(items);
+        }
+    }
+}
+
+fn context_tool_priority(name: &str, prompt: &str) -> usize {
+    let groups: &[(&[&str], &[&str])] = &[
+        (&["calcul", "somar", "soma", "multiplic", "aritm", "quanto", "divis"], &["calculate"]),
+        (&["pesquis", "internet", "web", "notícia", "noticia", "atualiz"], &["search_web", "web_fetch"]),
+        (&["navegador", "chrome", "browser", "screenshot"], &["browser_navigate"]),
+        (&["mcp"], &["mcp_discover", "mcp_call"]),
+        (&["agente", "subagente", "paraleliz"], &["invoke_subagent", "send_message", "list_subagents"]),
+        (&["plano", "etapas", "passos"], &["update_steps", "update_focus"]),
+        (&["program", "código", "codigo", "python", "crie", "criar", "arquivo", "file"], &["write_file", "read_file", "run_command"]),
+        (&["test", "execut", "comando", "terminal", "shell"], &["run_command"]),
+        (&["edite", "editar", "corrig", "alter"], &["edit_file", "read_file"]),
+        (&["busque", "busca", "encontre", "procure"], &["search_code", "list_dir"]),
+    ];
+    let normalized = normalize_search_text(prompt);
+    for (i, (words, tools)) in groups.iter().enumerate() {
+        if words.iter().any(|w| normalized.contains(&normalize_search_text(w))) {
+            if let Some(j) = tools.iter().position(|t| *t == name) {
+                return i * 10 + j;
+            }
+        }
+    }
+    ["read_file", "list_dir", "write_file", "run_command", "edit_file", "search_code"]
+        .iter().position(|t| *t == name).map(|i| 200 + i).unwrap_or(1000)
+}
+
+fn web_fetch_key(name: &str, args: &Value) -> Option<String> {
+    if name != "web_fetch" { return None; }
+    let mut url = reqwest::Url::parse(args.get("url")?.as_str()?).ok()?;
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
+fn agent_context_payload(
+    messages: &[Value], tools: &[Value], base_system: &str, compact_system: &str,
+    prompt: &str, level: usize,
+) -> Value {
+    if level == 0 {
+        return json!({"messages": messages, "tools": tools, "stream": true,
+            "temperature": 0.2, "max_tokens": 2048});
+    }
+    let limit = match level { 1 => 6, 2 => 4, _ => 3 };
+    let mut ranked: Vec<(usize, usize, Value)> = tools.iter().enumerate().map(|(i, tool)| {
+        let name = tool.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
+        (context_tool_priority(name, prompt), i, tool.clone())
+    }).collect();
+    ranked.sort_by_key(|(priority, i, _)| (*priority, *i));
+    let reduced: Vec<Value> = ranked.into_iter().take(limit).map(|(_, _, mut tool)| {
+        if let Some(f) = tool.get_mut("function") {
+            if let Some(desc) = f.get("description").and_then(Value::as_str) {
+                f["description"] = Value::String(truncate_schema_text(desc, 64));
+            }
+            if let Some(params) = f.get_mut("parameters") {
+                strip_schema_descriptions(params);
+            }
+        }
+        tool
+    }).collect();
+    let mut view = messages.to_vec();
+    if let Some(system) = view.first_mut().filter(|m| m["role"] == "system") {
+        if let Some(content) = system["content"].as_str() {
+            if let Some(suffix) = content.strip_prefix(base_system) {
+                system["content"] = Value::String(format!("{compact_system}{suffix}"));
+            }
+        }
+    }
+    if level >= 2 {
+        if let Some(last_user) = view.iter().rposition(|m| m["role"] == "user") {
+            if last_user > 1 {
+                view.drain(1..last_user);
+                if let Some(system) = view.first_mut() {
+                    if let Some(s) = system["content"].as_str() {
+                        system["content"] = Value::String(format!("{s}\nHistórico anterior omitido nesta janela por limite de contexto."));
+                    }
+                }
+            }
+        }
+        let cap = if level == 2 { 2400 } else { 900 };
+        let latest = view.iter().rposition(|m| m["role"] == "tool");
+        for (i, msg) in view.iter_mut().enumerate() {
+            let cap = if level == 3 && Some(i) != latest { 180 } else { cap };
+            if msg["role"] == "tool" {
+                if let Some(content) = msg["content"].as_str() {
+                    if content.chars().count() > cap {
+                        let short: String = content.chars().take(cap).collect();
+                        msg["content"] = Value::String(format!("{short}\n[Saída truncada para caber no contexto.]"));
+                    }
+                }
+            }
+        }
+    }
+    json!({"messages": view, "tools": reduced, "stream": true,
+        "temperature": 0.2, "max_tokens": if level == 1 { 768 } else { 512 }})
+}
+
 fn compact_schema_node(node: &Value, depth: usize) -> Value {
     let Some(obj) = node.as_object() else {
         return node.clone();
@@ -1938,6 +2057,22 @@ fn compact_schema_node(node: &Value, depth: usize) -> Value {
     }
     if let Some(en) = obj.get("enum") {
         out.insert("enum".to_string(), en.clone());
+    }
+    for key in [
+        "$ref", "$defs", "definitions", "const", "minimum", "maximum",
+        "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength",
+        "maxLength", "pattern", "format", "minItems", "maxItems", "uniqueItems",
+        "minProperties", "maxProperties", "additionalProperties",
+    ] {
+        if let Some(value) = obj.get(key) {
+            out.insert(key.to_string(), value.clone());
+        }
+    }
+    for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
+        if let Some(values) = obj.get(key).and_then(Value::as_array) {
+            out.insert(key.to_string(), Value::Array(values.iter()
+                .map(|value| compact_schema_node(value, depth + 1)).collect()));
+        }
     }
     if depth > 0 {
         if let Some(desc) = obj.get("description").and_then(Value::as_str) {
@@ -2472,6 +2607,22 @@ fn subagent_tool_schemas() -> Vec<Value> {
         .collect()
 }
 
+fn subagent_tool_is_available(schemas: &[Value], name: &str) -> bool {
+    schemas.iter().any(|schema| {
+        schema.pointer("/function/name").and_then(Value::as_str) == Some(name)
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn subagents_cannot_execute_tools_outside_their_catalog() {
+    let schemas = subagent_tool_schemas();
+    assert!(subagent_tool_is_available(&schemas, "read_file"));
+    for name in ["browser_navigate", "mcp_discover", "mcp_call", "mcp__alpha__echo"] {
+        assert!(!subagent_tool_is_available(&schemas, name));
+    }
+}
+
 fn subagent_requires_approval(mode: ApprovalMode, risk: ToolRisk, name: &str) -> bool {
     // O subagente não dispõe de uma aprovação interativa própria.
     needs_approval(mode, risk, false, &HashSet::new(), name)
@@ -2689,6 +2840,13 @@ fn spawn_subagent_worker(
                 if run.is_cancelled() {
                     break;
                 }
+                if !subagent_tool_is_available(&schemas, &tool_name) {
+                    messages.push(json!({
+                        "role": "tool", "tool_call_id": call_id, "name": tool_name,
+                        "content": "Ferramenta indisponível para este subagente."
+                    }));
+                    continue;
+                }
                 let args_val = parse_tool_args_json(&raw_args);
                 let risk = classify_tool_risk(&tool_name, &args_val, &workspace);
                 let hook_name = tool_name.clone();
@@ -2792,6 +2950,7 @@ struct StreamStepOutcome {
     content: String,
     tool_calls: Vec<(String, String, String)>, // (id, name, raw_args)
     cancelled: bool,
+    length_limited: bool,
 }
 
 /// Remove blocos literais `<tool_call>...</tool_call>` do texto visível do assistente
@@ -2841,6 +3000,7 @@ async fn stream_chat_completion_step(
                 content: String::new(),
                 tool_calls: Vec::new(),
                 cancelled: true,
+                length_limited: false,
             });
         }
         res = send_fut => res.with_context(|| format!("Falha ao conectar em {}", url))?,
@@ -2849,6 +3009,15 @@ async fn stream_chat_completion_step(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
+        if status == reqwest::StatusCode::BAD_REQUEST {
+            if let Ok(value) = serde_json::from_str::<Value>(&body) {
+                if let Some(message) = value.pointer("/error/message").and_then(Value::as_str) {
+                    if message.starts_with("Contexto excedido:") {
+                        return Err(AgentContextOverflow(message.to_owned()).into());
+                    }
+                }
+            }
+        }
         let short_body: String = body.chars().take(600).collect();
         bail!(
             "Erro HTTP {} ao chamar {}: {}",
@@ -2865,6 +3034,7 @@ async fn stream_chat_completion_step(
     let mut tc_acc: BTreeMap<usize, StreamedToolCallAcc> = BTreeMap::new();
     let mut next_unindexed_base: usize = 0;
     let mut done_marker = false;
+    let mut length_limited = false;
 
     loop {
         let next_chunk = tokio::select! {
@@ -2875,6 +3045,7 @@ async fn stream_chat_completion_step(
                     content: step_content,
                     tool_calls: Vec::new(),
                     cancelled: true,
+                    length_limited: false,
                 });
             }
             chunk = stream.next() => chunk,
@@ -2924,6 +3095,9 @@ async fn stream_chat_completion_step(
             else {
                 continue;
             };
+            if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
+                length_limited = true;
+            }
             let Some(delta) = choice.get("delta") else {
                 continue;
             };
@@ -3062,6 +3236,7 @@ async fn stream_chat_completion_step(
         content: step_content,
         tool_calls,
         cancelled: false,
+        length_limited,
     })
 }
 
@@ -3256,6 +3431,19 @@ async fn run_agent_loop(
         req.grill_mode,
         &datetime_str,
     );
+    let base_system_prompt = system_prompt.clone();
+    let compact_system_prompt = if req.goal_mode || req.grill_mode {
+        base_system_prompt.clone()
+    } else {
+        format!(
+            "Você é o agente local TensX. Workspace: `{}` | OS: {} | Aprovação: `{}` | Data/hora: {}.\n\
+             Use somente as ferramentas fornecidas. Inspecione arquivos antes de editar. Prefira edit_file para alterações pontuais. Valide mudanças quando útil. Respeite negativas de aprovação. Responda no idioma do usuário. Use calculate para conferir cálculos.\n\
+             Chrome CDP: {}. MCPs: {}. Para MCPs use mcp_discover e mcp_call quando disponíveis.",
+            cwd.display(), std::env::consts::OS, approval_mode, datetime_str,
+            if req.enable_browser { "ativo" } else { "desativado" },
+            if mcp_servers.is_empty() { "nenhum".to_owned() } else { mcp_servers.join(", ") },
+        )
+    };
     let cwd_str_for_rules = cwd.display().to_string();
     let active_rules = crate::studio_features::build_system_rules_prompt_for_cwd(&cwd_str_for_rules);
     if !active_rules.is_empty() {
@@ -3365,6 +3553,10 @@ async fn run_agent_loop(
     let mut session_allow_all = false;
     let mut last_final_text = String::new();
     let mut completed_steps: usize = 0;
+    let mut context_level = 0usize;
+    let mut fetched_urls = HashMap::<String, String>::new();
+    let mut finish_web = false;
+    let mut evidence = crate::tool_evidence::ToolEvidence::default();
 
     for step in 1..=max_steps {
         if run.is_cancelled() {
@@ -3391,27 +3583,61 @@ async fn run_agent_loop(
             }),
         );
 
-        let mut payload = json!({
-            "messages": messages,
-            "tools": tool_schemas,
-            "stream": true,
-            "temperature": 0.2,
-            "max_tokens": 2048,
-            "enable_thinking": req.enable_thinking,
-        });
-        if let Some(m) = req.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            payload["model"] = Value::String(m.to_string());
-        }
-
-        let outcome = match stream_chat_completion_step(
-            &client,
-            &completions_url,
-            &payload,
-            &run,
-            step,
-        )
-        .await
-        {
+        let mut retry_budget = None;
+        let completion = loop {
+            let mut payload = agent_context_payload(
+                &messages, &tool_schemas, &base_system_prompt, &compact_system_prompt,
+                &req.prompt, context_level,
+            );
+            if finish_web { payload.as_object_mut().unwrap().remove("tools"); }
+            payload["enable_thinking"] = Value::Bool(req.enable_thinking);
+            if let Some(budget) = retry_budget {
+                payload["max_tokens"] = json!(budget);
+            }
+            if evidence.is_correcting() {
+                payload.as_object_mut().unwrap().remove("tools");
+            }
+            if let Some(m) = req.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                payload["model"] = Value::String(m.to_string());
+            }
+            let result = stream_chat_completion_step(&client, &completions_url, &payload, &run, step).await;
+            if req.enable_thinking && result.as_ref().is_ok_and(|outcome|
+                outcome.length_limited && !outcome.thinking.is_empty()
+                    && outcome.content.trim().is_empty() && outcome.tool_calls.is_empty())
+            {
+                let budget = payload["max_tokens"].as_u64().unwrap_or(2048) as usize;
+                if retry_budget.is_none() && budget < 4096 {
+                    retry_budget = Some((budget * 2).min(4096));
+                    run.emit("generation_retry", json!({
+                        "step": step, "message": "Raciocínio atingiu o limite. Tentando com mais tokens.",
+                        "max_tokens": retry_budget
+                    }));
+                    continue;
+                }
+                break Err(anyhow!("O raciocínio atingiu o limite de tokens antes da resposta. Reduza o contexto ou desative Thinking."));
+            }
+            if result.as_ref().is_err_and(|e| e.downcast_ref::<AgentContextOverflow>().is_some())
+                && context_level < 3
+            {
+                context_level += 1;
+                run.emit("status", json!({
+                    "message": "Ajustando ferramentas e histórico ao contexto do modelo...",
+                    "context_level": context_level,
+                }));
+                continue;
+            }
+            if let Err(ref error) = result {
+                if error.downcast_ref::<AgentContextOverflow>().is_some() {
+                    break Err(anyhow!(
+                        "{} Mesmo após reduzir ferramentas e histórico, a tarefa não cabe. \
+                         Reduza a mensagem ou as instruções do projeto, ou aumente max_seq no servidor se houver memória.",
+                        error
+                    ));
+                }
+            }
+            break result;
+        };
+        let outcome = match completion {
             Ok(o) => o,
             Err(err) => {
                 let err_msg = format!("{:#}", err);
@@ -3451,7 +3677,32 @@ async fn run_agent_loop(
         }
 
         // Sem chamadas de ferramenta -> verifica Goal Mode (se configurado) ou finaliza!
+        if evidence.is_correcting() && !outcome.tool_calls.is_empty() {
+            // Uma correção de texto nunca deve repetir efeitos das ferramentas.
+            let final_text = evidence.report();
+            run.emit("content_replace", json!({"text": final_text}));
+            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+            run.emit("done", json!({"final_text":final_text,"steps":completed_steps,"stopped":false}));
+            run.mark_finished("done");
+            return;
+        }
         if outcome.tool_calls.is_empty() {
+            if evidence.contradicts_success(&clean_content) {
+                if step < max_steps && evidence.request_correction() {
+                    messages.push(json!({"role":"assistant","content":clean_content}));
+                    messages.push(json!({"role":"user","content":evidence.correction_prompt()}));
+                    run.emit("content_replace", json!({"text":""}));
+                    run.emit("status", json!({"message":"Conferindo a resposta com os resultados das ferramentas..."}));
+                    continue;
+                }
+                let verified = evidence.report();
+                run.emit("content_replace", json!({"text":verified}));
+                fire_on_stop_hook(&cwd, &run.run_id, "done", completed_steps, &verified).await;
+                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+                run.emit("done", json!({"final_text":verified,"steps":completed_steps,"stopped":false}));
+                run.mark_finished("done");
+                return;
+            }
             if req.goal_mode && step < max_steps {
                 if let Some(ref vcmd) = verification_cmd {
                     run.emit(
@@ -3590,7 +3841,23 @@ async fn run_agent_loop(
                 return;
             }
 
-            let args_val = parse_tool_args_json(&raw_args);
+            let args_val = match if raw_args.trim().is_empty() {
+                Ok(json!({}))
+            } else {
+                serde_json::from_str::<Value>(&raw_args)
+            } {
+                Ok(value) if value.is_object() => value,
+                _ => {
+                    let message = "Argumentos inválidos. Envie um objeto JSON válido para a ferramenta.";
+                    evidence.record(&tool_name, false, message);
+                    run.emit("tool_result", json!({
+                        "step":step, "call_id":call_id, "name":tool_name, "ok":false,
+                        "decision":"invalid_arguments", "output":message, "duration_ms":0
+                    }));
+                    messages.push(json!({"role":"tool","tool_call_id":call_id,"name":tool_name,"content":message}));
+                    continue;
+                }
+            };
             let risk = classify_tool_risk(&tool_name, &args_val, &cwd);
             let risk_str = risk_label(risk);
             let preview = preview_action(&tool_name, &args_val, &cwd);
@@ -3644,6 +3911,7 @@ async fn run_agent_loop(
                             hook_outcome.outputs.join("\n")
                         )
                     };
+                    evidence.record(&tool_name, false, &block_msg);
                     log_audit_async(
                         db.clone(),
                         session_id.clone(),
@@ -3819,6 +4087,7 @@ async fn run_agent_loop(
             if !approved {
                 let deny_msg = denial_reason
                     .unwrap_or_else(|| format!("Ferramenta '{}' negada pelo usuário.", tool_name));
+                evidence.record(&tool_name, false, &deny_msg);
                 log_audit_async(
                     db.clone(),
                     session_id.clone(),
@@ -3856,7 +4125,16 @@ async fn run_agent_loop(
             }
 
             let exec_started = Instant::now();
-            let exec_res: ToolExecResult = match tool_name.as_str() {
+            let fetch_key = web_fetch_key(&tool_name, &args_val);
+            let cached = fetch_key.as_ref().and_then(|key| fetched_urls.get(key)).cloned();
+            let exec_res: ToolExecResult = if let Some(text) = cached {
+                finish_web = true;
+                ToolExecResult {
+                    ok: true,
+                    output: format!("URL já consultada. Conclua a resposta com os dados disponíveis e indique limitações.\n{}", text.chars().take(900).collect::<String>()),
+                    image_base64: None, diff_preview: None,
+                }
+            } else { match tool_name.as_str() {
                 "update_steps" => match parse_step_items(&args_val) {
                     Ok(steps) => {
                         let count = steps.len();
@@ -4470,8 +4748,17 @@ async fn run_agent_loop(
                     let t_args = args_val.clone();
                     let t_cwd = cwd.clone();
                     let mcp_enabled = req.enable_mcp;
+                    let browser_enabled = req.enable_browser;
 
                     let mut exec_join = tokio::task::spawn_blocking(move || {
+                        if !browser_enabled && t_name.starts_with("browser_") {
+                            return ToolExecResult {
+                                ok: false,
+                                output: "Navegador desativado nesta execução.".to_string(),
+                                image_base64: None,
+                                diff_preview: None,
+                            };
+                        }
                         if !mcp_enabled
                             && (t_name == "mcp_discover"
                                 || t_name == "mcp_call"
@@ -4540,8 +4827,11 @@ async fn run_agent_loop(
                         },
                     }
                 }
-            };
+            }};
 
+            if !finish_web && exec_res.ok {
+                if let Some(key) = fetch_key { fetched_urls.insert(key, exec_res.output.clone()); }
+            }
             let duration_ms = exec_started.elapsed().as_millis() as u64;
 
             // Executa hooks de ciclo de vida `post_tool`.
@@ -4591,6 +4881,9 @@ async fn run_agent_loop(
                 }),
             );
 
+            evidence.record(&tool_name, exec_res.ok, &exec_res.output);
+            let tool_text = crate::tool_evidence::tool_result_text(&tool_name, exec_res.ok, &exec_res.output);
+
             // Anexa resultado ao histórico; inclui `image_url` data URI se houver screenshot PNG
             // para modelos multimodais (ex.: Qwen4 Vision) inspecionarem o Chrome visualmente.
             if let Some(b64) = exec_res
@@ -4609,7 +4902,7 @@ async fn run_agent_loop(
                     "tool_call_id": call_id,
                     "name": tool_name,
                     "content": [
-                        { "type": "text", "text": exec_res.output },
+                        { "type": "text", "text": tool_text },
                         { "type": "image_url", "image_url": { "url": data_uri } }
                     ]
                 }));
@@ -4618,7 +4911,7 @@ async fn run_agent_loop(
                     "role": "tool",
                     "tool_call_id": call_id,
                     "name": tool_name,
-                    "content": exec_res.output,
+                    "content": tool_text,
                 }));
             }
         }
@@ -4654,6 +4947,128 @@ async fn run_agent_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "Requer servidor de inferência local e ambiente HOME isolado"]
+    async fn live_agent_context_and_tools() {
+        let base = std::env::var("TENSX_TEST_AGENT_LIVE").expect("defina TENSX_TEST_AGENT_LIVE");
+        assert!(base.starts_with("http://127.0.0.1:"), "use somente inferência local");
+        let root = std::env::temp_dir().join(format!("tensx-live-agent-{}-{}", std::process::id(), now_ms()));
+        std::fs::create_dir_all(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let _cleanup = Cleanup(root.clone());
+        std::fs::write(root.join("sample.txt"), "TensX teste local\n").unwrap();
+        std::fs::write(root.join("sample_edit.txt"), "antes\n").unwrap();
+        let cases = [
+            ("imagem", "Faça um programa em python para dar um oi", &[][..]),
+            ("calculo", "Use calculate para calcular 123 * 456 e informe o resultado.", &["calculate"][..]),
+            ("arquivo", "Leia sample.txt usando read_file e informe seu conteúdo.", &["read_file"][..]),
+            ("busca", "Use search_code para encontrar TensX em sample.txt.", &["search_code"][..]),
+            ("terminal", "Use run_command para executar exatamente python3 --version e informe a versão.", &["run_command"][..]),
+            ("web", "Use search_web para pesquisar a documentação oficial de print em Python.", &["search_web"][..]),
+            ("edicao", "Use edit_file para trocar antes por depois em sample_edit.txt e leia o arquivo.", &["edit_file", "read_file"][..]),
+            ("fetch", "Use web_fetch para ler https://docs.python.org/3/library/functions.html e explicar print.", &["web_fetch"][..]),
+            ("combinado", "Use calculate para calcular 12 * 12. Crie o arquivo combo.py com write_file contendo print(144). Depois leia com read_file e busque 144 com search_code.", &["calculate", "write_file", "read_file", "search_code"][..]),
+        ];
+        let manager = AgentRunManager::new();
+        let mut failures = Vec::new();
+        let selected = std::env::var("TENSX_TEST_AGENT_CASES").unwrap_or_default();
+        for (label, prompt, required) in cases {
+            if !selected.is_empty() && !selected.split(',').any(|s| s == label) { continue; }
+            let id = manager.start_run(base.clone(), None, None, None, StartAgentRunReq {
+                prompt: prompt.into(), model: Some("qwen4-35b-a3b".into()),
+                approval_mode: Some("ask".into()), cwd: Some(root.display().to_string()),
+                enable_browser: true, enable_mcp: true, enable_thinking: false,
+                max_steps: Some(8), ..Default::default()
+            }, None);
+            let deadline = Instant::now() + Duration::from_secs(180);
+            let snapshot = loop {
+                let snapshot = manager.poll_events(&id, 0).unwrap();
+                if let Some(pending) = snapshot.get("pending_approval").filter(|v| !v.is_null()) {
+                    let name = pending["name"].as_str().unwrap_or("");
+                    let args = &pending["arguments"];
+                    let safe_command = name == "run_command"
+                        && args["command"].as_str().is_some_and(|s| s.trim() == "python3 --version")
+                        && args.get("cwd").and_then(Value::as_str).is_none_or(|s| s == ".");
+                    let path = args.get("path").and_then(Value::as_str).map(Path::new);
+                    let safe_write = name == "write_file" && path.is_some_and(|p| {
+                        let direct = if p.is_absolute() { p.parent() == Some(root.as_path()) }
+                            else { p.components().count() == 1 };
+                        direct && p.extension().is_some_and(|e| e == "py")
+                            && args["content"].as_str().is_some_and(|s| s.len() < 8192)
+                    });
+                    let safe_edit = name == "edit_file" && path.is_some_and(|p|
+                        p == Path::new("sample_edit.txt") || p == root.join("sample_edit.txt"));
+                    let safe_fetch = name == "web_fetch" && args["url"].as_str()
+                        .and_then(|s| reqwest::Url::parse(s).ok())
+                        .is_some_and(|u| u.scheme() == "https" && u.host_str() == Some("docs.python.org"));
+                    let decision = if safe_command || safe_write || safe_edit || safe_fetch { "allow" } else { "deny" };
+                    let _ = manager.submit_approval(&id, pending["call_id"].as_str().unwrap_or(""), decision);
+                }
+                if matches!(snapshot["status"].as_str(), Some("done" | "error" | "stopped")) {
+                    break snapshot;
+                }
+                if Instant::now() >= deadline {
+                    manager.stop_run(&id);
+                    break snapshot;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            };
+            let events = snapshot["events"].as_array().unwrap();
+            let results: Vec<_> = events.iter().filter(|e| e["type"] == "tool_result")
+                .map(|e| (e["name"].as_str().unwrap_or("").to_owned(), e["ok"] == true)).collect();
+            let adjusted = events.iter().any(|e| e["context_level"].as_u64().is_some_and(|n| n > 0));
+            println!("case={label} status={} adjusted={adjusted} tools={results:?}", snapshot["status"]);
+            if let Some(done) = events.iter().find(|e| e["type"] == "done") {
+                let text: String = done["final_text"].as_str().unwrap_or("").chars().take(300).collect();
+                println!("case={label} resposta={text:?}");
+            }
+            for event in events.iter().filter(|e| e["type"] == "tool_call" && e["name"] == "web_fetch") {
+                println!("case={label} fetch_url={}", event["arguments"]["url"]);
+            }
+            for event in events.iter().filter(|e| e["type"] == "error") {
+                println!("case={label} error={}", event["message"]);
+            }
+            if snapshot["status"] != "done" || events.iter().any(|e| e["max_steps_reached"] == true) || required.iter().any(|n| !results.iter().any(|(name, ok)| name == n && *ok)) {
+                failures.push(label);
+            }
+        }
+        assert!(failures.is_empty(), "casos sem conclusão ou ferramenta esperada: {failures:?}");
+    }
+
+    #[test]
+    #[ignore = "Requer TENSX_TEST_BUNDLE com tokenizer de um modelo instalado"]
+    fn measure_agent_prompt_with_real_tokenizer() {
+        let path = std::env::var("TENSX_TEST_BUNDLE").expect("defina TENSX_TEST_BUNDLE");
+        let family = std::env::var("TENSX_TEST_FAMILY").unwrap_or_else(|_| "qwen4_moe".into());
+        let bundle = tensx_format::TensxBundle::open(path).unwrap();
+        let tokenizer = tokenizers::Tokenizer::from_bytes(bundle.read_resource("tokenizer.json").unwrap()).unwrap();
+        let system = build_agent_system_prompt(Path::new("/workspace"), ApprovalMode::Full,
+            true, &[], false, None, false, "2026-12-19 21:36 UTC");
+        let messages = vec![
+            json!({"role":"system","content":system}),
+            json!({"role":"user","content":"Faça um programa em python para dar um oi"}),
+        ];
+        let tools = select_agent_tool_schemas(builtin_tool_schemas(true), vec![],
+            "Faça um programa em python para dar um oi", &[]);
+        for level in 0..=3 {
+            // Use the full system prompt as an upper bound for the compact version.
+            let payload = agent_context_payload(&messages, &tools, &system, &system,
+                "Faça um programa em python para dar um oi", level);
+            let chat: Vec<crate::server::ChatMessage> =
+                serde_json::from_value(payload["messages"].clone()).unwrap();
+            let tools = payload["tools"].as_array().unwrap();
+            let (formatted, _) = crate::server::format_chat_prompt(&family, &chat, Some(tools), false, false);
+            let count = tokenizer.encode(formatted, false).unwrap().len();
+            println!("context_level={level} prompt_tokens={count}");
+            if level == 3 {
+                assert!(count < 2048, "prompt reduzido excedeu o contexto: {count}");
+            }
+        }
+    }
 
     #[test]
     fn subagent_cannot_bypass_approval() {
@@ -4911,6 +5326,55 @@ mod tests {
     }
 
     #[test]
+    fn small_context_keeps_relevant_tools_and_current_turn() {
+        let tools = select_agent_tool_schemas(builtin_tool_schemas(true), vec![], "Faça um programa em Python", &[]);
+        let messages = vec![
+            json!({"role":"system","content":"BASE\nRegra do projeto"}),
+            json!({"role":"user","content":"Pedido antigo"}),
+            json!({"role":"assistant","content":"Resposta antiga"}),
+            json!({"role":"user","content":"Faça um programa em Python"}),
+            json!({"role":"assistant","content":"","tool_calls":[{"id":"1"}]}),
+            json!({"role":"tool","tool_call_id":"1","content":"x".repeat(4000)}),
+            json!({"role":"assistant","content":"","tool_calls":[{"id":"2"}]}),
+            json!({"role":"tool","tool_call_id":"2","content":"y".repeat(4000)}),
+        ];
+        let payload = agent_context_payload(&messages, &tools, "BASE", "CURTO", "Faça um programa em Python", 2);
+        let names: Vec<_> = payload["tools"].as_array().unwrap().iter()
+            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect();
+        assert!(names.contains(&"write_file"));
+        assert_eq!(names.len(), 4);
+        let view = payload["messages"].as_array().unwrap();
+        assert!(view[0]["content"].as_str().unwrap().contains("Regra do projeto"));
+        assert_eq!(view[1]["role"], "user");
+        assert_eq!(view[3]["tool_call_id"], "1");
+        assert!(view[3]["content"].as_str().unwrap().contains("truncada"));
+        let smallest = agent_context_payload(&messages, &tools, "BASE", "CURTO", "python", 3);
+        assert!(smallest["messages"][3]["content"].as_str().unwrap().len() < 250);
+        assert!(smallest["messages"][5]["content"].as_str().unwrap().len() > 900);
+        assert_eq!(messages[5]["content"].as_str().unwrap().len(), 4000);
+    }
+
+    #[test]
+    fn web_fetch_keys_ignore_fragments() {
+        assert_eq!(web_fetch_key("web_fetch", &json!({"url":"https://example.com/a#b"})),
+                   web_fetch_key("web_fetch", &json!({"url":"https://example.com/a"})));
+        assert!(web_fetch_key("read_file", &json!({"url":"https://example.com"})).is_none());
+    }
+
+    #[test]
+    fn small_context_preserves_tool_schema_fields() {
+        let mut schema = json!({"type":"object","properties":{
+            "description":{"type":"string","description":"texto"},
+            "mode":{"type":"string","enum":["a","b"]}
+        },"required":["description"]});
+        strip_schema_descriptions(&mut schema);
+        assert_eq!(schema["properties"]["description"]["type"], "string");
+        assert!(schema["properties"]["description"].get("description").is_none());
+        assert_eq!(schema["properties"]["mode"]["enum"], json!(["a","b"]));
+        assert_eq!(schema["required"], json!(["description"]));
+    }
+
+    #[test]
     fn test_compact_and_select_agent_tool_schemas_lazy_mcp_discovery() {
         let builtins = builtin_tool_schemas(true);
         let mcp_tools = vec![
@@ -5043,7 +5507,7 @@ mod tests {
             .find(|t| t["function"]["name"] == "mcp__context7__query-docs")
             .unwrap();
         assert!(c7["function"]["parameters"].get("$schema").is_none());
-        assert!(c7["function"]["parameters"].get("additionalProperties").is_none());
+        assert_eq!(c7["function"]["parameters"]["additionalProperties"], false);
         assert!(c7["function"]["description"].as_str().unwrap().chars().count() <= 110);
 
         // 3. Sem MCPs conectados: NÃO injeta `mcp_discover` nem `mcp_call`

@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
 # Instalador 1-linha do TensX para Linux x86_64 (baixa a última Release oficial do GitHub)
 # Uso padrão:
-#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.4/scripts/install-release.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.5/scripts/install-release.sh | sh
 # Instalar + iniciar automaticamente junto com o Linux (systemd --user):
-#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.4/scripts/install-release.sh | sh -s -- --autostart
+#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.5/scripts/install-release.sh | sh -s -- --autostart
 # Apenas ativar início automático (se já instalou via .deb):
-#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.4/scripts/install-release.sh | sh -s -- --only-autostart
+#   curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.5/scripts/install-release.sh | sh -s -- --only-autostart
 set -eu
 
 REPO="build-source/tensx"
@@ -32,7 +32,7 @@ ARCH="$(uname -m)"
 if [ "$OS" != "Linux" ]; then
   echo "Erro: este instalador é para Linux (detectado: $OS)." >&2
   echo "No Windows (PowerShell), execute:" >&2
-  echo "  irm https://raw.githubusercontent.com/${REPO}/v3.0.4/scripts/install-release.ps1 | iex" >&2
+  echo "  irm https://raw.githubusercontent.com/${REPO}/v3.0.5/scripts/install-release.ps1 | iex" >&2
   exit 1
 fi
 

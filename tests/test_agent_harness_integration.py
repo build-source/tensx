@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 BINARY = os.environ.get("TENSX_TEST_BINARY")
@@ -41,9 +42,12 @@ class ModelHandler(BaseHTTPRequestHandler):
             delta = {"tool_calls": [{"index": 0, "id": "call_" + str(index), "type": "function",
                                      "function": {"name": name, "arguments": arguments if isinstance(arguments, str)
                                                   else json.dumps(arguments)}}]}
+        elif "reasoning" in turn:
+            delta = {"reasoning_content": turn["reasoning"]}
         else:
             delta = {"content": turn.get("content", "Concluído.")}
-        event = json.dumps({"choices": [{"index": 0, "delta": delta}]})
+        event = json.dumps({"choices": [{"index": 0, "delta": delta,
+                                         "finish_reason": turn.get("finish_reason")}]})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -73,7 +77,7 @@ class AgentIntegration(unittest.TestCase):
         self.thread.join(timeout=5)
         self.temp.cleanup()
 
-    def run_agent(self, turns, approval="workspace", stdin="", steps=5, browser=False):
+    def run_agent(self, turns, approval="workspace", stdin="", steps=5, browser=False, thinking=False):
         self.server.turns = turns
         env = {**os.environ, "XDG_CONFIG_HOME": str(self.config), "XDG_DATA_HOME": str(self.root / "data")}
         env.pop("TENSX_API_KEY", None)
@@ -91,6 +95,8 @@ class AgentIntegration(unittest.TestCase):
                                "--prompt", "Leia entrada.txt e escreva o resultado em saida.txt."]
         if browser:
             command.append("--browser")
+        if thinking:
+            command.append("--think")
         return subprocess.run(command,
                               input=stdin, capture_output=True, text=True, env=env, timeout=45)
 
@@ -113,7 +119,8 @@ class AgentIntegration(unittest.TestCase):
         self.assertTrue(any(c["previous_content"] == "antes" and c["tool_name"] == "write_file"
                             for c in checkpoints))
         self.assertEqual((self.work / "events.txt").read_text().splitlines(),
-                         ["pre_tool", "post_tool", "pre_tool", "post_tool", "on_stop"])
+                         ["pre_tool", "post_tool", "pre_tool", "post_tool",
+                          "pre_tool", "post_tool", "on_stop"])
         self.assertEqual(len(self.server.requests), 3)
         self.assertIn("PROJETO_42", self.server.requests[0]["messages"][0]["content"])
         self.assertTrue(any(m["role"] == "tool" and "42" in m["content"]
@@ -145,6 +152,11 @@ class AgentIntegration(unittest.TestCase):
         self.assertEqual(len(self.server.requests), 1)
         self.assertIn("Limite", p.stdout)
 
+    def test_thinking_limit_reports_actionable_error(self):
+        p = self.run_agent([{"reasoning": "Analisando", "finish_reason": "length"}], thinking=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--max-tokens", p.stderr)
+
     def test_mcp_discovery_approval_and_result(self):
         self.mcp.write_text(json.dumps({"mcpServers": {"fixture": {"command": sys.executable,
                                                                   "args": [str(FIXTURE.resolve())]}}}))
@@ -154,6 +166,48 @@ class AgentIntegration(unittest.TestCase):
         schemas = self.server.requests[0]["tools"]
         self.assertTrue(any(t["function"]["name"] == "mcp__fixture__echo" for t in schemas))
         self.assertIn("retorno-42", self.server.requests[1]["messages"][-1]["content"])
+
+    def test_mcp_invalid_schema_arguments_can_be_corrected(self):
+        self.mcp.write_text(json.dumps({"mcpServers": {"fixture": {"command": sys.executable,
+                                                                  "args": [str(FIXTURE.resolve())]}}}))
+        p = self.run_agent([{"tool": ("mcp__fixture__echo", {"text": 42})},
+                            {"tool": ("mcp__fixture__echo", {"text": "corrigido-42"})},
+                            {"content": "Concluído."}], approval="full")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertIn("Argumentos inválidos", self.server.requests[1]["messages"][-1]["content"])
+        self.assertIn("corrigido-42", self.server.requests[2]["messages"][-1]["content"])
+
+    def test_contradictory_tool_summary_is_corrected_without_reexecution(self):
+        (self.work / "entrada.txt").write_text("valor-42")
+        p = self.run_agent([{"tool": ("read_file", {"path": "entrada.txt"})},
+                            {"content": "Não foi possível ler o arquivo."},
+                            {"content": "O arquivo contém valor-42."}])
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertNotIn("tools", self.server.requests[2])
+        self.assertIn("valor-42", self.server.requests[2]["messages"][-1]["content"])
+
+    def test_repeated_contradiction_shows_verified_results(self):
+        (self.work / "entrada.txt").write_text("valor-42")
+        p = self.run_agent([{"tool": ("read_file", {"path": "entrada.txt"})},
+                            {"content": "Não foi possível ler o arquivo."},
+                            {"content": "Não foi possível ler o arquivo."}])
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertIn("Resultados verificados das ferramentas", p.stdout)
+        self.assertIn("valor-42", p.stdout)
+        self.assertEqual(len(self.server.requests), 3)
+
+    def test_disabled_browser_cannot_be_started_by_model(self):
+        marker = self.root / "browser-started"
+        chrome = self.root / "fake-chrome"
+        chrome.write_text('#!/bin/sh\nprintf started > "$TENSX_TEST_BROWSER_MARKER"\nexit 1\n')
+        chrome.chmod(0o755)
+        with patch.dict(os.environ, {"TENSX_CHROME_BIN": str(chrome),
+                                     "TENSX_TEST_BROWSER_MARKER": str(marker)}):
+            p = self.run_agent([{"tool": ("browser_navigate", {"url": "http://127.0.0.1/"})},
+                                {"content": "Navegador desativado."}], approval="full")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertFalse(marker.exists())
+        self.assertIn("desativado", self.server.requests[1]["messages"][-1]["content"])
 
     @unittest.skipUnless(os.environ.get("TENSX_TEST_CHROME"), "Defina TENSX_TEST_CHROME para validar CDP real")
     def test_browser_cdp_local(self):

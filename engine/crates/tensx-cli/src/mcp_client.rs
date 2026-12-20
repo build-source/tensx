@@ -316,6 +316,7 @@ pub struct McpRegistry {
     servers: BTreeMap<String, McpServerConn>,
     tools: Vec<McpToolInfo>,
     tool_index: HashMap<String, usize>,
+    validators: HashMap<usize, jsonschema::Validator>,
 }
 
 impl Default for McpRegistry {
@@ -330,6 +331,7 @@ impl McpRegistry {
             servers: BTreeMap::new(),
             tools: Vec::new(),
             tool_index: HashMap::new(),
+            validators: HashMap::new(),
         }
     }
 
@@ -441,6 +443,24 @@ impl McpRegistry {
             .get(qualified_name)
             .ok_or_else(|| anyhow!("Ferramenta MCP não encontrada: '{}'", qualified_name))?;
 
+        let arguments = if args.is_null() { json!({}) } else { args };
+        if !arguments.is_object() {
+            bail!("Argumentos de '{}' devem ser um objeto JSON.", qualified_name);
+        }
+        if !self.validators.contains_key(&idx) {
+            let validator = jsonschema::validator_for(&self.tools[idx].input_schema)
+                .map_err(|err| anyhow!("Schema MCP inválido ou com referência externa indisponível para '{}': {}", qualified_name, err))?;
+            self.validators.insert(idx, validator);
+        }
+        let validator = &self.validators[&idx];
+        let errors: Vec<String> = validator.iter_errors(&arguments).take(3)
+            .map(|err| format!("{}: {}", err.instance_path(), err))
+            .collect();
+        if !errors.is_empty() {
+            bail!("Argumentos inválidos para '{}': {}. Corrija os argumentos antes de tentar novamente.",
+                qualified_name, errors.join("; "));
+        }
+
         let server_name = self.tools[idx].server.clone();
         let tool_name = self.tools[idx].tool_name.clone();
 
@@ -451,12 +471,6 @@ impl McpRegistry {
                 qualified_name
             )
         })?;
-
-        let arguments = match args {
-            Value::Object(map) => Value::Object(map),
-            Value::Null => json!({}),
-            other => json!({ "input": other }),
-        };
 
         let result = conn.request(
             "tools/call",

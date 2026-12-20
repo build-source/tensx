@@ -244,6 +244,10 @@
         if (hOk) {
           serverOnline = true;
           const h = await hRes.value.json();
+          if (Number.isFinite(h.max_seq) && h.max_seq > 0) {
+            serverContextLimit = h.max_seq;
+            if (typeof updateContextMeter === 'function') updateContextMeter();
+          }
           dot.className = 'w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(78,222,163,0.75)] shrink-0';
           if (drawerDot) drawerDot.className = 'w-1.5 h-1.5 rounded-full bg-tertiary';
           if (h.gpu_name) {

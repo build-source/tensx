@@ -11,7 +11,10 @@ mod service;
 mod agent_cli;
 mod agent_runtime;
 mod agent_tools;
+mod tool_evidence;
 mod browser_ctrl;
+#[cfg(test)]
+mod browser_mcp_matrix_tests;
 mod context_cache;
 mod auto_routing;
 mod harness;

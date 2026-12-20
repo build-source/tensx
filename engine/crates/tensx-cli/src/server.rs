@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.4-chat-stream';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.5-chat-stream';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -962,7 +962,7 @@ fn ministral_text(message: &ChatMessage) -> String {
 }
 
 /// Formata mensagens + ferramentas no template oficial ChatML do Qwen3 ou Qwen4.
-fn format_chat_prompt(
+pub(crate) fn format_chat_prompt(
     family: &str,
     messages: &[ChatMessage],
     tools: Option<&[Value]>,
@@ -5887,6 +5887,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     "model": mname,
                     "message": msg,
                     "done": true,
+                    "done_reason": if count >= max_tokens && msg.get("tool_calls").is_none() { "length" } else { "stop" },
                     "eval_count": count,
                     "eval_duration": (dec_s * 1e9) as u64
                 }))
@@ -6145,6 +6146,7 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
                     "model": mname,
                     "message": msg,
                     "done": true,
+                    "done_reason": if gen.generated_ids.len() >= max_tokens && msg.get("tool_calls").is_none() { "length" } else { "stop" },
                     "prefix_cached": cached_toks,
                     "eval_count": gen.generated_ids.len(),
                     "eval_duration": (gen.decode_seconds * 1e9) as u64
