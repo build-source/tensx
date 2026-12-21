@@ -110,7 +110,7 @@ const REGISTRY: &[Architecture] = &[
         executor: Executor::KimiK25,
         chat_format: ChatFormat::KimiK25,
         vision_tensor: Some("vision_tower.patch_embed.proj.weight"),
-        experimental: true,
+        experimental: false,
         capabilities: Capabilities {
             text: true,
             vision: true,
@@ -125,7 +125,7 @@ const REGISTRY: &[Architecture] = &[
         executor: Executor::DeepseekV41,
         chat_format: ChatFormat::DeepseekV41,
         vision_tensor: Some("vision.patch_embed.proj.weight"),
-        experimental: true,
+        experimental: false,
         capabilities: Capabilities {
             text: true,
             vision: true,

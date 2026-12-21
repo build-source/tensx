@@ -683,6 +683,26 @@ impl LinearWeight {
         }
     }
 
+    fn from_bf16_u16(
+        eng: &CudaEngine,
+        data: &[u16],
+        rows: usize,
+        cols: usize,
+        vram_budget: &mut usize,
+    ) -> Result<Self> {
+        let bytes: &[u8] =
+            unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2) };
+        if *vram_budget >= bytes.len() {
+            let w = eng.upload_bytes(bytes)?;
+            *vram_budget = vram_budget.saturating_sub(w.bytes);
+            Ok(Self::GpuBf16 { w, rows, cols })
+        } else {
+            let mut pw = eng.alloc_pinned(bytes.len())?;
+            pw.as_mut_slice()[..bytes.len()].copy_from_slice(bytes);
+            Ok(Self::PinnedBf16 { w: pw, rows, cols })
+        }
+    }
+
     fn vram_bytes(&self) -> usize {
         match self {
             Self::GpuFp8 { w, s, .. } => w.bytes + s.bytes,
@@ -748,23 +768,91 @@ impl LinearWeight {
                 block_r,
                 block_c,
             } => {
-                eng.copy_htod_async(stream_w.ptr, w.ptr, w.bytes)?;
-                eng.copy_htod_async(stream_s.ptr, s.ptr, s.bytes)?;
-                k.fp8_matvec(
-                    eng,
-                    stream_w.ptr,
-                    stream_s.ptr,
-                    x_ptr,
-                    out_ptr,
-                    *rows as i32,
-                    *cols as i32,
-                    *block_r as i32,
-                    *block_c as i32,
-                )
+                if w.bytes <= stream_w.bytes && s.bytes <= stream_s.bytes {
+                    eng.copy_htod_async(stream_w.ptr, w.ptr, w.bytes)?;
+                    eng.copy_htod_async(stream_s.ptr, s.ptr, s.bytes)?;
+                    k.fp8_matvec(
+                        eng,
+                        stream_w.ptr,
+                        stream_s.ptr,
+                        x_ptr,
+                        out_ptr,
+                        *rows as i32,
+                        *cols as i32,
+                        *block_r as i32,
+                        *block_c as i32,
+                    )
+                } else {
+                    let br = (*block_r).max(1);
+                    let bc = (*block_c).max(1);
+                    let scale_cols = cols.div_ceil(bc);
+                    let max_rows_by_w = (stream_w.bytes / (*cols).max(1)).max(br);
+                    let max_s_rows_by_s = (stream_s.bytes / scale_cols.max(1)).max(1);
+                    let max_rows_by_s = max_s_rows_by_s * br;
+                    let chunk_rows = ((max_rows_by_w.min(max_rows_by_s) / br).max(1)) * br;
+                    let mut row0 = 0usize;
+                    while row0 < *rows {
+                        let cr = (*rows - row0).min(chunk_rows);
+                        let w_off = row0 * (*cols);
+                        let w_len = cr * (*cols);
+                        let s_row0 = row0 / br;
+                        let s_rows = cr.div_ceil(br);
+                        let s_off = s_row0 * scale_cols;
+                        let s_len = s_rows * scale_cols;
+                        ensure!(
+                            w_len <= stream_w.bytes && s_len <= stream_s.bytes,
+                            "Chunk FP8 ({w_len}B/{s_len}B) excede slab ({}B/{}B)",
+                            stream_w.bytes,
+                            stream_s.bytes
+                        );
+                        eng.copy_htod_async(stream_w.ptr, unsafe { w.ptr.add(w_off) }, w_len)?;
+                        eng.copy_htod_async(stream_s.ptr, unsafe { s.ptr.add(s_off) }, s_len)?;
+                        k.fp8_matvec(
+                            eng,
+                            stream_w.ptr,
+                            stream_s.ptr,
+                            x_ptr,
+                            out_ptr + (row0 * 2) as u64,
+                            cr as i32,
+                            *cols as i32,
+                            br as i32,
+                            bc as i32,
+                        )?;
+                        row0 += cr;
+                    }
+                    Ok(())
+                }
             }
             Self::PinnedBf16 { w, rows, cols } => {
-                eng.copy_htod_async(stream_w.ptr, w.ptr, w.bytes)?;
-                eng.bf16_gemm_nt(x_ptr, stream_w.ptr, out_ptr, 1, *rows as i32, *cols as i32)
+                if w.bytes <= stream_w.bytes {
+                    eng.copy_htod_async(stream_w.ptr, w.ptr, w.bytes)?;
+                    eng.bf16_gemm_nt(x_ptr, stream_w.ptr, out_ptr, 1, *rows as i32, *cols as i32)
+                } else {
+                    let row_bytes = (*cols).max(1) * 2;
+                    let chunk_rows = (stream_w.bytes / row_bytes).max(1);
+                    let mut row0 = 0usize;
+                    while row0 < *rows {
+                        let cr = (*rows - row0).min(chunk_rows);
+                        let byte_off = row0 * row_bytes;
+                        let byte_len = cr * row_bytes;
+                        ensure!(
+                            byte_len <= stream_w.bytes,
+                            "Linha BF16 ({byte_len}B) excede slab ({}B)",
+                            stream_w.bytes
+                        );
+                        eng.copy_htod_async(stream_w.ptr, unsafe { w.ptr.add(byte_off) }, byte_len)?;
+                        eng.bf16_gemm_nt(
+                            x_ptr,
+                            stream_w.ptr,
+                            out_ptr + (row0 * 2) as u64,
+                            1,
+                            cr as i32,
+                            *cols as i32,
+                        )?;
+                        row0 += cr;
+                    }
+                    Ok(())
+                }
             }
         }
     }
@@ -1058,7 +1146,7 @@ struct DeepseekLayer {
     wkv: LinearWeight,
     kv_norm: DeviceBuf,
     kv_norm_is_f32: bool,
-    wo_a_groups: Vec<DeviceBuf>,
+    wo_a_groups: Vec<LinearWeight>,
     wo_b: LinearWeight,
     compress_ratio: usize,
     is_kv_source: bool,
@@ -1151,6 +1239,9 @@ impl DeepseekRuntime {
 // 6. DeepseekTensxModel
 // ============================================================================
 
+const MAX_STREAM_SLAB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_SCALE_SLAB_BYTES: usize = 8 * 1024 * 1024;
+
 pub struct DeepseekTensxModel {
     pub eng: Arc<CudaEngine>,
     pub cfg: DeepseekTextConfig,
@@ -1171,7 +1262,9 @@ pub struct DeepseekTensxModel {
     head: LinearWeight,
     window_freqs_dev: DeviceBuf,
     compress_freqs_dev: DeviceBuf,
-    vision: Option<DeepseekVisionEncoder>,
+    vision_cfg: Option<DeepseekVisionConfig>,
+    has_vision: bool,
+    vision: Mutex<Option<DeepseekVisionEncoder>>,
     runtime: Mutex<DeepseekRuntime>,
 }
 
@@ -1200,7 +1293,32 @@ impl DeepseekTensxModel {
         let kernels = DeepseekCudaKernels::load(&eng)?;
 
         let (free_vram, _total_vram) = eng.mem_info()?;
-        let mut vram_budget = free_vram.saturating_mul(7) / 10;
+        let effective_slots = expert_cache_slots
+            .max(cfg.num_experts_per_tok * 2)
+            .min(cfg.num_hidden_layers.saturating_mul(cfg.n_routed_experts.max(1)));
+        let expert_reserve = {
+            let mi = cfg.moe_intermediate_size;
+            let h_est = cfg.hidden_size;
+            let elems = mi.saturating_mul(h_est).saturating_mul(3);
+            let slot_est = match root
+                .quantization_config
+                .as_ref()
+                .and_then(|q| q.expert_dtype.as_deref())
+                .map(|s| s.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("fp4") | Some("e2m1") => elems / 2 + elems / 32,
+                Some("fp8") | Some("e4m3") => elems + elems / (block_size[0].max(1) * block_size[1].max(1)),
+                _ => elems.saturating_mul(2),
+            };
+            slot_est.saturating_mul(effective_slots)
+        };
+        let mut vram_budget = free_vram.saturating_sub(
+            (640 * 1024 * 1024usize)
+                .saturating_add(MAX_STREAM_SLAB_BYTES)
+                .saturating_add(MAX_SCALE_SLAB_BYTES)
+                .saturating_add(expert_reserve),
+        );
 
         let embed_name = find_tensor_name(&bundle, "embed.weight")
             .ok_or_else(|| anyhow!("embed.weight ausente"))?;
@@ -1256,12 +1374,25 @@ impl DeepseekTensxModel {
         let mut weight_vram_bytes = final_norm.bytes + head.vram_bytes();
         let mut max_stream_w = 16usize;
         let mut max_stream_s = 16usize;
+        let mut min_stream_w = 16usize;
+        let mut min_stream_s = 16usize;
         let mut track_pinned = |lw: &LinearWeight| {
-            if let LinearWeight::PinnedFp8 { w, s, .. } = lw {
+            if let LinearWeight::PinnedFp8 {
+                w,
+                s,
+                cols,
+                block_r,
+                block_c,
+                ..
+            } = lw
+            {
                 max_stream_w = max_stream_w.max(w.bytes);
                 max_stream_s = max_stream_s.max(s.bytes);
-            } else if let LinearWeight::PinnedBf16 { w, .. } = lw {
+                min_stream_w = min_stream_w.max((*block_r).max(1) * (*cols).max(1));
+                min_stream_s = min_stream_s.max(cols.div_ceil((*block_c).max(1)));
+            } else if let LinearWeight::PinnedBf16 { w, cols, .. } = lw {
                 max_stream_w = max_stream_w.max(w.bytes);
+                min_stream_w = min_stream_w.max((*cols).max(1) * 2);
             }
         };
         track_pinned(&head);
@@ -1372,9 +1503,16 @@ impl DeepseekTensxModel {
             let mut wo_a_groups = Vec::with_capacity(cfg.o_groups);
             let group_elems = cfg.o_lora_rank * group_in;
             for g in 0..cfg.o_groups {
-                let buf = eng.upload_u16(&wo_a_bf16[g * group_elems..(g + 1) * group_elems])?;
-                weight_vram_bytes += buf.bytes;
-                wo_a_groups.push(buf);
+                let lw = LinearWeight::from_bf16_u16(
+                    &eng,
+                    &wo_a_bf16[g * group_elems..(g + 1) * group_elems],
+                    cfg.o_lora_rank,
+                    group_in,
+                    &mut vram_budget,
+                )?;
+                weight_vram_bytes += lw.vram_bytes();
+                track_pinned(&lw);
+                wo_a_groups.push(lw);
             }
             let wo_b = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wo_b.weight"), block_size, &mut vram_budget, verify_sha256)?;
 
@@ -1553,10 +1691,12 @@ impl DeepseekTensxModel {
         let window_freqs_dev = eng.upload_f32(&win_angles)?;
         let compress_freqs_dev = eng.upload_f32(&comp_angles)?;
 
-        let vision = match root.vision_config.as_ref() {
-            Some(vc) => DeepseekVisionEncoder::try_load(&bundle, &eng, vc, cfg.hidden_size)?,
-            None => None,
-        };
+        let vision_cfg = root.vision_config.clone();
+        let has_vision = vision_cfg.as_ref().is_some_and(|v| v.num_hidden_layers > 0)
+            && (bundle.segment("vision.patch_embed.proj.weight").is_some()
+                || bundle.segment("model.vision.patch_embed.proj.weight").is_some());
+        let stream_w_bytes = max_stream_w.min(MAX_STREAM_SLAB_BYTES).max(min_stream_w);
+        let stream_s_bytes = max_stream_s.min(MAX_SCALE_SLAB_BYTES).max(min_stream_s);
 
         let max_comp_cap = max_seq.max(1);
         let max_eng_cols = engram_layout
@@ -1614,8 +1754,8 @@ impl DeepseekTensxModel {
             hc_comb_dev: eng.alloc(cfg.hc_mult * cfg.hc_mult * 4)?,
             topk_idxs_dev: eng.alloc((cfg.sliding_window + cfg.index_topk.max(1)) * 4)?,
             logits_dev: eng.alloc(cfg.vocab_size * 2)?,
-            stream_w: eng.alloc(max_stream_w)?,
-            stream_s: eng.alloc(max_stream_s)?,
+            stream_w: eng.alloc(stream_w_bytes)?,
+            stream_s: eng.alloc(stream_s_bytes)?,
         };
 
         Ok(Self {
@@ -1638,7 +1778,9 @@ impl DeepseekTensxModel {
             head,
             window_freqs_dev,
             compress_freqs_dev,
-            vision,
+            vision_cfg,
+            has_vision,
+            vision: Mutex::new(None),
             runtime: Mutex::new(runtime),
         })
     }
@@ -1648,7 +1790,7 @@ impl DeepseekTensxModel {
     }
 
     pub fn has_vision(&self) -> bool {
-        self.vision.is_some()
+        self.has_vision
     }
 
     pub fn image_token_id(&self) -> u32 {
@@ -1664,8 +1806,18 @@ impl DeepseekTensxModel {
         &self,
         img_bytes: &[u8],
     ) -> Result<(Vec<Vec<u16>>, usize, usize)> {
-        let vis = self
-            .vision
+        if !self.has_vision {
+            bail!("Este modelo DeepSeek não possui encoder visual");
+        }
+        let mut slot = self.vision.lock().unwrap();
+        if slot.is_none() {
+            let vc = self
+                .vision_cfg
+                .as_ref()
+                .ok_or_else(|| anyhow!("Configuração visual ausente"))?;
+            *slot = DeepseekVisionEncoder::try_load(&self.bundle, &self.eng, vc, self.cfg.hidden_size)?;
+        }
+        let vis = slot
             .as_ref()
             .ok_or_else(|| anyhow!("Este modelo DeepSeek não possui encoder visual"))?;
         vis.encode_image_bytes_with_grid(img_bytes)
@@ -2209,13 +2361,13 @@ impl DeepseekTensxModel {
             )?;
             let group_in = (cfg.num_attention_heads * hd) / cfg.o_groups;
             for g in 0..cfg.o_groups {
-                self.eng.bf16_gemm_nt(
+                layer.wo_a_groups[g].matvec(
+                    &self.eng,
+                    &self.kernels,
                     rt.attn_o.ptr + (g * group_in * 2) as u64,
-                    layer.wo_a_groups[g].ptr,
                     rt.o_grouped.ptr + (g * cfg.o_lora_rank * 2) as u64,
-                    1,
-                    cfg.o_lora_rank as i32,
-                    group_in as i32,
+                    &rt.stream_w,
+                    &rt.stream_s,
                 )?;
             }
             layer.wo_b.matvec(&self.eng, &self.kernels, rt.o_grouped.ptr, rt.proj_out.ptr, &rt.stream_w, &rt.stream_s)?;
@@ -2461,16 +2613,16 @@ impl DeepseekTensxModel {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 break;
             }
-            let ts = Instant::now();
             let next_id = sample_from_bf16_logits(&last_logits, &history, sampling, &mut rng);
             generated.push(next_id);
             history.push(next_id);
             let cont = on_token(next_id);
-            token_latencies_ms.push(ts.elapsed().as_secs_f64() * 1000.0);
             if !cont || (stop_on_eos && eos_ids.contains(&next_id)) || step + 1 == max_new_tokens {
                 break;
             }
+            let ts = Instant::now();
             last_logits = self.forward_token(&mut rt, next_id, prompt_ids.len() + step, None, false)?;
+            token_latencies_ms.push(ts.elapsed().as_secs_f64() * 1000.0);
         }
 
         let decode_seconds = t_decode.elapsed().as_secs_f64();
@@ -3845,5 +3997,76 @@ mod tests {
             "expert_cache_misses": misses,
         });
         println!("BENCH_JSON:{bench}");
+    }
+
+    #[test]
+    fn chunked_pinned_matvec_matches_unchunked() {
+        let Ok(eng) = CudaEngine::new(0) else {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        };
+        eng.bind_current_thread().unwrap();
+        let kernels = DeepseekCudaKernels::load(&eng).unwrap();
+        let rows = 96usize;
+        let cols = 64usize;
+        let mut seed = 987654321u64;
+        let mut next_f = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let u = ((seed >> 40) as f32) / ((1u32 << 24) as f32);
+            (u * 2.0 - 1.0) * 0.25
+        };
+
+        let x_bf16: Vec<u16> = (0..cols).map(|_| f32_to_bf16(next_f())).collect();
+        let x_dev = eng.upload_u16(&x_bf16).unwrap();
+
+        // 1. PinnedBf16: full slab vs 16-row slab
+        let w_u16: Vec<u16> = (0..rows * cols).map(|_| f32_to_bf16(next_f())).collect();
+        let mut zero_budget = 0usize;
+        let lw_bf16 = LinearWeight::from_bf16_u16(&eng, &w_u16, rows, cols, &mut zero_budget).unwrap();
+        let out_full = eng.alloc(rows * 2).unwrap();
+        let out_chunk = eng.alloc(rows * 2).unwrap();
+        let full_w = eng.alloc(rows * cols * 2).unwrap();
+        let full_s = eng.alloc(16).unwrap();
+        let small_w = eng.alloc(16 * cols * 2).unwrap();
+        let small_s = eng.alloc(16).unwrap();
+        lw_bf16.matvec(&eng, &kernels, x_dev.ptr, out_full.ptr, &full_w, &full_s).unwrap();
+        lw_bf16.matvec(&eng, &kernels, x_dev.ptr, out_chunk.ptr, &small_w, &small_s).unwrap();
+        eng.sync().unwrap();
+        let a = eng.download_u16(&out_full, rows).unwrap();
+        let b = eng.download_u16(&out_chunk, rows).unwrap();
+        assert_eq!(a, b, "chunked PinnedBf16 must match unchunked exactly");
+
+        // 2. PinnedFp8: full slab vs 32-row slab with distinct scales per block row
+        let w_fp8: Vec<u8> = (0..rows * cols)
+            .map(|i| {
+                let sign = if i % 3 == 0 { 0x80 } else { 0 };
+                let exp = 5 + ((i * 7) % 3) as u8;
+                let mant = (i * 5 % 7) as u8;
+                sign | (exp << 3) | mant
+            })
+            .collect();
+        let s_fp8: Vec<u8> = (0..3 * 2).map(|i| 125u8 + (i as u8 % 5)).collect();
+        let mut pw = eng.alloc_pinned(w_fp8.len()).unwrap();
+        pw.as_mut_slice()[..w_fp8.len()].copy_from_slice(&w_fp8);
+        let mut ps = eng.alloc_pinned(s_fp8.len()).unwrap();
+        ps.as_mut_slice()[..s_fp8.len()].copy_from_slice(&s_fp8);
+        let lw_fp8 = LinearWeight::PinnedFp8 {
+            w: pw,
+            s: ps,
+            rows,
+            cols,
+            block_r: 32,
+            block_c: 32,
+        };
+        let chunk_fp8_w = eng.alloc(32 * cols).unwrap();
+        let chunk_fp8_s = eng.alloc(2).unwrap();
+        lw_fp8.matvec(&eng, &kernels, x_dev.ptr, out_full.ptr, &full_w, &full_s).unwrap();
+        lw_fp8.matvec(&eng, &kernels, x_dev.ptr, out_chunk.ptr, &chunk_fp8_w, &chunk_fp8_s).unwrap();
+        eng.sync().unwrap();
+        let a8 = eng.download_u16(&out_full, rows).unwrap();
+        let b8 = eng.download_u16(&out_chunk, rows).unwrap();
+        assert_eq!(a8, b8, "chunked PinnedFp8 must match unchunked exactly");
     }
 }

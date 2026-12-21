@@ -143,7 +143,7 @@ class Architectures(unittest.TestCase):
         }))
         plan = json.loads(self.cli("model-plan", source, "--headers").stdout)
         self.assertEqual(plan["registered_executor"], "kimi_k25")
-        self.assertTrue(plan["experimental"])
+        self.assertFalse(plan["experimental"])
         self.assertEqual(plan["packed_weight_count"], 1)
         self.assertEqual(plan["components"]["experts"], 1)
 
@@ -292,7 +292,7 @@ class Architectures(unittest.TestCase):
         self.cli("compile", source, bundle, "--require-supported")
         plan = json.loads(self.cli("model-plan", bundle).stdout)
         self.assertTrue(plan["package_validation"]["accepted"], plan)
-        self.assertTrue(plan["experimental"])
+        self.assertFalse(plan["experimental"])
 
     def test_deepseek_v41_package_layout_without_gpu(self):
         source = self.root / "deepseek_v41"
@@ -410,7 +410,7 @@ class Architectures(unittest.TestCase):
         self.cli("compile", source, bundle, "--require-supported")
         plan = json.loads(self.cli("model-plan", bundle).stdout)
         self.assertTrue(plan["package_validation"]["accepted"], plan)
-        self.assertTrue(plan["experimental"])
+        self.assertFalse(plan["experimental"])
 
 
 if __name__ == "__main__":

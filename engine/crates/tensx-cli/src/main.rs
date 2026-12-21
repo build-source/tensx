@@ -774,7 +774,51 @@ async fn main() -> Result<()> {
                 if let Some(img_path) = &image {
                     let raw = std::fs::read(img_path)?;
                     let (embeds, gh, gw) = model.encode_image_bytes_with_grid(&raw)?;
-                    if let Some((start_id, pad_id, end_id)) = model.vision_token_layout() {
+                    let has_chat_markers = match architecture.executor {
+                        tensx_architectures::Executor::KimiK25 => {
+                            prompt.contains("<|im_user|>") || prompt.contains("<|im_assistant|>")
+                        }
+                        tensx_architectures::Executor::DeepseekV41 => {
+                            prompt.contains("<｜User｜>") || prompt.contains("<｜Assistant｜>")
+                        }
+                        _ => true,
+                    };
+                    if has_chat_markers {
+                        if let Some((start_id, pad_id, end_id)) = model.vision_token_layout() {
+                            if let Some(sid) = start_id {
+                                prompt_ids.push(sid);
+                            }
+                            prompt_ids.extend(std::iter::repeat(pad_id).take(embeds.len()));
+                            if let Some(eid) = end_id {
+                                prompt_ids.push(eid);
+                            }
+                        }
+                        let enc = model
+                            .tokenizer()
+                            .encode(prompt.as_str(), false)
+                            .map_err(|e| anyhow!("{}", e))?;
+                        prompt_ids.extend_from_slice(enc.get_ids());
+                    } else if let Some((start_id, pad_id, end_id)) = model.vision_token_layout() {
+                        let (prefix, mid_suffix, tail) = match architecture.executor {
+                            tensx_architectures::Executor::KimiK25 => (
+                                "<|im_user|>user<|im_middle|><|media_begin|>image<|media_content|>",
+                                format!("<|media_end|>{prompt}<|im_end|><|im_assistant|>assistant<|im_middle|><think></think>"),
+                                "",
+                            ),
+                            tensx_architectures::Executor::DeepseekV41 => (
+                                "<｜begin▁of▁sentence｜><｜User｜>",
+                                format!("{prompt}<｜Assistant｜></think>"),
+                                "",
+                            ),
+                            _ => ("", prompt.clone(), ""),
+                        };
+                        if !prefix.is_empty() {
+                            let pre_enc = model
+                                .tokenizer()
+                                .encode(prefix, false)
+                                .map_err(|e| anyhow!("{}", e))?;
+                            prompt_ids.extend_from_slice(pre_enc.get_ids());
+                        }
                         if let Some(sid) = start_id {
                             prompt_ids.push(sid);
                         }
@@ -782,12 +826,25 @@ async fn main() -> Result<()> {
                         if let Some(eid) = end_id {
                             prompt_ids.push(eid);
                         }
+                        let suf_enc = model
+                            .tokenizer()
+                            .encode(mid_suffix.as_str(), false)
+                            .map_err(|e| anyhow!("{}", e))?;
+                        prompt_ids.extend_from_slice(suf_enc.get_ids());
+                        if !tail.is_empty() {
+                            let tail_enc = model
+                                .tokenizer()
+                                .encode(tail, false)
+                                .map_err(|e| anyhow!("{}", e))?;
+                            prompt_ids.extend_from_slice(tail_enc.get_ids());
+                        }
+                    } else {
+                        let enc = model
+                            .tokenizer()
+                            .encode(prompt.as_str(), false)
+                            .map_err(|e| anyhow!("{}", e))?;
+                        prompt_ids.extend_from_slice(enc.get_ids());
                     }
-                    let enc = model
-                        .tokenizer()
-                        .encode(prompt.as_str(), false)
-                        .map_err(|e| anyhow!("{}", e))?;
-                    prompt_ids.extend_from_slice(enc.get_ids());
                     vis_embeds = embeds;
                     img_grids.push((gh, gw));
                 } else {

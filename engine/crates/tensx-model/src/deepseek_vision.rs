@@ -224,14 +224,14 @@ pub fn aligner_pad_unfold_f32(
 }
 
 struct VitBlock {
-    norm1: DeviceBuf,
-    wqkv_w: DeviceBuf,
-    wqkv_b: DeviceBuf,
-    wo_w: DeviceBuf,
-    wo_b: DeviceBuf,
-    norm2: DeviceBuf,
-    w1: DeviceBuf,
-    w2: DeviceBuf,
+    norm1: Vec<f32>,
+    wqkv_w: Vec<u16>,
+    wqkv_b: Vec<u16>,
+    wo_w: Vec<u16>,
+    wo_b: Vec<u16>,
+    norm2: Vec<f32>,
+    w1: Vec<u16>,
+    w2: Vec<u16>,
 }
 
 pub struct DeepseekVisionEncoder {
@@ -239,14 +239,14 @@ pub struct DeepseekVisionEncoder {
     kernels: DeepseekCudaKernels,
     pub cfg: DeepseekVisionConfig,
     pub text_hidden_size: usize,
-    patch_w: DeviceBuf,
-    patch_b: DeviceBuf,
+    patch_w: Vec<u16>,
+    patch_b: Vec<u16>,
     blocks: Vec<VitBlock>,
-    final_norm: DeviceBuf,
-    aligner_w1: DeviceBuf,
-    aligner_b1: DeviceBuf,
-    aligner_w2: DeviceBuf,
-    aligner_b2: DeviceBuf,
+    final_norm: Vec<f32>,
+    aligner_w1: Vec<u16>,
+    aligner_b1: Vec<u16>,
+    aligner_w2: Vec<u16>,
+    aligner_b2: Vec<u16>,
     pub image_start: Vec<u16>,
     pub image_end: Vec<u16>,
     pub image_newline: Vec<u16>,
@@ -269,29 +269,30 @@ impl DeepseekVisionEncoder {
         }
 
         let kernels = DeepseekCudaKernels::load(eng)?;
-        let patch_w = upload_bf16(eng, &read_bf16_vec(bundle, &names("vision.patch_embed.proj.weight"))?)?;
-        let patch_b = upload_bf16(eng, &read_bf16_vec(bundle, &names("vision.patch_embed.proj.bias"))?)?;
+        // Mantém os pesos visuais em RAM do host (0 MiB de VRAM ociosa) e envia sob demanda.
+        let patch_w = read_bf16_vec(bundle, &names("vision.patch_embed.proj.weight"))?;
+        let patch_b = read_bf16_vec(bundle, &names("vision.patch_embed.proj.bias"))?;
 
         let mut blocks = Vec::with_capacity(cfg.num_hidden_layers);
         for i in 0..cfg.num_hidden_layers {
             let p = format!("vision.blocks.{i}");
             blocks.push(VitBlock {
-                norm1: upload_f32(eng, &read_f32_vec(bundle, &names(&format!("{p}.norm1.weight")))?)?,
-                wqkv_w: upload_bf16(eng, &read_bf16_vec(bundle, &names(&format!("{p}.attn.wqkv.weight")))?)?,
-                wqkv_b: upload_bf16(eng, &read_bf16_vec(bundle, &names(&format!("{p}.attn.wqkv.bias")))?)?,
-                wo_w: upload_bf16(eng, &read_bf16_vec(bundle, &names(&format!("{p}.attn.wo.weight")))?)?,
-                wo_b: upload_bf16(eng, &read_bf16_vec(bundle, &names(&format!("{p}.attn.wo.bias")))?)?,
-                norm2: upload_f32(eng, &read_f32_vec(bundle, &names(&format!("{p}.norm2.weight")))?)?,
-                w1: upload_bf16(eng, &read_bf16_vec(bundle, &names(&format!("{p}.mlp.w1.weight")))?)?,
-                w2: upload_bf16(eng, &read_bf16_vec(bundle, &names(&format!("{p}.mlp.w2.weight")))?)?,
+                norm1: read_f32_vec(bundle, &names(&format!("{p}.norm1.weight")))?,
+                wqkv_w: read_bf16_vec(bundle, &names(&format!("{p}.attn.wqkv.weight")))?,
+                wqkv_b: read_bf16_vec(bundle, &names(&format!("{p}.attn.wqkv.bias")))?,
+                wo_w: read_bf16_vec(bundle, &names(&format!("{p}.attn.wo.weight")))?,
+                wo_b: read_bf16_vec(bundle, &names(&format!("{p}.attn.wo.bias")))?,
+                norm2: read_f32_vec(bundle, &names(&format!("{p}.norm2.weight")))?,
+                w1: read_bf16_vec(bundle, &names(&format!("{p}.mlp.w1.weight")))?,
+                w2: read_bf16_vec(bundle, &names(&format!("{p}.mlp.w2.weight")))?,
             });
         }
 
-        let final_norm = upload_f32(eng, &read_f32_vec(bundle, &names("vision.norm.weight"))?)?;
-        let aligner_w1 = upload_bf16(eng, &read_bf16_vec(bundle, &names("aligner.w1.weight"))?)?;
-        let aligner_b1 = upload_bf16(eng, &read_bf16_vec(bundle, &names("aligner.w1.bias"))?)?;
-        let aligner_w2 = upload_bf16(eng, &read_bf16_vec(bundle, &names("aligner.w2.weight"))?)?;
-        let aligner_b2 = upload_bf16(eng, &read_bf16_vec(bundle, &names("aligner.w2.bias"))?)?;
+        let final_norm = read_f32_vec(bundle, &names("vision.norm.weight"))?;
+        let aligner_w1 = read_bf16_vec(bundle, &names("aligner.w1.weight"))?;
+        let aligner_b1 = read_bf16_vec(bundle, &names("aligner.w1.bias"))?;
+        let aligner_w2 = read_bf16_vec(bundle, &names("aligner.w2.weight"))?;
+        let aligner_b2 = read_bf16_vec(bundle, &names("aligner.w2.bias"))?;
 
         let image_start = read_bf16_vec(bundle, &names("image_start"))?;
         let image_end = read_bf16_vec(bundle, &names("image_end"))?;
@@ -359,221 +360,259 @@ impl DeepseekVisionEncoder {
         let inter = self.cfg.intermediate_size;
         let (cos_tbl, sin_tbl) = compute_vision_cos_sin(n_h, n_w, head_dim, self.cfg.rope_theta);
 
-        let patches_dev = self.eng.upload_u16(&patches_bf16)?;
-        let mut x_dev = self.eng.alloc(n_patches * dim * 2)?;
-        self.eng.bf16_gemm_nt(
-            patches_dev.ptr,
-            self.patch_w.ptr,
-            x_dev.ptr,
-            n_patches as i32,
-            dim as i32,
-            patch_in_dim as i32,
-        )?;
-        self.kernels
-            .add_bias(&self.eng, x_dev.ptr, self.patch_b.ptr, n_patches as i32, dim as i32)?;
-
-        let cos_dev = self.eng.upload_f32(&cos_tbl)?;
-        let sin_dev = self.eng.upload_f32(&sin_tbl)?;
-        let norm_buf = self.eng.alloc(n_patches * dim * 2)?;
-        let qkv_buf = self.eng.alloc(n_patches * 3 * dim * 2)?;
-        let q_buf = self.eng.alloc(n_patches * dim * 2)?;
-        let k_buf = self.eng.alloc(n_patches * dim * 2)?;
-        let v_buf = self.eng.alloc(n_patches * dim * 2)?;
-        let attn_out_buf = self.eng.alloc(n_patches * dim * 2)?;
-        let proj_buf = self.eng.alloc(n_patches * dim * 2)?;
-        let mlp_w1_buf = self.eng.alloc(n_patches * 2 * inter * 2)?;
-        let mlp_mid_buf = self.eng.alloc(n_patches * inter * 2)?;
-
-        let scale = (head_dim as f32).sqrt().recip();
-        for blk in &self.blocks {
-            // Self-attention
-            self.kernels.rmsnorm(
-                &self.eng,
-                x_dev.ptr,
-                blk.norm1.ptr,
-                norm_buf.ptr,
-                n_patches as u32,
-                dim as i32,
-                1e-6,
-                true,
-            )?;
-            self.eng.bf16_gemm_nt(
-                norm_buf.ptr,
-                blk.wqkv_w.ptr,
-                qkv_buf.ptr,
-                n_patches as i32,
-                (3 * dim) as i32,
-                dim as i32,
-            )?;
-            self.kernels.add_bias(
-                &self.eng,
-                qkv_buf.ptr,
-                blk.wqkv_b.ptr,
-                n_patches as i32,
-                (3 * dim) as i32,
-            )?;
-
-            // De-interleave [N, 3*dim] -> q, k, v [N, dim] on host (clean & exact).
-            let qkv_host = self.eng.download_u16(&qkv_buf, n_patches * 3 * dim)?;
-            let mut q_h = vec![0u16; n_patches * dim];
-            let mut k_h = vec![0u16; n_patches * dim];
-            let mut v_h = vec![0u16; n_patches * dim];
-            for s in 0..n_patches {
-                let row = &qkv_host[s * 3 * dim..(s + 1) * 3 * dim];
-                q_h[s * dim..(s + 1) * dim].copy_from_slice(&row[..dim]);
-                k_h[s * dim..(s + 1) * dim].copy_from_slice(&row[dim..2 * dim]);
-                v_h[s * dim..(s + 1) * dim].copy_from_slice(&row[2 * dim..]);
+        let vit_host: Vec<f32> = {
+            let patches_dev = self.eng.upload_u16(&patches_bf16)?;
+            let mut x_dev = self.eng.alloc(n_patches * dim * 2)?;
+            {
+                let patch_w_dev = upload_bf16(&self.eng, &self.patch_w)?;
+                let patch_b_dev = upload_bf16(&self.eng, &self.patch_b)?;
+                self.eng.bf16_gemm_nt(
+                    patches_dev.ptr,
+                    patch_w_dev.ptr,
+                    x_dev.ptr,
+                    n_patches as i32,
+                    dim as i32,
+                    patch_in_dim as i32,
+                )?;
+                self.kernels
+                    .add_bias(&self.eng, x_dev.ptr, patch_b_dev.ptr, n_patches as i32, dim as i32)?;
+                self.eng.sync()?;
             }
-            self.eng.upload_u16_async(&q_buf, &q_h)?;
-            self.eng.upload_u16_async(&k_buf, &k_h)?;
-            self.eng.upload_u16_async(&v_buf, &v_h)?;
+            drop(patches_dev);
 
-            self.kernels.vit_rope_2d(
-                &self.eng,
-                q_buf.ptr,
-                cos_dev.ptr,
-                sin_dev.ptr,
-                n_patches as i32,
-                n_heads as i32,
-                head_dim as i32,
-            )?;
-            self.kernels.vit_rope_2d(
-                &self.eng,
-                k_buf.ptr,
-                cos_dev.ptr,
-                sin_dev.ptr,
-                n_patches as i32,
-                n_heads as i32,
-                head_dim as i32,
-            )?;
-            self.eng.sync()?;
+            let cos_dev = self.eng.upload_f32(&cos_tbl)?;
+            let sin_dev = self.eng.upload_f32(&sin_tbl)?;
+            let norm_buf = self.eng.alloc(n_patches * dim * 2)?;
+            let qkv_buf = self.eng.alloc(n_patches * 3 * dim * 2)?;
+            let q_buf = self.eng.alloc(n_patches * dim * 2)?;
+            let k_buf = self.eng.alloc(n_patches * dim * 2)?;
+            let v_buf = self.eng.alloc(n_patches * dim * 2)?;
+            let attn_out_buf = self.eng.alloc(n_patches * dim * 2)?;
+            let proj_buf = self.eng.alloc(n_patches * dim * 2)?;
+            let mlp_w1_buf = self.eng.alloc(n_patches * 2 * inter * 2)?;
+            let mlp_mid_buf = self.eng.alloc(n_patches * inter * 2)?;
 
-            // Full bidirectional multi-head attention (CPU fallback for guaranteed correctness across all head_dims).
-            let q_rot = self.eng.download_u16(&q_buf, n_patches * dim)?;
-            let k_rot = self.eng.download_u16(&k_buf, n_patches * dim)?;
-            let mut o_host = vec![0u16; n_patches * dim];
-            for h in 0..n_heads {
-                for qi in 0..n_patches {
-                    let qv = &q_rot[(qi * n_heads + h) * head_dim..(qi * n_heads + h + 1) * head_dim];
-                    let mut scores = vec![0.0f32; n_patches];
-                    let mut max_s = f32::NEG_INFINITY;
-                    for ki in 0..n_patches {
-                        let kv = &k_rot[(ki * n_heads + h) * head_dim..(ki * n_heads + h + 1) * head_dim];
-                        let dot: f32 = qv
-                            .iter()
-                            .zip(kv)
-                            .map(|(&a, &b)| bf16_to_f32(a) * bf16_to_f32(b))
-                            .sum();
-                        let s = dot * scale;
-                        scores[ki] = s;
-                        if s > max_s {
-                            max_s = s;
+            let scale = (head_dim as f32).sqrt().recip();
+            for blk in &self.blocks {
+                // Self-attention
+                {
+                    let norm1_dev = upload_f32(&self.eng, &blk.norm1)?;
+                    self.kernels.rmsnorm(
+                        &self.eng,
+                        x_dev.ptr,
+                        norm1_dev.ptr,
+                        norm_buf.ptr,
+                        n_patches as u32,
+                        dim as i32,
+                        1e-6,
+                        true,
+                    )?;
+                    self.eng.sync()?;
+                }
+                {
+                    let wqkv_w_dev = upload_bf16(&self.eng, &blk.wqkv_w)?;
+                    let wqkv_b_dev = upload_bf16(&self.eng, &blk.wqkv_b)?;
+                    self.eng.bf16_gemm_nt(
+                        norm_buf.ptr,
+                        wqkv_w_dev.ptr,
+                        qkv_buf.ptr,
+                        n_patches as i32,
+                        (3 * dim) as i32,
+                        dim as i32,
+                    )?;
+                    self.kernels.add_bias(
+                        &self.eng,
+                        qkv_buf.ptr,
+                        wqkv_b_dev.ptr,
+                        n_patches as i32,
+                        (3 * dim) as i32,
+                    )?;
+                    self.eng.sync()?;
+                }
+
+                // De-interleave [N, 3*dim] -> q, k, v [N, dim] on host (clean & exact).
+                let qkv_host = self.eng.download_u16(&qkv_buf, n_patches * 3 * dim)?;
+                let mut q_h = vec![0u16; n_patches * dim];
+                let mut k_h = vec![0u16; n_patches * dim];
+                let mut v_h = vec![0u16; n_patches * dim];
+                for s in 0..n_patches {
+                    let row = &qkv_host[s * 3 * dim..(s + 1) * 3 * dim];
+                    q_h[s * dim..(s + 1) * dim].copy_from_slice(&row[..dim]);
+                    k_h[s * dim..(s + 1) * dim].copy_from_slice(&row[dim..2 * dim]);
+                    v_h[s * dim..(s + 1) * dim].copy_from_slice(&row[2 * dim..]);
+                }
+                self.eng.upload_u16_async(&q_buf, &q_h)?;
+                self.eng.upload_u16_async(&k_buf, &k_h)?;
+                self.eng.upload_u16_async(&v_buf, &v_h)?;
+
+                self.kernels.vit_rope_2d(
+                    &self.eng,
+                    q_buf.ptr,
+                    cos_dev.ptr,
+                    sin_dev.ptr,
+                    n_patches as i32,
+                    n_heads as i32,
+                    head_dim as i32,
+                )?;
+                self.kernels.vit_rope_2d(
+                    &self.eng,
+                    k_buf.ptr,
+                    cos_dev.ptr,
+                    sin_dev.ptr,
+                    n_patches as i32,
+                    n_heads as i32,
+                    head_dim as i32,
+                )?;
+                self.eng.sync()?;
+
+                // Full bidirectional multi-head attention (CPU fallback for guaranteed correctness across all head_dims).
+                let q_rot = self.eng.download_u16(&q_buf, n_patches * dim)?;
+                let k_rot = self.eng.download_u16(&k_buf, n_patches * dim)?;
+                let mut o_host = vec![0u16; n_patches * dim];
+                for h in 0..n_heads {
+                    for qi in 0..n_patches {
+                        let qv = &q_rot[(qi * n_heads + h) * head_dim..(qi * n_heads + h + 1) * head_dim];
+                        let mut scores = vec![0.0f32; n_patches];
+                        let mut max_s = f32::NEG_INFINITY;
+                        for ki in 0..n_patches {
+                            let kv = &k_rot[(ki * n_heads + h) * head_dim..(ki * n_heads + h + 1) * head_dim];
+                            let dot: f32 = qv
+                                .iter()
+                                .zip(kv)
+                                .map(|(&a, &b)| bf16_to_f32(a) * bf16_to_f32(b))
+                                .sum();
+                            let s = dot * scale;
+                            scores[ki] = s;
+                            if s > max_s {
+                                max_s = s;
+                            }
                         }
-                    }
-                    let mut denom = 0.0f32;
-                    for s in &mut scores {
-                        *s = (*s - max_s).exp();
-                        denom += *s;
-                    }
-                    let mut acc = vec![0.0f32; head_dim];
-                    for ki in 0..n_patches {
-                        let w = scores[ki] / denom;
-                        let vv = &v_h[(ki * n_heads + h) * head_dim..(ki * n_heads + h + 1) * head_dim];
+                        let mut denom = 0.0f32;
+                        for s in &mut scores {
+                            *s = (*s - max_s).exp();
+                            denom += *s;
+                        }
+                        let mut acc = vec![0.0f32; head_dim];
+                        for ki in 0..n_patches {
+                            let w = scores[ki] / denom;
+                            let vv = &v_h[(ki * n_heads + h) * head_dim..(ki * n_heads + h + 1) * head_dim];
+                            for d in 0..head_dim {
+                                acc[d] += w * bf16_to_f32(vv[d]);
+                            }
+                        }
+                        let dst = &mut o_host[(qi * n_heads + h) * head_dim..(qi * n_heads + h + 1) * head_dim];
                         for d in 0..head_dim {
-                            acc[d] += w * bf16_to_f32(vv[d]);
+                            dst[d] = f32_to_bf16(acc[d]);
                         }
                     }
-                    let dst = &mut o_host[(qi * n_heads + h) * head_dim..(qi * n_heads + h + 1) * head_dim];
-                    for d in 0..head_dim {
-                        dst[d] = f32_to_bf16(acc[d]);
+                }
+                self.eng.upload_u16_async(&attn_out_buf, &o_host)?;
+                {
+                    let wo_w_dev = upload_bf16(&self.eng, &blk.wo_w)?;
+                    let wo_b_dev = upload_bf16(&self.eng, &blk.wo_b)?;
+                    self.eng.bf16_gemm_nt(
+                        attn_out_buf.ptr,
+                        wo_w_dev.ptr,
+                        proj_buf.ptr,
+                        n_patches as i32,
+                        dim as i32,
+                        dim as i32,
+                    )?;
+                    self.kernels.add_bias(
+                        &self.eng,
+                        proj_buf.ptr,
+                        wo_b_dev.ptr,
+                        n_patches as i32,
+                        dim as i32,
+                    )?;
+                    self.kernels
+                        .residual_add(&self.eng, x_dev.ptr, proj_buf.ptr, (n_patches * dim) as i32)?;
+                    self.eng.sync()?;
+                }
+
+                // SwiGLU MLP (w1 outputs [gate | up])
+                {
+                    let norm2_dev = upload_f32(&self.eng, &blk.norm2)?;
+                    self.kernels.rmsnorm(
+                        &self.eng,
+                        x_dev.ptr,
+                        norm2_dev.ptr,
+                        norm_buf.ptr,
+                        n_patches as u32,
+                        dim as i32,
+                        1e-6,
+                        true,
+                    )?;
+                    self.eng.sync()?;
+                }
+                {
+                    let w1_dev = upload_bf16(&self.eng, &blk.w1)?;
+                    self.eng.bf16_gemm_nt(
+                        norm_buf.ptr,
+                        w1_dev.ptr,
+                        mlp_w1_buf.ptr,
+                        n_patches as i32,
+                        (2 * inter) as i32,
+                        dim as i32,
+                    )?;
+                    self.eng.sync()?;
+                }
+                let w1_host = self.eng.download_u16(&mlp_w1_buf, n_patches * 2 * inter)?;
+                let mut mid_host = vec![0u16; n_patches * inter];
+                for s in 0..n_patches {
+                    let g = &w1_host[s * 2 * inter..s * 2 * inter + inter];
+                    let u = &w1_host[s * 2 * inter + inter..(s + 1) * 2 * inter];
+                    let dst = &mut mid_host[s * inter..(s + 1) * inter];
+                    for i in 0..inter {
+                        let gf = bf16_to_f32(g[i]);
+                        let uf = bf16_to_f32(u[i]);
+                        let sig = 1.0 / (1.0 + (-gf).exp());
+                        dst[i] = f32_to_bf16((gf * sig) * uf);
                     }
                 }
-            }
-            self.eng.upload_u16_async(&attn_out_buf, &o_host)?;
-            self.eng.bf16_gemm_nt(
-                attn_out_buf.ptr,
-                blk.wo_w.ptr,
-                proj_buf.ptr,
-                n_patches as i32,
-                dim as i32,
-                dim as i32,
-            )?;
-            self.kernels.add_bias(
-                &self.eng,
-                proj_buf.ptr,
-                blk.wo_b.ptr,
-                n_patches as i32,
-                dim as i32,
-            )?;
-            self.kernels
-                .residual_add(&self.eng, x_dev.ptr, proj_buf.ptr, (n_patches * dim) as i32)?;
-
-            // SwiGLU MLP (w1 outputs [gate | up])
-            self.kernels.rmsnorm(
-                &self.eng,
-                x_dev.ptr,
-                blk.norm2.ptr,
-                norm_buf.ptr,
-                n_patches as u32,
-                dim as i32,
-                1e-6,
-                true,
-            )?;
-            self.eng.bf16_gemm_nt(
-                norm_buf.ptr,
-                blk.w1.ptr,
-                mlp_w1_buf.ptr,
-                n_patches as i32,
-                (2 * inter) as i32,
-                dim as i32,
-            )?;
-            self.eng.sync()?;
-            let w1_host = self.eng.download_u16(&mlp_w1_buf, n_patches * 2 * inter)?;
-            let mut mid_host = vec![0u16; n_patches * inter];
-            for s in 0..n_patches {
-                let g = &w1_host[s * 2 * inter..s * 2 * inter + inter];
-                let u = &w1_host[s * 2 * inter + inter..(s + 1) * 2 * inter];
-                let dst = &mut mid_host[s * inter..(s + 1) * inter];
-                for i in 0..inter {
-                    let gf = bf16_to_f32(g[i]);
-                    let uf = bf16_to_f32(u[i]);
-                    let sig = 1.0 / (1.0 + (-gf).exp());
-                    dst[i] = f32_to_bf16((gf * sig) * uf);
+                self.eng.upload_u16_async(&mlp_mid_buf, &mid_host)?;
+                {
+                    let w2_dev = upload_bf16(&self.eng, &blk.w2)?;
+                    self.eng.bf16_gemm_nt(
+                        mlp_mid_buf.ptr,
+                        w2_dev.ptr,
+                        proj_buf.ptr,
+                        n_patches as i32,
+                        dim as i32,
+                        inter as i32,
+                    )?;
+                    self.kernels
+                        .residual_add(&self.eng, x_dev.ptr, proj_buf.ptr, (n_patches * dim) as i32)?;
+                    self.eng.sync()?;
                 }
             }
-            self.eng.upload_u16_async(&mlp_mid_buf, &mid_host)?;
-            self.eng.bf16_gemm_nt(
-                mlp_mid_buf.ptr,
-                blk.w2.ptr,
-                proj_buf.ptr,
-                n_patches as i32,
-                dim as i32,
-                inter as i32,
-            )?;
-            self.kernels
-                .residual_add(&self.eng, x_dev.ptr, proj_buf.ptr, (n_patches * dim) as i32)?;
-        }
 
-        // Final ViT norm
-        self.kernels.rmsnorm(
-            &self.eng,
-            x_dev.ptr,
-            self.final_norm.ptr,
-            norm_buf.ptr,
-            n_patches as u32,
-            dim as i32,
-            1e-6,
-            true,
-        )?;
-        self.eng.sync()?;
-        let vit_host: Vec<f32> = self
-            .eng
-            .download_u16(&norm_buf, n_patches * dim)?
-            .into_iter()
-            .map(bf16_to_f32)
-            .collect();
+            // Final ViT norm
+            {
+                let final_norm_dev = upload_f32(&self.eng, &self.final_norm)?;
+                self.kernels.rmsnorm(
+                    &self.eng,
+                    x_dev.ptr,
+                    final_norm_dev.ptr,
+                    norm_buf.ptr,
+                    n_patches as u32,
+                    dim as i32,
+                    1e-6,
+                    true,
+                )?;
+                self.eng.sync()?;
+            }
+            let out: Vec<f32> = self
+                .eng
+                .download_u16(&norm_buf, n_patches * dim)?
+                .into_iter()
+                .map(bf16_to_f32)
+                .collect();
+            let _ = &mut x_dev;
+            out
+        };
 
-        // Aligner 3x3 pad + unfold + GELU MLP
+        // Aligner 3x3 pad + unfold + GELU MLP (após liberar todos os buffers GPU do ViT).
         let r = self.cfg.downsample_ratio;
         let (unfolded, out_h, out_w) = aligner_pad_unfold_f32(&vit_host, n_h, n_w, dim, r);
         let n_out = out_h * out_w;
@@ -581,48 +620,55 @@ impl DeepseekVisionEncoder {
         let unfolded_bf16: Vec<u16> = unfolded.into_iter().map(f32_to_bf16).collect();
         let unf_dev = self.eng.upload_u16(&unfolded_bf16)?;
         let a1_dev = self.eng.alloc(n_out * self.text_hidden_size * 2)?;
+        {
+            let aligner_w1_dev = upload_bf16(&self.eng, &self.aligner_w1)?;
+            let aligner_b1_dev = upload_bf16(&self.eng, &self.aligner_b1)?;
+            self.eng.bf16_gemm_nt(
+                unf_dev.ptr,
+                aligner_w1_dev.ptr,
+                a1_dev.ptr,
+                n_out as i32,
+                self.text_hidden_size as i32,
+                in_dim as i32,
+            )?;
+            self.kernels.add_bias(
+                &self.eng,
+                a1_dev.ptr,
+                aligner_b1_dev.ptr,
+                n_out as i32,
+                self.text_hidden_size as i32,
+            )?;
+            self.kernels
+                .gelu(&self.eng, a1_dev.ptr, (n_out * self.text_hidden_size) as i32)?;
+            self.eng.sync()?;
+        }
+        drop(unf_dev);
         let a2_dev = self.eng.alloc(n_out * self.text_hidden_size * 2)?;
-
-        self.eng.bf16_gemm_nt(
-            unf_dev.ptr,
-            self.aligner_w1.ptr,
-            a1_dev.ptr,
-            n_out as i32,
-            self.text_hidden_size as i32,
-            in_dim as i32,
-        )?;
-        self.kernels.add_bias(
-            &self.eng,
-            a1_dev.ptr,
-            self.aligner_b1.ptr,
-            n_out as i32,
-            self.text_hidden_size as i32,
-        )?;
-        self.kernels
-            .gelu(&self.eng, a1_dev.ptr, (n_out * self.text_hidden_size) as i32)?;
-        self.eng.bf16_gemm_nt(
-            a1_dev.ptr,
-            self.aligner_w2.ptr,
-            a2_dev.ptr,
-            n_out as i32,
-            self.text_hidden_size as i32,
-            self.text_hidden_size as i32,
-        )?;
-        self.kernels.add_bias(
-            &self.eng,
-            a2_dev.ptr,
-            self.aligner_b2.ptr,
-            n_out as i32,
-            self.text_hidden_size as i32,
-        )?;
-        self.eng.sync()?;
+        {
+            let aligner_w2_dev = upload_bf16(&self.eng, &self.aligner_w2)?;
+            let aligner_b2_dev = upload_bf16(&self.eng, &self.aligner_b2)?;
+            self.eng.bf16_gemm_nt(
+                a1_dev.ptr,
+                aligner_w2_dev.ptr,
+                a2_dev.ptr,
+                n_out as i32,
+                self.text_hidden_size as i32,
+                self.text_hidden_size as i32,
+            )?;
+            self.kernels.add_bias(
+                &self.eng,
+                a2_dev.ptr,
+                aligner_b2_dev.ptr,
+                n_out as i32,
+                self.text_hidden_size as i32,
+            )?;
+            self.eng.sync()?;
+        }
         let flat = self.eng.download_u16(&a2_dev, n_out * self.text_hidden_size)?;
         let tokens = flat
             .chunks_exact(self.text_hidden_size)
             .map(|c| c.to_vec())
             .collect();
-        // Keep x_dev alive to silence lint.
-        let _ = &mut x_dev;
         Ok((tokens, out_h, out_w))
     }
 }

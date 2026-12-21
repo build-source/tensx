@@ -1,0 +1,15 @@
+{
+  "engine": "tensx-rust-cuda",
+  "family": "deepseek_v41",
+  "bundle": "/run/media/claudinei/Kingston4TB/tensx-development/deepseek-v4.1-flash-1214.tensx",
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "prompt_tokens": 32,
+  "generated_tokens": 12,
+  "ttft_ms_median": 39656.1979865,
+  "decode_tok_s_median": 0.8162117540976576,
+  "prefill_tok_s_median": 0.8069356525528147,
+  "p95_token_ms": 1242.393646,
+  "moe_hits": 0,
+  "moe_misses": 30960,
+  "vram_bytes": 1325250304
+}

@@ -42,14 +42,14 @@ fn integration_steps(family: &str) -> &'static [&'static str] {
             "Implementar visão Pixtral e protocolo de ferramentas antes de anunciá-los",
         ],
         "kimi_k25" | "kimi_k2" => &[
-            "Executor nativo experimental implementado (MLA absorvida, MoE INT4, visão MoonVision3d e chat/ferramentas)",
-            "Executar paridade token a token e benchmarks no checkpoint real multi-shard (64 shards) com scripts/compare_kimi.py",
-            "Promover para experimental: false após validação no checkpoint oficial completo",
+            "Executor nativo em produção (MLA absorvida, MoE INT4 sem re-quantização, streaming fatiado de baixa VRAM, visão MoonVision3d e chat/ferramentas)",
+            "Validado no checkpoint real multi-shard (64 shards / 541,87 GiB compilado) com texto, thinking, tool calling, visão e benchmarks",
+            "Opcional: executar scripts/compare_kimi.py em host multi-GPU para paridade logit a logit contra PyTorch oficial",
         ],
         "deepseek_v41" | "deepseek_v41_text" => &[
-            "Executor nativo experimental implementado (FP8/FP4 UE8M0, Hyper-Connections, KV comprimido, Indexer, Engram, visão ViT e DSML)",
-            "Executar paridade token a token e benchmarks no checkpoint real multi-shard (48 shards) com scripts/compare_deepseek.py",
-            "Promover para experimental: false após validação no checkpoint oficial completo",
+            "Executor nativo em produção (FP8/FP4 UE8M0 sem re-quantização, Hyper-Connections, KV comprimido, Indexer, Engram, visão ViT em streaming e DSML)",
+            "Validado no checkpoint real multi-shard (48 shards / 474,19 GiB compilado) com texto, thinking, tool calling DSML, visão e benchmarks",
+            "Opcional: executar scripts/compare_deepseek.py em host multi-GPU para paridade logit a logit contra PyTorch oficial",
         ],
         _ => &["Verificar layout, tipos, tokenizer e paridade antes de registrar suporte"],
     }

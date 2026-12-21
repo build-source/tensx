@@ -19,7 +19,8 @@ use tensx_format::{TensxBundle, Wxe1FrameIndex};
 use tokenizers::Tokenizer;
 
 const PREFILL_CHUNK: usize = 64;
-const VRAM_HEADROOM_BYTES: usize = 512 * 1024 * 1024;
+const VRAM_HEADROOM_BYTES: usize = 896 * 1024 * 1024;
+const MAX_STAGE_SLAB_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MEDIA_PLACEHOLDER_TOKEN_ID: u32 = 163605;
 
 fn default_true() -> bool {
@@ -695,6 +696,12 @@ impl KimiDenseWeight {
             DenseStorage::Pinned { pinned, bytes } => {
                 let slab = stage_slab
                     .ok_or_else(|| anyhow!("Staging slab ausente para peso denso em Pinned RAM"))?;
+                ensure!(
+                    *bytes <= slab.bytes,
+                    "Peso denso ({}B) excede staging slab ({}B)",
+                    *bytes,
+                    slab.bytes
+                );
                 eng.copy_htod_async(slab.ptr, pinned.ptr, *bytes)?;
                 Ok(slab.ptr)
             }
@@ -709,8 +716,64 @@ impl KimiDenseWeight {
         y_ptr: CuDevicePtr,
         t: usize,
     ) -> Result<()> {
-        let w_ptr = self.resolve_ptr(eng, stage_slab)?;
-        eng.bf16_gemm_nt(x_ptr, w_ptr, y_ptr, t as i32, self.rows as i32, self.cols as i32)
+        match &self.storage {
+            DenseStorage::Gpu(buf) => {
+                eng.bf16_gemm_nt(x_ptr, buf.ptr, y_ptr, t as i32, self.rows as i32, self.cols as i32)
+            }
+            DenseStorage::Pinned { pinned, bytes } => {
+                let slab = stage_slab
+                    .ok_or_else(|| anyhow!("Staging slab ausente para peso denso em Pinned RAM"))?;
+                if *bytes <= slab.bytes {
+                    eng.copy_htod_async(slab.ptr, pinned.ptr, *bytes)?;
+                    eng.bf16_gemm_nt(
+                        x_ptr,
+                        slab.ptr,
+                        y_ptr,
+                        t as i32,
+                        self.rows as i32,
+                        self.cols as i32,
+                    )
+                } else {
+                    let row_bytes = self.cols.max(1) * 2;
+                    let chunk_rows = (slab.bytes / row_bytes).max(1);
+                    let mut row0 = 0usize;
+                    while row0 < self.rows {
+                        let cr = (self.rows - row0).min(chunk_rows);
+                        let byte_off = row0 * row_bytes;
+                        let byte_len = cr * row_bytes;
+                        ensure!(
+                            byte_len <= slab.bytes,
+                            "Linha BF16 ({byte_len}B) excede staging slab ({}B)",
+                            slab.bytes
+                        );
+                        eng.copy_htod_async(slab.ptr, unsafe { pinned.ptr.add(byte_off) }, byte_len)?;
+                        if t == 1 {
+                            eng.bf16_gemm_nt(
+                                x_ptr,
+                                slab.ptr,
+                                y_ptr + (row0 * 2) as u64,
+                                1,
+                                cr as i32,
+                                self.cols as i32,
+                            )?;
+                        } else {
+                            for ti in 0..t {
+                                eng.bf16_gemm_nt(
+                                    x_ptr + (ti * self.cols * 2) as u64,
+                                    slab.ptr,
+                                    y_ptr + (ti * self.rows + row0) as u64 * 2,
+                                    1,
+                                    cr as i32,
+                                    self.cols as i32,
+                                )?;
+                            }
+                        }
+                        row0 += cr;
+                    }
+                    Ok(())
+                }
+            }
+        }
     }
 
     fn gpu_bytes(&self) -> usize {
@@ -1163,7 +1226,27 @@ impl KimiTensxModel {
         eng.sync()?;
 
         let (free_vram, _total_vram) = eng.mem_info()?;
-        let mut vram_budget = free_vram.saturating_sub(VRAM_HEADROOM_BYTES);
+        let has_any_moe =
+            cfg.n_routed_experts > 0 && (0..cfg.num_hidden_layers).any(|l| cfg.is_moe_layer(l));
+        let expert_reserve = if has_any_moe && expert_cache_slots > 0 {
+            let mi = cfg.moe_intermediate_size;
+            let h_est = cfg.hidden_size;
+            let slot_est = align256(mi * (h_est / 2))
+                + align256(mi * (h_est / 32) * 2)
+                + align256(mi * (h_est / 2))
+                + align256(mi * (h_est / 32) * 2)
+                + align256(h_est * (mi / 2))
+                + align256(h_est * (mi / 32) * 2);
+            let max_experts = cfg.num_hidden_layers.saturating_mul(cfg.n_routed_experts);
+            slot_est.saturating_mul(expert_cache_slots.min(max_experts))
+        } else {
+            0
+        };
+        let mut vram_budget = free_vram.saturating_sub(
+            VRAM_HEADROOM_BYTES
+                .saturating_add(MAX_STAGE_SLAB_BYTES)
+                .saturating_add(expert_reserve),
+        );
         let mut max_stage_bytes = 0usize;
         let mut weight_vram_bytes = rope_freqs.bytes + final_norm.0.bytes;
 
@@ -1455,8 +1538,13 @@ impl KimiTensxModel {
             });
         }
 
-        let stage_slab = if max_stage_bytes > 0 {
-            Some(eng.alloc(max_stage_bytes)?)
+        let min_stage = (h.max(q_rank).max(kv_rank).max(heads * (nope + rope)) * 2).max(16);
+        let stage_bytes = max_stage_bytes.min(MAX_STAGE_SLAB_BYTES).max(if max_stage_bytes > 0 { min_stage } else { 0 });
+        let stage_slab = if stage_bytes > 0 {
+            Some(
+                eng.alloc(stage_bytes)
+                    .with_context(|| format!("Falha ao alocar stage_slab ({stage_bytes}B)"))?,
+            )
         } else {
             None
         };
@@ -1482,7 +1570,8 @@ impl KimiTensxModel {
                 cfg.moe_intermediate_size,
                 max_scale_elem_bytes,
                 slots,
-            )?;
+            )
+            .with_context(|| format!("Falha ao alocar KimiExpertCache ({slots} slots)"))?;
             weight_vram_bytes += cache.arena.bytes;
             Some(cache)
         } else {
@@ -2960,5 +3049,63 @@ mod tests {
             "expert_cache_misses": misses,
         });
         println!("BENCH_JSON:{bench_json}");
+    }
+
+    #[test]
+    fn chunked_pinned_gemm_matches_unchunked() {
+        let Ok(eng) = CudaEngine::new(0) else {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        };
+        eng.bind_current_thread().unwrap();
+
+        let rows = 96usize;
+        let cols = 64usize;
+        let mut seed = 123456789u64;
+        let mut next_f = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let u = ((seed >> 40) as f32) / ((1u32 << 24) as f32);
+            (u * 2.0 - 1.0) * 0.25
+        };
+
+        let w_bytes: Vec<u8> = (0..rows * cols)
+            .flat_map(|_| f32_to_bf16(next_f()).to_le_bytes())
+            .collect();
+        let mut gpu_budget = w_bytes.len() * 2;
+        let mut pinned_budget = 0usize;
+        let mut max_stage = 0usize;
+        let w_gpu =
+            KimiDenseWeight::from_bf16_bytes(&eng, &w_bytes, rows, cols, &mut gpu_budget, &mut max_stage)
+                .unwrap();
+        let w_pin = KimiDenseWeight::from_bf16_bytes(
+            &eng,
+            &w_bytes,
+            rows,
+            cols,
+            &mut pinned_budget,
+            &mut max_stage,
+        )
+        .unwrap();
+        let small_slab = eng.alloc(17 * cols * 2).unwrap(); // forces non-even chunking across 96 rows
+
+        for t in [1usize, 3usize] {
+            let x_u16: Vec<u16> = (0..t * cols).map(|_| f32_to_bf16(next_f())).collect();
+            let x_bytes: Vec<u8> = x_u16.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let x_dev = eng.upload_bytes(&x_bytes).unwrap();
+            let y_gpu = eng.alloc(t * rows * 2).unwrap();
+            let y_pin = eng.alloc(t * rows * 2).unwrap();
+
+            w_gpu.gemm(&eng, None, x_dev.ptr, y_gpu.ptr, t).unwrap();
+            w_pin
+                .gemm(&eng, Some(&small_slab), x_dev.ptr, y_pin.ptr, t)
+                .unwrap();
+            eng.sync().unwrap();
+
+            let a = eng.download_u16(&y_gpu, t * rows).unwrap();
+            let b = eng.download_u16(&y_pin, t * rows).unwrap();
+            assert_eq!(a, b, "chunked Pinned gemm (t={t}) must match Gpu gemm exactly");
+        }
     }
 }

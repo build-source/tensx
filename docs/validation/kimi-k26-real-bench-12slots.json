@@ -1,0 +1,15 @@
+{
+  "engine": "tensx-rust-cuda",
+  "family": "kimi_k25",
+  "bundle": "/run/media/claudinei/Kingston4TB/tensx-development/kimi-k2.6.tensx",
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "prompt_tokens": 32,
+  "generated_tokens": 12,
+  "ttft_ms_median": 78543.5745785,
+  "decode_tok_s_median": 0.2117893629717081,
+  "prefill_tok_s_median": 0.4074171588411443,
+  "p95_token_ms": 5639.44123,
+  "moe_hits": 17946,
+  "moe_misses": 43974,
+  "vram_bytes": 869841024
+}
