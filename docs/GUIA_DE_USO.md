@@ -45,12 +45,16 @@ O **TensX** é uma plataforma local e privada de inferência e engenharia assist
 
 O modo **Chat** é otimizado para conversa direta, análise multimodal e pesquisa web rápida:
 
+No campo de mensagem, abra **Ferramentas** para acessar anexos, comandos,
+raciocínio, localização, pesquisa web e Skills. O microfone e o envio continuam
+visíveis. No celular, as sugestões iniciais ficam recolhidas em **Sugestões rápidas**.
+
 - **Acesso à Internet (`Web` / `/web`):** o botão habilita ou desabilita a pesquisa no Chat e salva a preferência no navegador. Com Web ativa, pedidos de pesquisa, informações atuais e links podem acionar a busca. `/web pergunta` ativa a busca e força a pesquisa naquele envio. As citações ficam disponíveis no bloco recolhível **Fontes Web**.
 - **Data e Hora Local Automáticas:** o Studio informa a data e hora exata do dispositivo em cada turno para perguntas temporais sem custo de busca.
 - **Raciocínio Interno (`<think>`):** ativa/desativa a cadeia de raciocínio em bloco expansível separado da resposta final.
 - **Anexos Multimodais & Documentos:**
   - **Imagem:** arraste, cole (`Ctrl+V`) ou anexe PNG/JPEG/WebP (alterna automaticamente para modelo com Visão).
-  - **Doc / Áudio:** extraia texto de PDFs (`lopdf`), código-fonte e envie arquivos de texto/áudio direto pelo botão **Doc**.
+  - **Doc / Áudio:** extraia texto de PDFs (`lopdf`), código-fonte e envie arquivos de texto/áudio por **Ferramentas → Documento**.
   - **`@arquivos` e `@conversa`:** digite `@` no compositor para anexar arquivos do projeto atual ou resumos de outras conversas.
 - **Fila (`Queue`) & Redirecionamento ao Vivo (`Steer`):** você pode enviar novas mensagens enquanto o modelo gera; elas entram na fila e podem ser enviadas imediatamente para corrigir/redirecionar a resposta em andamento.
 - **Editar & Ramificar (`Fork`):** passe o mouse sobre mensagens para **Editar** uma pergunta e reenviar daquele ponto, ou **Ramificar** criando uma nova conversa paralela.
@@ -82,7 +86,7 @@ Compatível com o padrão **`SKILL.md`** de frontmatter YAML:
 | :--- | :--- | :--- |
 | **Global** | `~/.config/tensx/skills/<nome>/SKILL.md` *(ou `%APPDATA%\tensx\skills\`)* | Disponível em qualquer projeto e conversa |
 | **Projeto** | `.tensx/skills/`, `.agents/skills/` ou `.claude/skills/` | Descoberta automática quando o projeto está aberto; tem prioridade sobre a Global |
-| **Conversa** | Salva no SQLite por conversa | Ative ou desative no botão **Skills** do compositor (`/skills`) sem poluir o contexto das outras conversas |
+| **Conversa** | Salva no SQLite por conversa | Abra **Ferramentas → Skills** (`/skills`) para ativar ou desativar nesta conversa |
 
 Exemplo de arquivo `SKILL.md`:
 ```markdown

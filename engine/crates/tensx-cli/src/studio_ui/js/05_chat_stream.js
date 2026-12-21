@@ -210,8 +210,9 @@
       const hasLocalAttachFlag = typeof turnOpts.hasLocalAttachments === 'boolean'
         ? turnOpts.hasLocalAttachments
         : !!(lastUserMsg && ((lastUserMsg.images && lastUserMsg.images.length > 0) || (Array.isArray(lastUserMsg.attachments) && lastUserMsg.attachments.length > 0)));
+      const directLocation = !!window.tensxDirectLocationQuestion?.(qText) && !hasLocalAttachFlag;
       try {
-        const shouldRecall = qText.length >= 24 && !qText.startsWith('```');
+        const shouldRecall = !directLocation && qText.length >= 24 && !qText.startsWith('```');
         const rResp = await fetch('/api/studio/cache/recall', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -259,7 +260,7 @@
         apiMessages.push({ role: 'system', content: sysParts.join('\n\n') });
       }
 
-      if (shouldRunChatWebSearch(qText, hasLocalAttachFlag, forceWeb || !!turnPlan?.tool_groups?.includes('web'), useWeb)) {
+      if ((!directLocation || forceWeb) && shouldRunChatWebSearch(qText, hasLocalAttachFlag, forceWeb || !!turnPlan?.tool_groups?.includes('web'), useWeb)) {
         const waitUi = getLiveUi();
         if (waitUi && waitUi.mdBody) {
           waitUi.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-primary text-[13px]"><span class="material-symbols-outlined text-[16px] animate-spin">language</span>Pesquisando na web...</span>`;

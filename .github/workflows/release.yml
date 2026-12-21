@@ -1,0 +1,72 @@
+name: TensX release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release version and reference
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("engine/Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version"
+          python3 scripts/generate_command_reference.py --check
+
+  linux:
+    needs: validate
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Package Linux profiles
+        run: bash scripts/package_profiles.sh "$RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+
+  windows:
+    needs: validate
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Package Windows profiles
+        shell: pwsh
+        run: ./scripts/package_profiles.ps1 -OutputDirectory "$env:RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-packages
+          path: ${{ runner.temp }}/packages/*
+          if-no-files-found: error
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes="docs/RELEASE_NOTES_${version//./_}.md"
+          gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --title "TensX $version" --notes-file "$notes"

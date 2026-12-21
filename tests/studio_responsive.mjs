@@ -122,6 +122,21 @@ try {
     assert.ok(tool.right <= composer.send.left || tool.left >= composer.send.right ||
       tool.bottom <= composer.send.top || tool.top >= composer.send.bottom, 'Composer tool overlaps send');
   }
+  assert.equal(await evaluate(`document.getElementById('welcome-suggestions').open`), false);
+  await evaluate(`document.getElementById('composer-tools-toggle').click()`);
+  const panel = await evaluate(`(() => {
+    const p = document.getElementById('composer-tools-panel');
+    const r = p.getBoundingClientRect();
+    return {open: !p.hidden, expanded: document.getElementById('composer-tools-toggle').getAttribute('aria-expanded'),
+      left:r.left, right:r.right, top:r.top, bottom:r.bottom, height:innerHeight,
+      items:[...p.querySelectorAll('button')].map(b => b.id)};
+  })()`);
+  assert.ok(panel.open && panel.expanded === 'true', 'Tools panel did not open');
+  assert.ok(panel.left >= 0 && panel.right <= 320 && panel.top >= 0 && panel.bottom <= panel.height,
+    'Tools panel clipped on narrow viewport');
+  assert.equal(panel.items.length, 8, 'Missing composer actions');
+  await screenshot('composer-tools-mobile');
+  await evaluate(`document.getElementById('composer-tools-toggle').click()`);
   assert.equal(await evaluate(`document.getElementById('header-more-toggle').click();
     document.getElementById('header-more-toggle').getAttribute('aria-expanded')`), 'true');
   if (process.env.DEBUG_LAYOUT) console.log('menu', await evaluate(`['header-more-items','header-guide-btn'].map(id => { const e=document.getElementById(id); return [id,e.className,getComputedStyle(e).display,e.getBoundingClientRect().toJSON()] })`));

@@ -5,7 +5,6 @@
     const mentionPaletteList = document.getElementById('mention-palette-list');
     const mentionChipsBar = document.getElementById('mention-chips-bar');
     const composerSlashBtn = document.getElementById('composer-slash-btn');
-    const voiceBtn = document.getElementById('voice-btn');
 
     let attachedMentions = [];
     let customSlashSkills = [];
@@ -454,31 +453,3 @@
       }
       return false;
     }
-
-    // Ditado por Voz (Web Speech API — PC & Celular)
-    let speechRec = null;
-    let voiceActive = false;
-    voiceBtn.addEventListener('click', () => {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { showToast('Seu navegador não suporta ditado de voz nativo.'); return; }
-      if (voiceActive && speechRec) { speechRec.stop(); return; }
-      speechRec = new SR();
-      speechRec.lang = 'pt-BR';
-      speechRec.interimResults = false;
-      speechRec.onstart = () => {
-        voiceActive = true;
-        voiceBtn.classList.add('text-error', 'bg-error/15');
-        showToast('Ouvindo... fale sua instrução');
-      };
-      speechRec.onresult = (ev) => {
-        const txt = Array.from(ev.results).map(r => r[0].transcript).join(' ').trim();
-        if (txt) {
-          promptInput.value = (promptInput.value ? promptInput.value + ' ' : '') + txt;
-          autoResizeTextarea();
-        }
-      };
-      speechRec.onerror = () => { voiceActive = false; voiceBtn.classList.remove('text-error', 'bg-error/15'); };
-      speechRec.onend = () => { voiceActive = false; voiceBtn.classList.remove('text-error', 'bg-error/15'); };
-      speechRec.start();
-    });
-

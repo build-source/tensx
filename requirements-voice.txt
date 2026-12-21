@@ -1,0 +1,4 @@
+# Transcrição local opcional do TensX Studio.
+faster-whisper==1.2.1
+# Versões posteriores alteraram a API usada por faster-whisper 1.2.1.
+av>=11,<17

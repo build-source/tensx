@@ -1,27 +1,8 @@
   <!-- Subtle Toast Notification -->
-  <div id="studio-toast" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-surface-container-high/95 border border-secondary/40 text-[12.5px] text-on-surface shadow-xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
+  <div id="studio-toast" role="status" aria-live="polite" class="hidden fixed top-16 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl bg-surface-container-high/95 border border-secondary/40 text-[12.5px] text-on-surface shadow-xl backdrop-blur-md flex items-center gap-2 pointer-events-none">
     <span class="material-symbols-outlined text-[16px] text-secondary">auto_awesome</span>
     <span id="studio-toast-text"></span>
   </div>
-
-  <dialog id="region-dialog" class="rounded-2xl bg-surface-container text-on-surface border border-outline-variant p-5 w-[min(92vw,420px)] shadow-2xl">
-    <div class="flex flex-col gap-3">
-      <h2 class="text-[16px] font-semibold">Localização regional</h2>
-      <p class="text-[12px] text-on-surface-variant">Opcional. Sua escolha será lembrada neste navegador. O GPS é atualizado em perguntas locais, com precisão aproximada de 1 km.</p>
-      <button type="button" id="region-gps" class="px-3 py-2 rounded-lg bg-primary/20 text-primary font-semibold text-[12px]">Usar localização do dispositivo</button>
-      <label for="region-city" class="text-[12px]">Ou informe a cidade</label>
-      <div class="flex gap-2">
-        <input id="region-city" maxlength="100" placeholder="Ex.: Curitiba, PR" class="min-w-0 flex-1 rounded-lg border border-outline-variant bg-surface-container-low px-2 py-2 text-[12px]">
-        <button type="button" id="region-save-city" class="rounded-lg border border-outline-variant px-3 text-[12px]">Salvar</button>
-      </div>
-      <label class="flex items-start gap-2 text-[12px] text-on-surface-variant"><input id="region-web" type="checkbox"> Incluir a região em pesquisas na web. Isso envia a cidade ou coordenadas aproximadas ao provedor de busca.</label>
-      <p id="region-status" role="status" class="text-[12px] text-on-surface-variant"></p>
-      <div class="flex justify-end gap-2">
-        <button type="button" id="region-clear" class="rounded-lg border border-outline-variant px-3 py-2 text-[12px]">Desativar</button>
-        <button type="button" id="region-close" class="rounded-lg bg-primary/20 px-3 py-2 text-primary text-[12px]">Fechar</button>
-      </div>
-    </div>
-  </dialog>
 
   <!-- Controle Remoto pelo Celular Modal (QR Code + LAN/Tailscale/Tunnel) -->
   <div id="remote-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">

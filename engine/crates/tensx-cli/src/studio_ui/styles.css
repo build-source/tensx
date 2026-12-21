@@ -673,12 +673,152 @@
     min-height: 28px;
     justify-content: center;
   }
-  #composer-form .composer-tools > span,
-  #composer-form .composer-tools > button > span:not(.material-symbols-outlined):not(#composer-skills-badge) {
-    display: none;
-  }
-  #composer-form #composer-mention-btn > span,
-  #composer-form #composer-slash-btn > span { display: inline; }
   #composer-form .composer-submit-actions { flex-wrap: wrap; justify-content: flex-end; }
   #composer-form #send-btn { white-space: nowrap; }
+}
+
+/* Conversation controls stay available in a single, labelled panel. */
+#composer-form { position: relative; }
+#composer-form .composer-action-row,
+#composer-form .composer-tools,
+#composer-form .composer-submit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#composer-form .composer-action-row {
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  padding-top: 8px;
+  border-top: 1px solid rgba(145, 150, 160, .16);
+}
+#composer-form .composer-tools { min-width: 0; flex-wrap: nowrap; }
+#composer-form .composer-tools-toggle,
+#composer-form .composer-voice-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid rgba(145, 150, 160, .24);
+  border-radius: 10px;
+  color: #b9bec9;
+  background: rgba(145, 150, 160, .05);
+  font-size: 12px;
+  white-space: nowrap;
+}
+#composer-form .composer-voice-button { width: 34px; padding: 5px; }
+#composer-form .composer-tools-toggle > span,
+#composer-form .composer-voice-button > span { display: inline; }
+#composer-form .composer-tools-toggle .material-symbols-outlined,
+#composer-form .composer-voice-button .material-symbols-outlined { font-size: 19px; }
+#composer-form .composer-tools-toggle:hover,
+#composer-form .composer-voice-button:hover,
+#composer-form .composer-voice-button[aria-pressed="true"],
+#composer-form .composer-tools-toggle[aria-expanded="true"] {
+  color: #f6cb42;
+  border-color: rgba(254, 200, 3, .45);
+  background: rgba(254, 200, 3, .08);
+}
+#composer-form .composer-tools-panel[hidden] { display: none !important; }
+#composer-form .composer-tools-panel {
+  position: absolute;
+  z-index: 45;
+  bottom: 58px;
+  left: 0;
+  width: min(350px, 100%);
+  max-height: min(60dvh, 420px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid rgba(145, 150, 160, .3);
+  border-radius: 16px;
+  background: #15171d;
+  color: #e5e7eb;
+  box-shadow: 0 16px 42px rgba(0, 0, 0, .55);
+}
+.composer-tools-heading {
+  padding: 3px 5px 7px;
+  color: #a1a6b3;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .035em;
+}
+.composer-tools-divider { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(145, 150, 160, .2); }
+.composer-tools-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.composer-options-list { display: flex; flex-direction: column; gap: 2px; }
+#composer-form .composer-tools-panel button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #d7dae1;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  font-family: inherit;
+  font-weight: 500;
+}
+#composer-form .composer-tools-panel button:hover,
+#composer-form .composer-tools-panel button:focus-visible {
+  background: rgba(145, 150, 160, .11);
+  border-color: rgba(145, 150, 160, .25);
+}
+#composer-form .composer-tools-grid button { background: rgba(145, 150, 160, .06); }
+#composer-form .composer-tools-panel .material-symbols-outlined,
+.composer-command-icon { font-size: 17px; color: #b1b8c6; flex: 0 0 auto; }
+.composer-command-icon { width: 17px; text-align: center; font-family: monospace; }
+#composer-form .composer-tools-panel button[aria-pressed="true"] .material-symbols-outlined { color: #f6cb42; }
+#composer-form .composer-tools-panel button:disabled { opacity: .45; cursor: not-allowed; }
+.composer-option-state, .composer-option-link, #composer-skills-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: #a1a6b3;
+}
+.composer-option-state::after { content: "Desligado"; }
+[aria-pressed="true"] > .composer-option-state::after { content: "Ativo"; color: #f6cb42; }
+[aria-disabled="true"]:not([aria-pressed="true"]) > .composer-option-state::after { content: "Indisponível"; }
+#composer-form #composer-skills-badge { margin-left: auto; color: #f6cb42; }
+#composer-form .composer-speed-hint {
+  margin: 8px 5px 0;
+  padding-top: 8px;
+  border-top: 1px solid rgba(145, 150, 160, .16);
+  color: #a1a6b3;
+  font: 10px monospace;
+}
+.welcome-suggestions { width: 100%; }
+.welcome-suggestions > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  list-style: none;
+  color: #aeb4c0;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 4px;
+}
+.welcome-suggestions > summary::-webkit-details-marker { display: none; }
+.welcome-suggestions > summary .material-symbols-outlined { font-size: 17px; }
+.welcome-suggestions .suggestions-chevron { margin-left: auto; }
+.welcome-suggestions[open] .suggestions-chevron { transform: rotate(180deg); }
+.welcome-suggestions > div { margin-top: 5px; }
+.welcome-suggestions .suggestion-card { padding: 12px 14px; }
+@media (max-width: 639px) {
+  #composer-form .composer-tools { gap: 6px; }
+  #composer-form .composer-tools > button > span { display: inline; }
+  #composer-form #composer-tools-toggle > span { display: inline; }
+  #composer-form #composer-tools-toggle { min-height: 38px; padding: 6px 9px; }
+  #composer-form #voice-btn { min-height: 38px; min-width: 38px; padding: 6px; }
+  #composer-form .composer-tools-toggle,
+  #composer-form .composer-voice-button { min-height: 38px; padding: 6px 9px; }
+  #composer-form .composer-voice-button { width: 38px; padding: 6px; }
+  #composer-form .composer-tools-panel { bottom: 62px; max-height: min(72dvh, 420px); }
+  #composer-form .composer-tools-panel button { min-height: 42px; }
+  .welcome-suggestions .suggestion-card { padding: 10px 12px; }
 }

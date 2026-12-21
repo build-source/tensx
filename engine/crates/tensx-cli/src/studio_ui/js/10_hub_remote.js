@@ -1283,7 +1283,7 @@
             bullets: [
               '1. Baixe ou selecione um modelo .tensx em Modelos no menu esquerdo (ou pelo seletor no topo).',
               '2. Escolha uma pasta de trabalho em Projetos (ícone de pasta) para sincronizar código, terminal e skills do repositório.',
-              '3. Use o modo Chat para perguntas rápidas, imagens, PDFs e pesquisas na internet com o botão Web ativado.',
+              '3. Use o modo Chat para perguntas rápidas. Em Ferramentas, acesse anexos e ative Pesquisa web quando necessário.',
               '4. Troque para Agente no cabeçalho quando quiser que o TensX edite arquivos, rode testes e controle o navegador Chrome CDP.',
             ],
             actions: [
@@ -1360,7 +1360,7 @@
             bullets: [
               '1. Global (~/.config/tensx/skills/<id>/SKILL.md): disponível em todo o TensX Studio.',
               '2. Do Projeto (.tensx/skills/, .agents/skills/, .claude/skills/): descobertas automaticamente ao abrir o projeto e têm prioridade sobre a Global.',
-              '3. Da Conversa (botão Skills no compositor): ative apenas na conversa atual sem gastar contexto nas outras; ou invoque via /trigger.',
+              '3. Da Conversa (Ferramentas → Skills): ative apenas na conversa atual sem gastar contexto nas outras; ou invoque via /trigger.',
               'Templates Prontos: instale skills de Rust, Code Review, SQL/APIs, Tailwind, Debug e Docs em 1 clique.',
             ],
             code: "---\nname: \"Engenheiro Rust\"\ndescription: \"Boas práticas e zero-copy.\"\ntrigger: \"/rust\"\n---\n\n## Diretrizes\n- Evite unwrap() fora de testes e valide com cargo test.",

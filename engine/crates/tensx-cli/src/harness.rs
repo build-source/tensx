@@ -14,6 +14,25 @@ pub struct RegionContext {
 }
 
 impl RegionContext {
+    /// Answers an explicit location lookup without asking a model to infer a city
+    /// from coordinates. The reference is deliberately not a municipal boundary.
+    pub fn location_answer(&self) -> Result<String> {
+        self.line()?;
+        if let Some(city) = self.city.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return Ok(format!("{city}."));
+        }
+        let reference = match (self.latitude, self.longitude) {
+            (Some(lat), Some(lon)) => crate::geographic_reference::nearby(
+                (lat * 100.0).round() / 100.0, (lon * 100.0).round() / 100.0),
+            _ => None,
+        };
+        Ok(match reference {
+            Some(reference) if reference.distance_km > 15.0 => format!("Região de {}.", reference.label()),
+            Some(reference) => format!("{}.", reference.label()),
+            None => "Não consegui identificar uma cidade de referência com segurança a partir da localização disponível.".into(),
+        })
+    }
+
     pub fn line(&self) -> Result<Option<String>> {
         let city = self.city.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if city.is_some_and(|s| s.chars().count() > 100 || !s.chars().all(|c| c.is_alphabetic() || " ,.-'".contains(c))) {
@@ -27,9 +46,37 @@ impl RegionContext {
             _ => bail!("Coordenadas inválidas"),
         };
         if city.is_none() && coords.is_none() { return Ok(None); }
-        let data = json!({"cidade_informada":city, "coordenadas_aproximadas":coords});
-        Ok(Some(format!("[Contexto regional autorizado pelo usuário: {data}. Priorize locais explicitamente pedidos. Para informações atuais, consulte a web se disponível e não invente dados.]")))
+        let reference = coords.and_then(|(lat, lon)| crate::geographic_reference::nearby(lat, lon)).map(|r| r.to_string());
+        let data = json!({"cidade_informada":city, "referencia_geografica_aproximada":reference, "coordenadas_aproximadas":coords});
+        Ok(Some(format!("[Contexto regional autorizado pelo usuário: {data}. Para identificar a região, priorize a cidade informada ou a referência geográfica próxima. A referência não confirma o município exato. Sem referência, informe a incerteza e não invente uma cidade. Para informações atuais, consulte a web se disponível.]")))
     }
+}
+
+/// Match only a direct location question, without another task or request for data.
+pub fn direct_location_question(text: &str) -> bool {
+    let normalized: String = text.to_lowercase().chars().map(|c| match c {
+        'á' | 'à' | 'â' | 'ã' => 'a',
+        'é' | 'ê' => 'e',
+        'í' => 'i',
+        'ó' | 'ô' | 'õ' => 'o',
+        'ú' => 'u',
+        'ç' => 'c',
+        _ => c,
+    }).collect();
+    let words: Vec<_> = normalized.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty()).collect();
+    let allowed = ["qual", "e", "a", "o", "minha", "meu", "regiao", "cidade", "estado",
+        "localizacao", "local", "atual", "agora", "informe", "apenas", "aproximado",
+        "aproximada", "aproximados", "aproximadas", "referencia", "usando", "use",
+        "fornecida", "disponivel", "por", "favor", "de", "da", "do"];
+    if matches!(words.as_slice(), ["que", "cidade", "estou"] | ["que", "cidade", "eu", "estou"]
+        | ["em", "que", "cidade", "estou"] | ["em", "qual", "cidade", "estou"]) {
+        return true;
+    }
+    !words.is_empty() && words.len() <= 22 && words[0] == "qual"
+        && words.iter().any(|w| matches!(*w, "minha" | "meu"))
+        && words.iter().any(|w| matches!(*w, "regiao" | "cidade" | "estado" | "localizacao"))
+        && words.iter().all(|w| allowed.contains(w))
 }
 
 pub fn needs_region(text: &str) -> bool {
@@ -194,6 +241,21 @@ pub fn prepare(
 mod tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn direct_location_answers_are_grounded_and_do_not_capture_other_tasks() {
+        assert!(direct_location_question("Qual é a minha região atual?"));
+        assert!(direct_location_question("Que cidade estou?"));
+        assert!(direct_location_question("Qual é a minha região atual? Informe apenas a cidade de referência e o estado aproximados."));
+        assert!(!direct_location_question("Qual é o clima na minha cidade?"));
+        assert!(!direct_location_question("Qual é a minha região e como está o trânsito?"));
+        let answer = RegionContext { latitude: Some(-27.60), longitude: Some(-48.55), ..Default::default() }
+            .location_answer().unwrap();
+        assert_eq!(answer, "Florianópolis, Santa Catarina.");
+        assert!(RegionContext::default().location_answer().unwrap().contains("Não consegui"));
+        assert!(RegionContext { latitude: Some(91.0), longitude: Some(0.0), ..Default::default() }
+            .location_answer().is_err());
+    }
 
     #[test]
     fn region_validates_and_rounds_coordinates() {

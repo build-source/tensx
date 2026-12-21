@@ -114,14 +114,14 @@
     }
 
     let toastTimer = null;
-    function showToast(msg) {
+    function showToast(msg, duration = 3600) {
       const box = document.getElementById('studio-toast');
       const txt = document.getElementById('studio-toast-text');
       if (!box || !txt) return;
       txt.textContent = msg;
       box.classList.remove('hidden');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => box.classList.add('hidden'), 3600);
+      toastTimer = setTimeout(() => box.classList.add('hidden'), duration);
     }
 
     function ensureVisionModelIfNeeded() {

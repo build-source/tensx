@@ -56,3 +56,34 @@
       restore();
       mobile.addEventListener('change', restore);
     })();
+
+    // Keep the original controls and their handlers inside one disclosure.
+    (() => {
+      const toggle = document.getElementById('composer-tools-toggle');
+      const panel = document.getElementById('composer-tools-panel');
+      if (!toggle || !panel) return;
+      const setOpen = (open, restoreFocus = false) => {
+        panel.hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+        if (open) panel.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+        else if (restoreFocus) toggle.focus({preventScroll:true});
+      };
+      toggle.addEventListener('click', () => setOpen(panel.hidden));
+      panel.addEventListener('click', event => {
+        const button = event.target.closest('button');
+        if (button && ['attach-btn', 'btn-attach-doc', 'composer-mention-btn',
+          'composer-slash-btn', 'composer-skills-btn'].includes(button.id)) setOpen(false);
+      });
+      document.addEventListener('pointerdown', event => {
+        if (!panel.hidden && !panel.contains(event.target) && !toggle.contains(event.target)) setOpen(false);
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !panel.hidden) {
+          event.preventDefault();
+          setOpen(false, true);
+        }
+      });
+      document.getElementById('composer-form')?.addEventListener('submit', () => setOpen(false));
+      const suggestions = document.getElementById('welcome-suggestions');
+      if (suggestions && window.matchMedia('(max-width: 639px)').matches) suggestions.open = false;
+    })();

@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.9-chat-stream';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.10-chat-stream';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -2047,6 +2047,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
     let storage_stats = state.db.stats().ok();
     Json(json!({
         "status": "ok",
+        "local_voice_transcription": crate::agent_tools::faster_whisper_configured(),
         "harness_version": 1,
         "version": CURRENT_VERSION,
         "gpu_name": gpu_name,
@@ -4893,6 +4894,60 @@ struct ExtractDocumentReq {
     content_base64: String,
 }
 
+// Only a browser on the same machine may request the server's system location.
+// The remote-access proxy separately denies this route.
+fn local_location_origin(headers: &HeaderMap) -> bool {
+    if headers.contains_key("x-forwarded-for") || headers.contains_key("x-forwarded-host")
+        || headers.contains_key("forwarded") {
+        return false;
+    }
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<axum::http::uri::Authority>() else {
+        return false;
+    };
+    if !matches!(authority.host(), "localhost" | "127.0.0.1" | "[::1]" | "::1") {
+        return false;
+    }
+    headers.get(header::ORIGIN).and_then(|v| v.to_str().ok())
+        .is_some_and(|origin| origin == format!("http://{host}"))
+}
+
+async fn studio_system_location(
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if !peer.ip().is_loopback() || !local_location_origin(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({"error":"Localização do sistema disponível apenas no computador local."}))).into_response();
+    }
+    #[cfg(target_os = "linux")]
+    {
+        static LOCATION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let Ok(_guard) = LOCATION_LOCK.try_lock() else {
+            return (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":"Consulta de localização em andamento."}))).into_response();
+        };
+        let mut command = tokio::process::Command::new("/usr/bin/python3");
+        command.args(["-c", include_str!("system_location.py")])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        if let Ok(Ok(output)) = tokio::time::timeout(
+            std::time::Duration::from_secs(18), command.output()
+        ).await {
+            if output.status.success() {
+                if let Ok(value) = serde_json::from_slice::<Value>(&output.stdout) {
+                    if value["latitude"].as_f64().is_some_and(|v| v.abs() <= 90.0)
+                        && value["longitude"].as_f64().is_some_and(|v| v.abs() <= 180.0) {
+                        return Json(value).into_response();
+                    }
+                }
+            }
+        }
+    }
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"O serviço de localização do sistema não forneceu posição."}))).into_response()
+}
+
 async fn studio_extract_document(body: Bytes) -> Response {
     let req: ExtractDocumentReq = match parse_json_lenient(&body) {
         Ok(v) => v,
@@ -5957,6 +6012,33 @@ async fn api_chat(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
         Ok(result) => result,
         Err(e) => return routing_error(e),
     };
+    // Direct location lookups use the authorized local reference rather than
+    // asking a language model to reverse-geocode coordinates.
+    if !json_mode && req.tools.as_ref().is_none_or(|tools| tools.is_empty())
+        && req.messages.last().is_some_and(|m| m.role == "user" && m.image_sources().is_empty()
+            && crate::harness::direct_location_question(&m.content_text()))
+    {
+        if let Some(context) = req.tensx_context.as_ref() {
+            let answer = match context.region.as_ref() {
+                Some(region) => match region.location_answer() {
+                    Ok(answer) => answer,
+                    Err(error) => return routing_error(error),
+                },
+                None => "Não consegui obter a localização neste pedido. Verifique se a localização está ativada no Studio.".into(),
+            };
+            let model = req_model.clone().unwrap_or_else(|| {
+                state.default_model.read().unwrap_or_else(|e| e.into_inner()).clone()
+            });
+            let response = json!({"model":model, "message":{"role":"assistant", "content":answer},
+                "done":true, "done_reason":"stop", "eval_count":0, "eval_duration":0});
+            if req.stream {
+                return ([(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-cache, no-transform")],
+                    response.to_string() + "\n").into_response();
+            }
+            return Json(response).into_response();
+        }
+    }
     let messages = match crate::harness::prepare(req.messages, req.tensx_context.as_ref()) {
         Ok(messages) => messages,
         Err(e) => return routing_error(e),
@@ -6939,7 +7021,7 @@ pub async fn serve_http(
     );
     let listener = tokio::net::TcpListener::bind(&addr).await?;
     let cleanup_state = Arc::clone(&state);
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(shutdown_signal(shutdown_tx))
         .await?;
     cleanup_state.remote.shutdown();
@@ -7003,6 +7085,7 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/conversations/:id/export", get(studio_export_conversation))
         .route("/api/studio/attachments/:id", get(studio_get_attachment))
         .route("/api/studio/documents/extract", post(studio_extract_document))
+        .route("/api/studio/location/system", post(studio_system_location))
         .route("/api/studio/web/search", post(studio_web_search))
         .route("/api/studio/stats", get(studio_stats))
         .route("/api/studio/models/catalog", get(studio_models_catalog))
@@ -7114,6 +7197,21 @@ fn build_app_router(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_location_requires_direct_local_origin() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "127.0.0.1:19475".parse().unwrap());
+        headers.insert(header::ORIGIN, "http://127.0.0.1:19475".parse().unwrap());
+        assert!(local_location_origin(&headers));
+        headers.insert("x-forwarded-for", "127.0.0.1".parse().unwrap());
+        assert!(!local_location_origin(&headers));
+        headers.remove("x-forwarded-for");
+        headers.insert(header::ORIGIN, "https://example.com".parse().unwrap());
+        assert!(!local_location_origin(&headers));
+        headers.insert(header::HOST, "example.com".parse().unwrap());
+        assert!(!local_location_origin(&headers));
+    }
 
     #[tokio::test]
     async fn chat_heartbeat_stops_when_worker_finishes() {

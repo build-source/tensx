@@ -32,6 +32,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("07_agent.js", include_str!("studio_ui/js/07_agent.js")),
     ("08_side_pane.js", include_str!("studio_ui/js/08_side_pane.js")),
     ("09_commands_mentions.js", include_str!("studio_ui/js/09_commands_mentions.js")),
+    ("09_voice_input.js", include_str!("studio_ui/js/09_voice_input.js")),
     ("10_hub_remote.js", include_str!("studio_ui/js/10_hub_remote.js")),
     ("11_palette_pwa_sync.js", include_str!("studio_ui/js/11_palette_pwa_sync.js")),
     ("12_header_menu.js", include_str!("studio_ui/js/12_header_menu.js")),

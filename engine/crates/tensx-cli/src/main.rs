@@ -19,6 +19,7 @@ mod context_cache;
 mod auto_routing;
 mod semantic_routing;
 mod harness;
+mod geographic_reference;
 mod chat_cli;
 mod hub;
 mod hub_discovery;

@@ -244,6 +244,7 @@
         if (hOk) {
           serverOnline = true;
           const h = await hRes.value.json();
+          window.tensxLocalVoiceTranscription = h.local_voice_transcription === true;
           if (Number.isFinite(h.max_seq) && h.max_seq > 0) {
             serverContextLimit = h.max_seq;
             if (typeof updateContextMeter === 'function') updateContextMeter();
