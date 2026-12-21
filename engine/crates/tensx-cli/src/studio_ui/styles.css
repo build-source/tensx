@@ -709,6 +709,15 @@
   white-space: nowrap;
 }
 #composer-form .composer-voice-button { width: 34px; padding: 5px; }
+#composer-form .voice-retry-button {
+  align-self: flex-start;
+  padding: 5px 9px;
+  border: 1px solid rgba(254, 200, 3, .4);
+  border-radius: 8px;
+  color: #f6cb42;
+  font-size: 12px;
+}
+#composer-form .voice-retry-button[hidden], #voice-status[hidden] { display: none !important; }
 #composer-form .composer-tools-toggle > span,
 #composer-form .composer-voice-button > span { display: inline; }
 #composer-form .composer-tools-toggle .material-symbols-outlined,

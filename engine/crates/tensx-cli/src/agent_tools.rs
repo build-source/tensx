@@ -2536,15 +2536,35 @@ fn find_binary_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-#[allow(dead_code)]
-pub(crate) fn faster_whisper_configured() -> bool {
-    std::env::var_os("TENSX_FASTER_WHISPER_PYTHON")
+fn faster_whisper_paths() -> Option<(PathBuf, PathBuf)> {
+    let configured = |python: &Path, model: &Path| {
+        python.is_file() && model.join("model.bin").is_file() && model.join("config.json").is_file()
+    };
+    if let Some((python, model)) = std::env::var_os("TENSX_FASTER_WHISPER_PYTHON")
         .zip(std::env::var_os("TENSX_FASTER_WHISPER_MODEL"))
-        .is_some_and(|(python, model)| {
-            Path::new(&python).is_file()
-                && Path::new(&model).join("model.bin").is_file()
-                && Path::new(&model).join("config.json").is_file()
-        })
+    {
+        let (python, model) = (PathBuf::from(python), PathBuf::from(model));
+        if configured(&python, &model) {
+            return Some((python, model));
+        }
+    }
+    let voice = crate::components::home().join("voice");
+    let name = fs::read_to_string(voice.join("model.txt")).ok()?;
+    let name = name.trim();
+    if !matches!(name, "base" | "small" | "medium" | "large-v3") {
+        return None;
+    }
+    let python = if cfg!(windows) {
+        voice.join("venv/Scripts/python.exe")
+    } else {
+        voice.join("venv/bin/python")
+    };
+    let model = voice.join("models").join(name);
+    configured(&python, &model).then_some((python, model))
+}
+
+pub(crate) fn faster_whisper_configured() -> bool {
+    faster_whisper_paths().is_some()
 }
 
 #[allow(dead_code)]
@@ -2554,12 +2574,7 @@ fn try_transcribe_audio_offline(filename: &str, bytes: &[u8]) -> Option<String> 
         .and_then(|e| e.to_str())
         .unwrap_or("wav")
         .to_ascii_lowercase();
-    let faster_whisper = faster_whisper_configured().then(|| {
-        (
-            std::env::var_os("TENSX_FASTER_WHISPER_PYTHON").unwrap(),
-            std::env::var_os("TENSX_FASTER_WHISPER_MODEL").unwrap(),
-        )
-    });
+    let faster_whisper = faster_whisper_paths();
     let whisper_cli = find_binary_in_path("whisper-cli");
     let whisper_py = if whisper_cli.is_none() {
         find_binary_in_path("whisper")

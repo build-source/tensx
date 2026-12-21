@@ -17,6 +17,7 @@ function Prepare-Profile([string]$Name) {
     New-Item -ItemType Directory -Force "$Dir/docs" | Out-Null
     Copy-Item "$Root/engine/target/release/tensx.exe" "$Dir/tensx.exe"
     Copy-Item "$Root/scripts/install-profile.ps1", "$Root/LICENSE", "$Root/AGENTS.md", "$Root/llms.txt", "$Root/requirements-voice.txt" $Dir
+    Copy-Item "$Root/scripts/setup-voice.py" $Dir
     Copy-Item "$Root/docs/HEADLESS_STUDIO.md", "$Root/docs/COMMAND_REFERENCE.md", "$Root/docs/GEOGRAPHIC_REFERENCE.md" "$Dir/docs"
     Copy-Item "$Root/docs/reference", "$Root/docs/integrations" "$Dir/docs" -Recurse
 }

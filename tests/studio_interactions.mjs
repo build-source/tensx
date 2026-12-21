@@ -337,7 +337,16 @@ try {
       await mobile.addInitScript(() => {
         window.SpeechRecognition = class {
           start() { setTimeout(() => {
-            if (window.testSpeechSuccess) {
+            if (window.testSpeechMode === 'segments') {
+              const n = window.testSpeechCount = (window.testSpeechCount || 0) + 1;
+              this.onstart?.();
+              if (n === 1) {
+                this.onresult?.({resultIndex:0, results:[{0:{transcript:'Primeira parte'}, isFinal:false}]});
+                this.onend?.();
+              } else if (n === 2) {
+                this.onresult?.({resultIndex:0, results:[{0:{transcript:'Segunda parte'}, isFinal:true}]});
+              }
+            } else if (window.testSpeechSuccess) {
               this.onstart?.(); this.onresult?.({resultIndex:0, results:[{0:{transcript:'Teste de voz'}, isFinal:true}]});
             } else this.onerror?.({error:'network'});
           }, 20); }
@@ -356,17 +365,22 @@ try {
       await mobile.locator('#voice-btn').click();
       await mobile.getByText(/Gravando. Toque no microfone para parar/).waitFor();
       await new Promise(r => setTimeout(r, 700));
+      let failUpload = false, uploadedName = '';
       await mobile.route('**/api/studio/documents/extract', async route => {
         const data = route.request().postDataJSON();
-        assert.equal(data.filename, 'gravacao.wav');
+        uploadedName = data.filename;
         const bytes = Buffer.from(data.content_base64.split(',')[1], 'base64');
-        assert.equal(bytes.toString('ascii',0,4), 'RIFF');
-        assert.equal(bytes.readUInt32LE(24), 16000);
+        if (data.filename === 'gravacao.wav') {
+          assert.equal(bytes.toString('ascii',0,4), 'RIFF');
+          assert.equal(bytes.readUInt32LE(24), 16000);
+        } else assert.equal(data.filename, 'gravacao.m4a');
+        if (failUpload) { await route.fulfill({status:503, json:{error:'Servidor ocupado.'}}); return; }
         await route.fulfill({json:{kind:'audio',text:'Olá pelo microfone.'}});
       });
       await mobile.locator('#voice-btn').click();
       await mobile.getByText('Texto pronto para enviar.').waitFor();
       assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Olá pelo microfone.');
+      assert.equal(uploadedName, 'gravacao.wav');
       await mobile.evaluate(() => {
         document.getElementById('composer-form').addEventListener('submit', event => {
           event.preventDefault();
@@ -395,6 +409,41 @@ try {
       await mobile.locator('#voice-btn').click();
       await mobile.getByText('Texto pronto para enviar.').waitFor();
       assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Olá pelo microfone.');
+      await mobile.locator('#prompt-input').fill('');
+      await mobile.evaluate(() => {
+        window.tensxLocalVoiceTranscription = true;
+        window.MediaRecorder = class {
+          static isTypeSupported(type) { return type === 'audio/mp4'; }
+          constructor(_stream, options) { this.mimeType = options.mimeType; this.state = 'inactive'; }
+          start() { this.state = 'recording'; }
+          stop() {
+            this.state = 'inactive';
+            this.ondataavailable?.({data:new Blob(['mobile audio'], {type:this.mimeType})});
+            this.onstop?.();
+          }
+        };
+      });
+      failUpload = true;
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText(/Gravando. Toque no microfone para parar/).waitFor();
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText('Servidor ocupado.').waitFor();
+      assert.equal(uploadedName, 'gravacao.m4a');
+      failUpload = false;
+      await mobile.locator('#voice-retry').click();
+      await mobile.getByText('Texto pronto para enviar.').waitFor();
+      assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Olá pelo microfone.');
+      await mobile.locator('#prompt-input').fill('');
+      await mobile.evaluate(() => {
+        window.tensxLocalVoiceTranscription = false;
+        window.testSpeechMode = 'segments';
+        window.testSpeechCount = 0;
+      });
+      await mobile.locator('#voice-btn').click();
+      await mobile.waitForFunction(() => document.getElementById('prompt-input').value === 'Primeira parte Segunda parte');
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText('Texto pronto para enviar.').waitFor();
+      assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Primeira parte Segunda parte');
       await mobile.locator('#composer-tools-toggle').click();
       await mobile.locator('#composer-region-btn').click();
       await mobile.getByText('Localização ativada.', {exact:true}).waitFor();
@@ -403,6 +452,7 @@ try {
       await mobile.locator('#composer-region-btn').click();
       await mobile.evaluate(() => {
         window.testSpeechSuccess = false;
+        window.testSpeechMode = null;
         Object.defineProperty(navigator, 'geolocation', {configurable:true,
           value:{getCurrentPosition(_ok, fail) { fail({code:1}); }}});
         Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {configurable:true,

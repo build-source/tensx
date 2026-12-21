@@ -269,6 +269,23 @@ do navegador pode usar o serviço de voz do fabricante. Se ele falhar ou não
 estiver disponível, o Studio grava o áudio e o envia ao servidor TensX para
 transcrição local. Essa alternativa requer um transcritor configurado.
 
+No celular, o ditado do navegador tenta retomar após o fim de uma frase.
+Quando há transcrição local configurada, o Studio grava em formato suportado
+pelo dispositivo e envia o áudio diretamente ao servidor. Se a transcrição
+falhar, a gravação fica disponível para nova tentativa enquanto a aba estiver aberta.
+
+Para configurar o transcritor no computador que executa o servidor, rode
+o comando abaixo e reinicie o TensX. O comando instala dependências Python
+e baixa o modelo Medium. Use `--model small` para uma instalação menor.
+
+```bash
+python3 scripts/setup-voice.py
+```
+
+No Windows, use `py scripts/setup-voice.py`. Nos pacotes distribuídos, o
+arquivo `setup-voice.py` fica na raiz do pacote. Se o servidor usa um
+`TENSX_HOME` personalizado, execute com o mesmo valor ou passe `--home`.
+
 Para usar faster-whisper, instale as dependências em um ambiente Python e
 baixe um modelo antes de iniciar o servidor. Quando configurado, o Studio
 prioriza esse transcritor. O modelo `medium` oferece maior capacidade de
