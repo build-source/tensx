@@ -715,6 +715,10 @@ mod tests {
 
     #[test]
     fn synthetic_deepseek_vision_cuda_encodes_image() {
+        let Ok(eng) = CudaEngine::new(0) else {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        };
         let dim = 32usize;
         let n_heads = 2usize;
         let inter = 64usize;
@@ -814,7 +818,6 @@ mod tests {
         tensx_format::compiler::compile_model(&src, &dst, Some("synthetic-ds-vis"), None, None).unwrap();
 
         let bundle = TensxBundle::open(&dst).unwrap();
-        let eng = CudaEngine::new(0).unwrap();
         eng.bind_current_thread().unwrap();
         let encoder = DeepseekVisionEncoder::try_load(&bundle, &eng, &cfg, text_dim)
             .unwrap()

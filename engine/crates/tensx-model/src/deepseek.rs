@@ -2651,6 +2651,10 @@ mod tests {
 
     #[test]
     fn synthetic_deepseek_cuda_matches_cpu_reference() {
+        if CudaEngine::new(0).is_err() {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        }
         let hidden = 64usize;
         let head_dim = 32usize;
         let rope_dim = 16usize;
@@ -3192,6 +3196,10 @@ mod tests {
 
     #[test]
     fn synthetic_deepseek_compress_ratio_1_and_candidate_consumer_parity() {
+        if CudaEngine::new(0).is_err() {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        }
         let hidden = 64usize;
         let head_dim = 32usize;
         let rope_dim = 16usize;

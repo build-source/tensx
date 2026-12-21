@@ -886,6 +886,10 @@ mod tests {
 
     #[test]
     fn synthetic_kimi_vision_cuda_encodes_image() {
+        let Ok(eng) = CudaEngine::new(0) else {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        };
         use image::{ImageBuffer, ImageFormat, Rgb};
         use serde_json::json;
         use std::fs;
@@ -1088,7 +1092,6 @@ mod tests {
         let test_res = (|| -> Result<()> {
             compile_model(&src_dir, &bundle_path, Some("synthetic-kimi-vision"), None, None)?;
             let bundle = TensxBundle::open(&bundle_path)?;
-            let eng = CudaEngine::new(0)?;
             eng.bind_current_thread()?;
             let encoder = KimiVisionEncoder::try_load(&bundle, &eng, &vc, text_h)?
                 .expect("vision encoder should load");

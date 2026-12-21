@@ -2326,6 +2326,10 @@ mod tests {
 
     #[test]
     fn synthetic_kimi_cuda_matches_cpu_reference() {
+        if CudaEngine::new(0).is_err() {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        }
         let pid = std::process::id();
         let root_dir = std::env::temp_dir().join(format!("tensx_kimi_parity_{pid}"));
         let src_dir = root_dir.join("src");
