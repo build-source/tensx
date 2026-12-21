@@ -58,6 +58,36 @@ try {
   const passed = [];
   const check = async (name, fn) => { await fn(); passed.push(name); };
 
+  await check('rolagem livre durante a geração', async () => {
+    const scrollPage = await browser.newPage({ viewport: { width: 390, height: 740 } });
+    try {
+      await scrollPage.goto(base, { waitUntil: 'load' });
+      await scrollPage.evaluate(() => {
+        const feed = document.getElementById('messages-feed');
+        document.getElementById('welcome-view').classList.add('hidden');
+        feed.classList.remove('hidden');
+        feed.innerHTML = '<div style="height:2000px">Resposta em andamento</div>';
+        chatScrollController.jump();
+        window.testAppend = () => {
+          feed.firstElementChild.style.height = (feed.firstElementChild.offsetHeight + 100) + 'px';
+          chatScrollController.follow();
+        };
+      });
+      const scroller = scrollPage.locator('#chat-scroll');
+      await scroller.hover();
+      await scrollPage.mouse.wheel(0, -500);
+      await scrollPage.locator('#chat-jump-bottom').waitFor({ state: 'visible' });
+      await scrollPage.waitForTimeout(300);
+      const top = await scroller.evaluate(el => el.scrollTop);
+      await scrollPage.evaluate(() => { for (let i = 0; i < 5; i++) window.testAppend(); });
+      assert.ok(Math.abs((await scroller.evaluate(el => el.scrollTop)) - top) < 5);
+      await scrollPage.locator('#chat-jump-bottom').click();
+      await scrollPage.evaluate(() => window.testAppend());
+      assert.ok(await scroller.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 5));
+      await scrollPage.locator('#chat-jump-bottom').waitFor({ state: 'hidden' });
+    } finally { await scrollPage.close(); }
+  });
+
   await check('modos chat e agente', async () => {
     await click('#header-agent-btn'); await visible('#agent-toolbar');
     await click('#mode-chat-btn'); await hidden('#agent-toolbar');

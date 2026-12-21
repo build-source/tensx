@@ -1003,6 +1003,7 @@
     }
 
     function renderActiveConversation() {
+      const previousScrollTop = chatScroll.scrollTop;
       remoteStreamUi = null;
       const conv = getActiveConv();
       messagesFeed.innerHTML = '';
@@ -1012,6 +1013,7 @@
       if (!conv || !conv.messages || conv.messages.length === 0) {
         welcomeView.classList.remove('hidden');
         messagesFeed.classList.add('hidden');
+        chatScrollController.afterRender(conv?.id ?? null, previousScrollTop);
         return;
       }
       welcomeView.classList.add('hidden');
@@ -1037,7 +1039,7 @@
         }
       });
       if (typeof hydrateRichBlocks === 'function') hydrateRichBlocks(messagesFeed);
-      chatScroll.scrollTop = chatScroll.scrollHeight;
+      chatScrollController.afterRender(conv.id, previousScrollTop);
     }
 
     function buildUserBubble(m, msgIdx = -1) {

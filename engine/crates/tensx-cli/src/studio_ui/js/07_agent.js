@@ -80,7 +80,7 @@
       composerMentionBtn.addEventListener('click', () => {
         if (typeof mentionPalette !== 'undefined' && !mentionPalette.classList.contains('hidden')) {
           mentionPalette.classList.add('hidden');
-          promptInput.focus();
+          promptInput.focus({ preventScroll: true });
           return;
         }
         const cur = promptInput.value;
@@ -92,7 +92,7 @@
         if (typeof openMentionPalette === 'function') {
           openMentionPalette('');
         }
-        promptInput.focus();
+        promptInput.focus({ preventScroll: true });
       });
     }
 
@@ -364,7 +364,7 @@
       ui.mdBody.parentElement.insertBefore(liveSubagentsEl, ui.mdBody);
       ui.mdBody.parentElement.insertBefore(stepsContainer, ui.mdBody);
       ui.mdBody.innerHTML = '';
-      chatScroll.scrollTop = chatScroll.scrollHeight;
+      chatScrollController.follow();
 
       const setLiveStatus = (text, tone = 'running') => {
         statusText.textContent = text;
@@ -881,7 +881,7 @@
 
           if (events.length > 0) {
             pushLiveSyncSnapshot(conv, fullThink, fullContent, 'Agente executando...', false);
-            chatScroll.scrollTop = chatScroll.scrollHeight;
+            chatScrollController.follow();
           }
 
           if (data.status === 'done' || data.status === 'error' || data.status === 'stopped') {
@@ -959,8 +959,8 @@
         pollTelemetry();
         if (typeof hydrateRichBlocks === 'function') hydrateRichBlocks(ui.mdBody);
         if (conv.id === activeConvId) {
-          chatScroll.scrollTop = chatScroll.scrollHeight;
-          promptInput.focus();
+          chatScrollController.follow();
+          promptInput.focus({ preventScroll: true });
         }
         if (steerItem) {
           setTimeout(() => dispatchConversationPayload(conv, { ...steerItem, steeredFromPartial }), 25);

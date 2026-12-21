@@ -22,6 +22,7 @@ const JS_MODULES: &[(&str, &str)] = &[
     ("00_region_context.js", include_str!("studio_ui/js/00_region_context.js")),
     ("00_auth.js", include_str!("studio_ui/js/00_auth.js")),
     ("01_state_helpers.js", include_str!("studio_ui/js/01_state_helpers.js")),
+    ("01_chat_scroll.js", include_str!("studio_ui/js/01_chat_scroll.js")),
     ("01_sync_helpers.js", include_str!("studio_ui/js/01_sync_helpers.js")),
     ("02_conversations.js", include_str!("studio_ui/js/02_conversations.js")),
     ("03_sidebar_models.js", include_str!("studio_ui/js/03_sidebar_models.js")),

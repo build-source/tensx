@@ -113,7 +113,7 @@
         ui = buildAssistantBlock(assistantMsg, true, conv.messages.length - 1);
         messagesFeed.appendChild(ui.root);
         ui.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Processando na ${escHtml(detectedGpuName)}...</span>`;
-        chatScroll.scrollTop = chatScroll.scrollHeight;
+        chatScrollController.follow();
       }
 
       const runRec = {
@@ -182,7 +182,7 @@
           streamMdDirty = false;
         }
         if (streamScrollDirty) {
-          chatScroll.scrollTop = chatScroll.scrollHeight;
+          chatScrollController.follow();
           streamScrollDirty = false;
         }
         if (!force && streamMdDirty && !streamRafId) {
@@ -479,7 +479,7 @@
               if (obj.done_reason === 'length') assistantMsg.meta += ' · limite de tokens atingido';
               if (liveUi) {
                 liveUi.metaStrip.textContent = assistantMsg.meta;
-                chatScroll.scrollTop = chatScroll.scrollHeight;
+                chatScrollController.follow();
               }
               if (tps !== '-') speedHint.textContent = `${tps} tok/s · BF16`;
               pushLiveSyncSnapshot(conv, fullThink, fullContent, assistantMsg.meta, true, true);
@@ -556,7 +556,7 @@
             body: JSON.stringify({ scope: agentCwd || 'global', user_prompt: lastUserMsg.content || '', assistant_reply: assistantMsg.content }),
           }).catch(() => {});
         }
-        if (conv.id === activeConvId) promptInput.focus();
+        if (conv.id === activeConvId) promptInput.focus({ preventScroll: true });
         // Se o usuário clicou "Enviar" em um item da fila durante a resposta, envia imediatamente considerando o contexto!
         if (steerItem) {
           setTimeout(() => dispatchConversationPayload(conv, { ...steerItem, steeredFromPartial }), 25);
@@ -595,7 +595,7 @@
         welcomeView.classList.add('hidden');
         messagesFeed.classList.remove('hidden');
         messagesFeed.appendChild(buildUserBubble(userMsg, conv.messages.length - 1));
-        chatScroll.scrollTop = chatScroll.scrollHeight;
+        chatScrollController.jump();
         if (typeof updateContextMeter === 'function') updateContextMeter();
       }
       renderSidebar();
@@ -742,7 +742,7 @@
           renderQueueBar();
           renderSidebar();
           showToast(`Mensagem adicionada à fila (#${q.length}). Executará em sequência.`);
-          promptInput.focus();
+          promptInput.focus({ preventScroll: true });
           return;
         }
 

@@ -471,11 +471,7 @@
             const idx = conversations.findIndex(c => c.id === reloadId);
             if (idx >= 0) conversations[idx] = detail;
             else conversations.unshift(detail);
-            const nearBottom = (chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight) < 220;
             renderActiveConversation();
-            if (nearBottom || targetSwitchId) {
-              chatScroll.scrollTop = chatScroll.scrollHeight;
-            }
           }
         }
         renderSidebar();
@@ -504,7 +500,6 @@
       }
       if (ev.id !== activeConvId) return;
 
-      const nearBottom = (chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight) < 220;
       welcomeView.classList.add('hidden');
       messagesFeed.classList.remove('hidden');
 
@@ -533,9 +528,7 @@
         ui.mdBody.innerHTML = `<span class="inline-flex items-center gap-1.5 text-outline text-[13px]"><span class="w-2 h-2 rounded-full bg-primary stream-dot"></span>Respondendo em outro dispositivo...</span>`;
       }
       ui.metaStrip.textContent = ev.done ? (ev.meta || 'Sincronizado') : 'Sincronizando ao vivo de outro dispositivo...';
-      if (nearBottom) {
-        chatScroll.scrollTop = chatScroll.scrollHeight;
-      }
+      chatScrollController.follow();
       if (ev.done && typeof hydrateRichBlocks === 'function') {
         hydrateRichBlocks(ui.mdBody);
       }

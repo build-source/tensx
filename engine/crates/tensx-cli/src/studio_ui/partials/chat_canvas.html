@@ -139,7 +139,8 @@
         </div>
 
         <!-- Scrollable Feed / Empty State (vertical scroll ONLY — zero horizontal overflow) -->
-        <main id="chat-scroll" class="flex-1 overflow-y-auto overflow-x-hidden w-full max-w-full px-3 sm:px-6 py-4 sm:py-6">
+        <div class="relative flex flex-col flex-1 min-h-0">
+        <main id="chat-scroll" tabindex="0" aria-label="Mensagens da conversa" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden w-full max-w-full px-3 sm:px-6 py-4 sm:py-6">
           <!-- Welcome Empty State -->
           <div id="welcome-view" class="min-h-full flex flex-col items-center justify-center w-full max-w-[780px] mx-auto py-2 sm:py-4">
             <div class="w-14 h-14 sm:w-20 sm:h-20 rounded-2xl overflow-hidden border border-primary/25 bg-black mt-2 sm:mt-0 mb-3 sm:mb-5 shadow-[0_0_40px_rgba(254,200,3,0.22)]">
@@ -205,6 +206,10 @@
           <!-- Active Messages Feed (Stitch Screen 1) -->
           <div id="messages-feed" class="hidden w-full max-w-[840px] mx-auto flex flex-col gap-6 pb-4 min-w-0 overflow-x-hidden"></div>
         </main>
+        <button id="chat-jump-bottom" type="button" hidden aria-label="Ir para o final da conversa" title="Ir para o final da conversa">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_downward</span>
+        </button>
+        </div>
 
         <!-- Bottom Floating Composer -->
         <div class="relative z-20 px-2.5 sm:px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5 sm:pt-2">
