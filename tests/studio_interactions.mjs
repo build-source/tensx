@@ -34,14 +34,22 @@ try {
   assert.ok(ready, 'TensX did not start');
   browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
-    args: process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : [],
+    args: ['--use-fake-device-for-media-stream', ...(process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : [])],
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(base, { waitUntil: 'load', timeout: 60000 });
   await page.locator('#studio-header').waitFor();
-  const click = async selector => { await page.locator(selector).click({ timeout: 8000 }); };
+  const panelActions = new Set(['#attach-btn', '#btn-attach-doc', '#composer-web-btn',
+    '#composer-think-btn', '#composer-region-btn', '#composer-slash-btn',
+    '#composer-mention-btn', '#composer-skills-btn']);
+  const click = async selector => {
+    if (panelActions.has(selector) && !(await page.locator('#composer-tools-panel').isVisible())) {
+      await page.locator('#composer-tools-toggle').click();
+    }
+    await page.locator(selector).click({ timeout: 8000 });
+  };
   const visible = async selector => { await page.locator(selector).waitFor({ state: 'visible', timeout: 8000 }); };
   const hidden = async selector => { await page.locator(selector).waitFor({ state: 'hidden', timeout: 8000 }); };
   const station = async open => {
@@ -55,6 +63,11 @@ try {
     await click('#mode-chat-btn'); await hidden('#agent-toolbar');
   });
   await check('compositor e opções', async () => {
+    await hidden('#composer-tools-panel');
+    await click('#composer-tools-toggle'); await visible('#composer-tools-panel');
+    assert.equal(await page.locator('#composer-tools-toggle').getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape'); await hidden('#composer-tools-panel');
+    assert.equal(await page.locator('#composer-tools-toggle').getAttribute('aria-expanded'), 'false');
     await click('#composer-web-btn'); await click('#composer-web-btn');
     await click('#composer-slash-btn'); await visible('#slash-palette');
     await page.keyboard.press('Escape');
@@ -64,24 +77,21 @@ try {
     await click('#composer-skills-btn'); await visible('#skills-modal');
     await click('#close-skills-modal');
   });
-  await check('localização regional opcional', async () => {
+  await check('localização direta sem modal', async () => {
     await page.context().grantPermissions(['geolocation']);
     await page.context().setGeolocation({ latitude: -25.4284, longitude: -49.2733 });
-    await click('#composer-region-btn'); await visible('#region-dialog');
-    await click('#region-gps');
-    await page.getByText('GPS automático ativo neste navegador.').waitFor();
+    await click('#composer-region-btn');
+    await page.getByText('Localização ativada.', {exact:true}).waitFor();
+    assert.equal(await page.locator('#region-dialog').count(), 0);
     assert.deepEqual(await page.evaluate(() => window.tensxRegionForRequest('Qual o clima aqui?')),
       { latitude: -25.43, longitude: -49.27 });
     assert.equal(await page.evaluate(() => window.tensxRegionForRequest('Quanto é 2 + 2?')), undefined);
     assert.equal(await page.evaluate(() => window.tensxRegionWebQuery('Qual o clima aqui?')), 'Qual o clima aqui?');
-    await page.locator('#region-web').check();
-    assert.match(await page.evaluate(() => window.tensxRegionWebQuery('Qual o clima aqui?')), /-25.43/);
     await page.reload(); await visible('#studio-header');
     assert.deepEqual(await page.evaluate(() => window.tensxPrepareRegion('Qual o clima aqui?')),
       { latitude: -25.43, longitude: -49.27 });
-    assert.equal(await page.evaluate(() => window.tensxPrepareRegion('Quanto é 2 + 2?')), undefined);
-    await click('#composer-region-btn'); await visible('#region-dialog');
-    await click('#region-clear'); await click('#region-close');
+    await click('#composer-region-btn');
+    await page.getByText('Localização desativada.', {exact:true}).waitFor();
   });
   await check('duração de pareamento configurável', async () => {
     let submitted;
@@ -316,6 +326,93 @@ try {
     await click('#mobile-menu-btn'); await visible('#sidebar-station');
     await station(true); await click('#open-guide-btn');
     await visible('#guide-modal'); await click('#close-guide-modal');
+  });
+  await check('voz e GPS em tela móvel', async () => {
+    const context = await browser.newContext({viewport:{width:390,height:844}, isMobile:true,
+      hasTouch:true, permissions:['microphone','geolocation'],
+      geolocation:{latitude:-23.55052,longitude:-46.63331}});
+    try {
+      const mobile = await context.newPage();
+      mobile.on('pageerror', error => errors.push(error.message));
+      await mobile.addInitScript(() => {
+        window.SpeechRecognition = class {
+          start() { setTimeout(() => {
+            if (window.testSpeechSuccess) {
+              this.onstart?.(); this.onresult?.({resultIndex:0, results:[{0:{transcript:'Teste de voz'}, isFinal:true}]});
+            } else this.onerror?.({error:'network'});
+          }, 20); }
+          abort() {} stop() { this.onend?.(); }
+        };
+      });
+      await mobile.goto(base, {waitUntil:'load', timeout:60000});
+      await mobile.evaluate(() => { window.testSpeechSuccess = true; });
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText(/Ouvindo. Toque no microfone/).waitFor();
+      assert.equal(await mobile.locator('#voice-dialog').count(), 0);
+      assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Teste de voz');
+      await mobile.locator('#voice-btn').click();
+      await mobile.locator('#prompt-input').fill('');
+      await mobile.evaluate(() => { window.testSpeechSuccess = false; });
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText(/Gravando. Toque no microfone para parar/).waitFor();
+      await new Promise(r => setTimeout(r, 700));
+      await mobile.route('**/api/studio/documents/extract', async route => {
+        const data = route.request().postDataJSON();
+        assert.equal(data.filename, 'gravacao.wav');
+        const bytes = Buffer.from(data.content_base64.split(',')[1], 'base64');
+        assert.equal(bytes.toString('ascii',0,4), 'RIFF');
+        assert.equal(bytes.readUInt32LE(24), 16000);
+        await route.fulfill({json:{kind:'audio',text:'Olá pelo microfone.'}});
+      });
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText('Texto pronto para enviar.').waitFor();
+      assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Olá pelo microfone.');
+      await mobile.evaluate(() => {
+        document.getElementById('composer-form').addEventListener('submit', event => {
+          event.preventDefault();
+          window.testSubmittedText = document.getElementById('prompt-input').value;
+        }, {capture:true, once:true});
+      });
+      await mobile.locator('#send-btn').click();
+      assert.equal(await mobile.evaluate(() => window.testSubmittedText), 'Olá pelo microfone.');
+      await mobile.locator('#prompt-input').fill('');
+      await mobile.evaluate(() => {
+        window.testSpeechSuccess = true;
+        document.getElementById('composer-form').addEventListener('submit', event => {
+          event.preventDefault();
+          window.testSubmittedText = document.getElementById('prompt-input').value;
+        }, {capture:true, once:true});
+      });
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText(/Ouvindo. Toque no microfone/).waitFor();
+      await mobile.locator('#send-btn').click();
+      await mobile.waitForFunction(() => window.testSubmittedText === 'Teste de voz');
+      await mobile.locator('#prompt-input').fill('');
+      await mobile.evaluate(() => { window.tensxLocalVoiceTranscription = true; });
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText(/Gravando. Toque no microfone para parar/).waitFor();
+      await new Promise(r => setTimeout(r, 700));
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText('Texto pronto para enviar.').waitFor();
+      assert.equal(await mobile.locator('#prompt-input').inputValue(), 'Olá pelo microfone.');
+      await mobile.locator('#composer-tools-toggle').click();
+      await mobile.locator('#composer-region-btn').click();
+      await mobile.getByText('Localização ativada.', {exact:true}).waitFor();
+      assert.deepEqual(await mobile.evaluate(() => window.tensxRegionForRequest('Clima aqui?')),
+        {latitude:-23.55,longitude:-46.63});
+      await mobile.locator('#composer-region-btn').click();
+      await mobile.evaluate(() => {
+        window.testSpeechSuccess = false;
+        Object.defineProperty(navigator, 'geolocation', {configurable:true,
+          value:{getCurrentPosition(_ok, fail) { fail({code:1}); }}});
+        Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {configurable:true,
+          value:async () => { throw new DOMException('Denied','NotAllowedError'); }});
+      });
+      await mobile.locator('#composer-region-btn').click();
+      await mobile.getByText(/Permissão negada. Permita a localização/).waitFor();
+      await mobile.locator('#voice-btn').click();
+      await mobile.getByText(/Permissão do microfone negada/).waitFor();
+    } finally { await context.close(); }
   });
   assert.deepEqual(errors, [], 'Uncaught browser errors');
   console.log('PASS: ' + passed.join(' | '));

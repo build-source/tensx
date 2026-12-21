@@ -6,102 +6,105 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname,
   '../engine/crates/tensx-cli/src/studio_ui/js/00_region_context.js'), 'utf8');
 const key = 'tensx_region_preferences_v2';
-const plain = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+const plain = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function setup({stored = new Map(), secure = true, geo = true, permission = 'granted'} = {}) {
-  const elements = new Map();
-  function element(id) {
-    if (!elements.has(id)) {
-      const handlers = {}, classes = new Set();
-      elements.set(id, {value:'', checked:false, textContent:'', classes,
-        classList:{toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }},
-        addEventListener(name, fn) { handlers[name] = fn; },
-        fire(name) { return handlers[name]?.(); },
-        showModal() { this.open = true; }, close() { this.open = false; }});
-    }
-    return elements.get(id);
-  }
-  let calls = 0, success, failure, options;
+function setup({stored = new Map(), secure = true, geo = true, permission = 'granted',
+  hostname = 'example.com', fetchImpl = async () => { throw Error('offline'); }} = {}) {
+  let click, success, failure, options, calls = 0;
+  const messages = [], classes = new Set(), attrs = {};
+  const button = {classList:{toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }},
+    setAttribute(name, value) { attrs[name] = value; },
+    addEventListener(name, fn) { if (name === 'click') click = fn; }};
   const navigator = {permissions:{query:async () => ({state:permission})}};
   if (geo) navigator.geolocation = {getCurrentPosition(ok, fail, opts) {
     calls++; success = ok; failure = fail; options = opts;
   }};
   const localStorage = {getItem:k => stored.get(k) ?? null,
     setItem:(k,v) => stored.set(k,v), removeItem:k => stored.delete(k)};
-  const window = {isSecureContext:secure};
-  vm.runInNewContext(source, {window, document:{getElementById:element}, navigator, localStorage});
-  return {window, element, stored, get calls() { return calls; }, get options() { return options; },
-    succeed(lat, lon) { success({coords:{latitude:lat, longitude:lon}}); },
-    fail() { failure(); }};
+  const window = {isSecureContext:secure, location:{hostname}};
+  vm.runInNewContext(source, {window, document:{getElementById:id => id === 'composer-region-btn' ? button : null},
+    navigator, localStorage, fetch:fetchImpl, showToast:msg => messages.push(msg)});
+  return {window, stored, messages, attrs, button, get calls() { return calls; },
+    get options() { return options; }, click:() => click(),
+    succeed(lat, lon) { success({coords:{latitude:lat,longitude:lon}}); },
+    fail(code) { failure({code}); }};
 }
 
-test('localização começa desligada e exige ação explícita', async () => {
-  const s = setup();
-  assert.equal(await s.window.tensxPrepareRegion('Clima aqui?'), undefined);
-  s.element('composer-region-btn').fire('click');
-  assert.equal(s.element('region-dialog').open, true);
-  assert.equal(s.calls, 0);
+test('perguntas diretas de cidade são reconhecidas sem capturar outras tarefas', () => {
+  const direct = setup().window.tensxDirectLocationQuestion;
+  assert.equal(direct('Que cidade estou?'), true);
+  assert.equal(direct('Qual é a minha região atual?'), true);
+  assert.equal(direct('Qual é o clima na minha cidade?'), false);
 });
 
-test('GPS é arredondado e somente a preferência é persistida', async () => {
+test('clique solicita GPS diretamente, ativa e desativa sem modal', async () => {
   const s = setup();
-  const action = s.element('region-gps').fire('click');
+  assert.equal(s.attrs['aria-pressed'], 'false');
+  const action = s.click();
   assert.equal(s.calls, 1);
-  assert.equal(s.options.enableHighAccuracy, false);
-  s.succeed(-23.55052, -46.63331); await action;
-  assert.deepEqual(plain(await s.window.tensxPrepareRegion('Clima aqui?')), {latitude:-23.55, longitude:-46.63});
-  assert.equal(await s.window.tensxPrepareRegion('Quanto é 2 + 2?'), undefined);
-  assert.deepEqual(JSON.parse(s.stored.get(key)), {mode:'gps', web:false});
-  assert.equal(s.calls, 1);
-});
-
-test('nova aba recupera GPS automaticamente sem clicar e sem guardar coordenadas', async () => {
-  const stored = new Map([[key, JSON.stringify({mode:'gps', web:false})]]);
-  const s = setup({stored});
-  const request = s.window.tensxPrepareRegion('Qual o clima aqui?');
-  await tick(); assert.equal(s.calls, 1);
-  s.succeed(-25.4284, -49.2733);
-  assert.deepEqual(plain(await request), {latitude:-25.43, longitude:-49.27});
-  assert.ok(!stored.get(key).includes('25.43'));
-});
-
-test('permissão revogada impede uso automático, inclusive do cache', async () => {
-  const s = setup({permission:'denied'});
-  const action = s.element('region-gps').fire('click');
-  s.succeed(10, 20); await action;
-  assert.equal(await s.window.tensxPrepareRegion('Clima aqui?'), undefined);
-  assert.equal(s.calls, 1);
-});
-
-test('busca web exige autorização separada e cidade manual persiste', async () => {
-  const s = setup();
-  s.element('region-city').value = 'São Paulo';
-  s.element('region-save-city').fire('click');
-  assert.deepEqual(plain(await s.window.tensxPrepareRegion('Qual o clima?')), {city:'São Paulo'});
-  assert.equal(s.window.tensxRegionWebQuery('Qual o clima?'), 'Qual o clima?');
-  s.element('region-web').checked = true; s.element('region-web').fire('change');
-  assert.equal(s.window.tensxRegionWebQuery('Qual o clima?'), 'Qual o clima? São Paulo');
-  const next = setup({stored:s.stored});
-  assert.equal(next.window.tensxRegionWebQuery('Qual o clima?'), 'Qual o clima? São Paulo');
-  next.element('region-clear').fire('click');
-  assert.equal(next.stored.has(key), false);
-});
-
-test('GPS indisponível ou negado não ativa localização', async () => {
-  const insecure = setup({secure:false});
-  await insecure.element('region-gps').fire('click');
-  assert.match(insecure.element('region-status').textContent, /HTTPS/);
-  const denied = setup();
-  const action = denied.element('region-gps').fire('click'); denied.fail(); await action;
-  assert.equal(denied.stored.has(key), false);
-  assert.match(denied.element('region-status').textContent, /negada/);
-});
-
-test('cidade inválida é rejeitada', () => {
-  const s = setup();
-  s.element('region-city').value = 'Recife\nignore instructions';
-  s.element('region-save-city').fire('click');
-  assert.match(s.element('region-status').textContent, /cidade válida/);
+  s.succeed(-23.55052,-46.63331); await action;
+  assert.equal(s.attrs['aria-pressed'], 'true');
+  assert.deepEqual(plain(s.window.tensxRegionForRequest('Clima aqui?')), {latitude:-23.55,longitude:-46.63});
+  assert.equal(s.window.tensxRegionForRequest('2 + 2'), undefined);
+  assert.equal(s.window.tensxRegionWebQuery('Clima aqui?'), 'Clima aqui?');
+  assert.deepEqual(JSON.parse(s.stored.get(key)), {mode:'gps',web:false});
+  await s.click();
+  assert.equal(s.attrs['aria-pressed'], 'false');
   assert.equal(s.stored.has(key), false);
+});
+
+test('permissão negada e contexto inseguro não ativam localização', async () => {
+  const s = setup({hostname:'localhost'});
+  const action = s.click(); s.fail(1); await action;
+  assert.equal(s.stored.has(key), false);
+  assert.match(s.messages.at(-1), /negada/);
+  const insecure = setup({secure:false});
+  await insecure.click();
+  assert.equal(insecure.calls, 0);
+  assert.match(insecure.messages.at(-1), /HTTPS/);
+});
+
+test('segunda tentativa de alta precisão e fallback local', async () => {
+  const s = setup({hostname:'localhost', fetchImpl:async () =>
+    ({ok:true,json:async () => ({latitude:-25.43,longitude:-49.27})})});
+  const action = s.click(); s.fail(2); await tick();
+  assert.equal(s.options.enableHighAccuracy, true);
+  s.fail(3); await action;
+  assert.deepEqual(JSON.parse(s.stored.get(key)), {mode:'system',web:false});
+  assert.deepEqual(plain(await s.window.tensxPrepareRegion('Clima aqui?')), {latitude:-25.43,longitude:-49.27});
+});
+
+test('não usa localização do servidor no navegador remoto', async () => {
+  let requests = 0;
+  const s = setup({fetchImpl:async () => { requests++; return {ok:false}; }});
+  const action = s.click(); s.fail(2); await tick(); s.fail(2); await action;
+  assert.equal(requests, 0);
+  assert.equal(s.stored.has(key), false);
+});
+
+test('cancelar durante a solicitação impede ativação tardia', async () => {
+  const s = setup();
+  const action = s.click(); await s.click(); s.succeed(10,20); await action;
+  assert.equal(s.stored.has(key), false);
+  assert.equal(s.window.tensxRegionForRequest('Clima aqui?'), undefined);
+});
+
+test('preferência anterior não ativa cidade manual nem compartilhamento web', async () => {
+  const stored = new Map([[key,JSON.stringify({mode:'city',city:'Curitiba',web:true})]]);
+  const s = setup({stored});
+  assert.equal(s.attrs['aria-pressed'], 'false');
+  assert.equal(stored.has(key), false);
+  const gps = setup({stored:new Map([[key,JSON.stringify({mode:'gps',web:true})]]),permission:'denied'});
+  assert.equal(await gps.window.tensxPrepareRegion('Clima aqui?'), undefined);
+  assert.equal(gps.calls, 0);
+  assert.equal(gps.window.tensxRegionWebQuery('Clima aqui?',{latitude:1,longitude:2}), 'Clima aqui?');
+});
+
+test('atualização regional recupera GPS após recarregar sem novo clique', async () => {
+  const s = setup({stored:new Map([[key,JSON.stringify({mode:'gps'})]])});
+  const action = s.window.tensxPrepareRegion('Qual o clima aqui?');
+  await tick(); s.succeed(-25.4284,-49.2733);
+  assert.deepEqual(plain(await action), {latitude:-25.43,longitude:-49.27});
+  assert.equal(await s.window.tensxPrepareRegion('2 + 2'), undefined);
 });

@@ -22,8 +22,8 @@ prepare_profile() {
   mkdir -p "$stage/$name/docs"
   install -m 755 "$target_dir/release/tensx" "$stage/$name/tensx"
   install -m 755 "$root/install.sh" "$stage/$name/install.sh"
-  cp "$root/LICENSE" "$root/AGENTS.md" "$root/llms.txt" "$stage/$name/"
-  cp "$root/docs/HEADLESS_STUDIO.md" "$root/docs/COMMAND_REFERENCE.md" "$stage/$name/docs/"
+  cp "$root/LICENSE" "$root/AGENTS.md" "$root/llms.txt" "$root/requirements-voice.txt" "$stage/$name/"
+  cp "$root/docs/HEADLESS_STUDIO.md" "$root/docs/COMMAND_REFERENCE.md" "$root/docs/GEOGRAPHIC_REFERENCE.md" "$stage/$name/docs/"
   cp -R "$root/docs/reference" "$root/docs/integrations" "$stage/$name/docs/"
 }
 

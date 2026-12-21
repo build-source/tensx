@@ -248,4 +248,58 @@ Em **Controle Remoto Mobile**, escolha a duração da próxima sessão antes de 
 
 O link de pareamento continua sendo de uso único e válido por 10 minutos. Depois do primeiro pareamento, abra o endereço do Studio no mesmo navegador e domínio. Um link já utilizado também reabre uma sessão válida. Navegação privada, limpeza de cookies ou outro navegador exigem novo pareamento. Sessões sem prazo continuam revogáveis e dependem da retenção do cookie pelo navegador.
 
-O botão **Região** no compositor permite informar uma cidade ou autorizar a localização do dispositivo. A escolha é lembrada neste navegador. O GPS exige HTTPS ou localhost, é consultado automaticamente em perguntas regionais quando a permissão está concedida e é arredondado para duas casas decimais. As coordenadas ficam apenas na memória da aba por até 15 minutos. Se o navegador não permitir consultar a permissão, ele poderá solicitá-la novamente conforme suas próprias regras. A região é enviada ao TensX em perguntas reconhecidas como regionais. A opção separada de incluir a região nas pesquisas web autoriza seu envio ao provedor de busca. Sem essa opção, a busca automática do chat não acrescenta a região à consulta. A localização pode ser desativada a qualquer momento.
+Em **Ferramentas → Localização** no compositor, solicite a permissão de localização.
+Clique novamente para desativar. A escolha é lembrada neste navegador.
+O GPS exige HTTPS ou localhost. Em perguntas regionais, a localização é
+atualizada automaticamente quando autorizada e arredondada para duas casas
+decimais. As coordenadas ficam apenas na memória da aba por até 15 minutos.
+Elas são enviadas ao TensX em perguntas reconhecidas como regionais e não são
+acrescentadas a pesquisas na web.
+
+## Microfone e localização no celular
+
+Abra o endereço HTTPS do Studio diretamente no Chrome ou Safari e permita
+microfone e localização nas configurações do site. Verifique também se o
+microfone e a localização estão habilitados nas configurações do celular.
+Navegadores internos de outros aplicativos podem bloquear essas permissões.
+
+O botão de microfone inicia o ditado no próprio compositor. Toque novamente
+para parar. O texto pode ser editado antes de clicar em **Enviar**. O ditado
+do navegador pode usar o serviço de voz do fabricante. Se ele falhar ou não
+estiver disponível, o Studio grava o áudio e o envia ao servidor TensX para
+transcrição local. Essa alternativa requer um transcritor configurado.
+
+Para usar faster-whisper, instale as dependências em um ambiente Python e
+baixe um modelo antes de iniciar o servidor. Quando configurado, o Studio
+prioriza esse transcritor. O modelo `medium` oferece maior capacidade de
+reconhecimento e exige mais memória e tempo que `base`.
+
+```bash
+python3 -m venv .venv-voice
+.venv-voice/bin/pip install -r requirements-voice.txt
+.venv-voice/bin/python -c "from faster_whisper import WhisperModel; WhisperModel('medium', device='cpu', compute_type='int8', download_root='./voice-models')"
+```
+
+Defina `TENSX_FASTER_WHISPER_PYTHON` com o caminho absoluto do Python desse
+ambiente e `TENSX_FASTER_WHISPER_MODEL` com o caminho absoluto do diretório
+do modelo baixado que contém `model.bin` e `config.json`. O servidor usa
+o modelo local em CPU. Também é possível configurar `whisper-cli` ou
+`whisper` no PATH. Para whisper.cpp, use `TENSX_WHISPER_MODEL` para indicar
+o arquivo do modelo.
+
+No celular, abra **Ferramentas → Localização** e permita o acesso quando o
+navegador solicitar. Os avisos informam falhas de permissão ou disponibilidade.
+A localização pode ser desativada na mesma opção.
+
+No Ubuntu com GNOME, verifique também **Configurações > Privacidade >
+Localização**. Se o serviço estiver desativado no sistema, o navegador pode
+receber uma falha de posição mesmo quando a permissão do site está concedida.
+
+No Studio aberto em `localhost` ou `127.0.0.1` no Linux, se a localização
+do navegador falhar por indisponibilidade ou tempo limite, o Studio consulta
+o GeoClue do computador. Essa integração requer o serviço GeoClue e o
+Python do sistema com o módulo PyGObject (`gi`). O resultado pode vir de
+GPS ou de outro provedor configurado pelo sistema. A interface informa quando
+a localização do sistema está ativa. O acesso remoto nunca recebe a posição
+do computador por esse recurso. As coordenadas são arredondadas antes de
+serem usadas pelo Studio.

@@ -717,6 +717,10 @@ fn remote_response_headers(mut response: Response<Body>) -> Response<Body> {
     headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     headers.insert("referrer-policy", "no-referrer".parse().unwrap());
     headers.insert("x-content-type-options", "nosniff".parse().unwrap());
+    headers.insert(
+        "permissions-policy",
+        "microphone=(self), geolocation=(self)".parse().unwrap(),
+    );
     response
 }
 
@@ -909,6 +913,9 @@ async fn remote_auth_middleware(
             cookie_value("", false, 0).parse().unwrap(),
         );
         return remote_response_headers(response);
+    }
+    if path == "/api/studio/location/system" {
+        return remote_error(StatusCode::FORBIDDEN, "Localização do computador disponível apenas localmente.");
     }
     if path == "/api/studio/remote" || path.starts_with("/api/studio/remote/") {
         return remote_error(
@@ -1455,6 +1462,15 @@ mod tests {
         assert!(session_alive(0, u64::MAX));
         task.abort();
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn sensor_permissions_policy_is_same_origin_only() {
+        let response = remote_response_headers(Response::new(Body::empty()));
+        assert_eq!(
+            response.headers().get("permissions-policy").unwrap(),
+            "microphone=(self), geolocation=(self)"
+        );
     }
 
     #[test]

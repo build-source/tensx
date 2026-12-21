@@ -2537,19 +2537,36 @@ fn find_binary_in_path(name: &str) -> Option<PathBuf> {
 }
 
 #[allow(dead_code)]
+pub(crate) fn faster_whisper_configured() -> bool {
+    std::env::var_os("TENSX_FASTER_WHISPER_PYTHON")
+        .zip(std::env::var_os("TENSX_FASTER_WHISPER_MODEL"))
+        .is_some_and(|(python, model)| {
+            Path::new(&python).is_file()
+                && Path::new(&model).join("model.bin").is_file()
+                && Path::new(&model).join("config.json").is_file()
+        })
+}
+
+#[allow(dead_code)]
 fn try_transcribe_audio_offline(filename: &str, bytes: &[u8]) -> Option<String> {
     let ext = Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("wav")
         .to_ascii_lowercase();
+    let faster_whisper = faster_whisper_configured().then(|| {
+        (
+            std::env::var_os("TENSX_FASTER_WHISPER_PYTHON").unwrap(),
+            std::env::var_os("TENSX_FASTER_WHISPER_MODEL").unwrap(),
+        )
+    });
     let whisper_cli = find_binary_in_path("whisper-cli");
     let whisper_py = if whisper_cli.is_none() {
         find_binary_in_path("whisper")
     } else {
         None
     };
-    if whisper_cli.is_none() && whisper_py.is_none() {
+    if faster_whisper.is_none() && whisper_cli.is_none() && whisper_py.is_none() {
         return None;
     }
 
@@ -2567,7 +2584,21 @@ fn try_transcribe_audio_offline(filename: &str, bytes: &[u8]) -> Option<String> 
         return None;
     }
 
-    let transcript = if let Some(bin) = whisper_cli {
+    let transcript = if let Some((python, model)) = faster_whisper {
+        Command::new(python)
+            .arg("-c")
+            .arg(include_str!("faster_whisper_transcribe.py"))
+            .arg(&tmp_audio)
+            .arg(model)
+            .env("HF_HUB_OFFLINE", "1")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else if let Some(bin) = whisper_cli {
         let mut cmd = Command::new(bin);
         cmd.arg("-f").arg(&tmp_audio).arg("--no-timestamps");
         if let Ok(model_path) = std::env::var("TENSX_WHISPER_MODEL") {

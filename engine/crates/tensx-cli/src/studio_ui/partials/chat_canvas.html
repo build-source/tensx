@@ -152,6 +152,12 @@
               Qwen4-35B-A3B · 100% BF16 Sem Perdas · Motor Rust + CUDA local
             </p>
 
+            <details id="welcome-suggestions" class="welcome-suggestions" open>
+              <summary>
+                <span class="material-symbols-outlined" aria-hidden="true">lightbulb</span>
+                <span>Sugestões rápidas</span>
+                <span class="material-symbols-outlined suggestions-chevron" aria-hidden="true">expand_more</span>
+              </summary>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
               <button type="button" class="suggestion-card group text-left p-4 rounded-xl bg-surface-container hover:bg-surface-container-high border border-outline-variant/75 hover:border-primary/45 transition-all" data-action="agent" data-prompt="Inspecione a estrutura do projeto atual, liste os principais arquivos e sugira melhorias.">
                 <div class="flex items-center gap-2.5 mb-1.5">
@@ -193,6 +199,7 @@
                 <p class="text-[12.5px] text-on-surface-variant leading-relaxed">Analise diffs, crie diagramas Mermaid, widgets interativos ou mencione @arquivos</p>
               </button>
             </div>
+            </details>
           </div>
 
           <!-- Active Messages Feed (Stitch Screen 1) -->
@@ -272,57 +279,68 @@
 
             <!-- Auto-expanding Textarea -->
             <textarea id="prompt-input" rows="2" class="w-full bg-transparent border-0 focus:ring-0 resize-none text-[15px] sm:text-[14px] text-on-surface placeholder:text-outline p-1 leading-relaxed max-h-40 sm:max-h-48" placeholder="Envie uma mensagem, use /comandos ou @arquivos, cole uma imagem... (Enter envia)"></textarea>
+            <p id="voice-status" role="status" aria-live="polite" hidden class="px-1 text-[12px] text-on-surface-variant"></p>
 
-            <!-- Action Row -->
-            <div class="composer-action-row flex items-center justify-between pt-2 border-t border-outline-variant/40 gap-1.5 sm:gap-2">
-              <div class="composer-tools flex items-center gap-0.5 sm:gap-1 min-w-0">
-                <button type="button" id="attach-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-[12px] font-medium transition-colors shrink-0" title="Anexar imagem (PNG/JPEG/WebP)">
-                  <span class="material-symbols-outlined text-[17px]">attach_file</span>
-                  <span class="hidden sm:inline">Imagem</span>
+            <!-- Ações frequentes e recursos opcionais -->
+            <div class="composer-action-row">
+              <div class="composer-tools">
+                <button type="button" id="composer-tools-toggle" class="composer-tools-toggle"
+                  aria-expanded="false" aria-controls="composer-tools-panel" title="Anexos, comandos e recursos da conversa">
+                  <span class="material-symbols-outlined" aria-hidden="true">add</span>
+                  <span>Ferramentas</span>
                 </button>
-                <button type="button" id="btn-attach-doc" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-medium transition-colors shrink-0" title="Anexar PDF, documento ou áudio">
-                  <span class="material-symbols-outlined text-[17px]">upload_file</span>
-                  <span class="hidden sm:inline">Doc</span>
+                <button type="button" id="voice-btn" class="composer-voice-button"
+                  title="Ditar mensagem" aria-label="Ditar mensagem" aria-pressed="false" aria-describedby="voice-status">
+                  <span class="material-symbols-outlined" aria-hidden="true">mic</span>
                 </button>
-                <button type="button" id="composer-mention-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] font-mono transition-colors shrink-0" title="Anexar arquivo ou pasta do workspace (@)">
-                  <span>@</span>
-                </button>
-                <button type="button" id="composer-slash-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary font-mono text-[12px] transition-colors shrink-0" title="Comandos nativos (/compact, /browser, /swarm, /review, /learn...)">
-                  <span>/</span>
-                </button>
-                <button type="button" id="voice-btn" class="flex items-center gap-1 px-1.5 sm:px-2 py-1.5 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-primary text-[12px] transition-colors shrink-0" title="Ditado por voz (Microfone — ótimo no PC e Celular)">
-                  <span class="material-symbols-outlined text-[17px]">mic</span>
-                </button>
-                <span class="w-px h-4 bg-outline-variant/60 mx-0.5 sm:mx-1 shrink-0"></span>
-                <button type="button" id="composer-think-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Alternar raciocínio interno (<think>)">
-                  <span class="material-symbols-outlined text-[14px]">psychology</span>
-                  <span class="hidden xs:inline sm:inline">&lt;think&gt;</span>
-                </button>
-                <button type="button" id="composer-region-btn" class="flex items-center gap-1 px-2 py-1 rounded-full border border-outline-variant/60 text-on-surface-variant text-[11px] shrink-0" title="Configurar localização regional" aria-label="Configurar localização regional">
-                  <span class="material-symbols-outlined text-[14px]">location_on</span><span class="hidden sm:inline">Região</span>
-                </button>
-                <button type="button" id="composer-web-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Acesso à Internet no Chat (pesquisa web em tempo real + leitura de links)">
-                  <span class="material-symbols-outlined text-[14px]">language</span>
-                  <span class="hidden sm:inline">Web</span>
-                </button>
-                <button type="button" id="composer-skills-btn" class="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-surface-container-low hover:bg-surface-container-high border border-outline-variant/60 text-on-surface-variant font-mono text-[11px] sm:text-[11.5px] transition-all shrink-0" title="Ativar/desativar Skills nesta conversa (/skills)">
-                  <span class="material-symbols-outlined text-[14px]">auto_fix_high</span>
-                  <span class="hidden sm:inline">Skills</span>
-                  <span id="composer-skills-badge" class="hidden px-1 rounded bg-primary/25 text-primary text-[10px]">0</span>
-                </button>
-                <span id="speed-hint" class="hidden md:inline font-mono text-[11px] text-outline ml-2 truncate">16k · BF16</span>
               </div>
-
-              <div class="composer-submit-actions flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div class="composer-submit-actions">
                 <button type="button" id="stop-btn" class="hidden items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-error-container/80 hover:bg-error-container border border-error/40 text-on-error-container text-[12px] sm:text-[12.5px] font-semibold transition-colors">
-                  <span class="material-symbols-outlined text-[16px]">stop_circle</span>
-                  <span>Parar</span>
+                  <span class="material-symbols-outlined text-[16px]">stop_circle</span><span>Parar</span>
                 </button>
                 <button type="submit" id="send-btn" class="flex items-center gap-1 px-3 sm:px-4 py-1.5 rounded-lg bg-primary hover:bg-primary-container text-[#070709] text-[12.5px] sm:text-[13px] font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-[0_0_20px_rgba(254,200,3,0.18)]">
-                  <span>Enviar</span>
-                  <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
+                  <span>Enviar</span><span class="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_upward</span>
                 </button>
               </div>
+            </div>
+
+            <div id="composer-tools-panel" class="composer-tools-panel" role="region" aria-label="Ferramentas da conversa" hidden>
+              <div class="composer-tools-heading">Anexos e comandos</div>
+              <div class="composer-tools-grid">
+                <button type="button" id="attach-btn" title="Anexar imagem (PNG/JPEG/WebP)">
+                  <span class="material-symbols-outlined" aria-hidden="true">image</span><span>Imagem</span>
+                </button>
+                <button type="button" id="btn-attach-doc" title="Anexar PDF, documento ou áudio">
+                  <span class="material-symbols-outlined" aria-hidden="true">upload_file</span><span>Documento</span>
+                </button>
+                <button type="button" id="composer-mention-btn" title="Anexar arquivo ou pasta do workspace (@)">
+                  <span class="composer-command-icon" aria-hidden="true">@</span><span>Arquivo do projeto</span>
+                </button>
+                <button type="button" id="composer-slash-btn" title="Abrir comandos nativos (/)">
+                  <span class="composer-command-icon" aria-hidden="true">/</span><span>Comandos</span>
+                </button>
+              </div>
+              <div class="composer-tools-heading composer-tools-divider">Recursos da conversa</div>
+              <div class="composer-options-list">
+                <button type="button" id="composer-think-btn" title="Alternar raciocínio interno">
+                  <span class="material-symbols-outlined" aria-hidden="true">psychology</span><span>Raciocínio</span>
+                  <span class="composer-option-state" aria-hidden="true"></span>
+                </button>
+                <button type="button" id="composer-region-btn" title="Ativar localização" aria-label="Ativar localização" aria-pressed="false">
+                  <span class="material-symbols-outlined" aria-hidden="true">location_on</span><span>Localização</span>
+                  <span class="composer-option-state" aria-hidden="true"></span>
+                </button>
+                <button type="button" id="composer-web-btn" title="Acesso à Internet no Chat">
+                  <span class="material-symbols-outlined" aria-hidden="true">language</span><span>Pesquisa web</span>
+                  <span class="composer-option-state" aria-hidden="true"></span>
+                </button>
+                <button type="button" id="composer-skills-btn" title="Gerenciar Skills desta conversa (/skills)">
+                  <span class="material-symbols-outlined" aria-hidden="true">auto_fix_high</span><span>Skills</span>
+                  <span id="composer-skills-badge" class="hidden"></span>
+                  <span class="composer-option-link" aria-hidden="true">Gerenciar ›</span>
+                </button>
+              </div>
+              <div id="speed-hint" class="composer-speed-hint">16k · BF16</div>
             </div>
           </form>
         </div>

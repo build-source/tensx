@@ -1,93 +1,131 @@
 ;(() => {
+  const button = document.getElementById('composer-region-btn');
+  if (!button) return;
   const key = 'tensx_region_preferences_v2';
-  const byId = id => document.getElementById(id);
-  const dialog = byId('region-dialog');
-  if (!dialog) return;
-  const status = byId('region-status'), web = byId('region-web');
   const matches = text => (String(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).some(w =>
     ['aqui','perto','próximo','próxima','proximo','proxima','região','regiao','regional','locais',
       'localização','localizacao','bairro','cidade','clima','previsão','previsao','trânsito','transito','nearby','weather'].includes(w));
-  const validCity = city => typeof city === 'string' && city.length > 0 && city.length <= 100 && /^[\p{L} ,.'-]+$/u.test(city);
-  let preference = null, position = null, pending = null;
+  const local = () => ['localhost','127.0.0.1','[::1]','::1'].includes(window.location?.hostname);
+  window.tensxDirectLocationQuestion = text => {
+    const words = String(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (['que cidade estou','que cidade eu estou','em que cidade estou','em qual cidade estou'].includes(words.join(' '))) return true;
+    const allowed = new Set(['qual','e','a','o','minha','meu','regiao','cidade','estado','localizacao',
+      'local','atual','agora','informe','apenas','aproximado','aproximada','aproximados','aproximadas',
+      'referencia','usando','use','fornecida','disponivel','por','favor','de','da','do']);
+    return words.length <= 22 && words[0] === 'qual' &&
+      words.some(w => w === 'minha' || w === 'meu') &&
+      words.some(w => ['regiao','cidade','estado','localizacao'].includes(w)) &&
+      words.every(w => allowed.has(w));
+  };
+  let mode = null, position = null, pending = null, requesting = false, generation = 0;
   try {
     const saved = JSON.parse(localStorage.getItem(key) || 'null');
-    if (saved?.mode === 'gps' || (saved?.mode === 'city' && validCity(saved.city))) preference = saved;
+    if (saved?.mode === 'gps' || saved?.mode === 'system') mode = saved.mode;
+    else if (saved) localStorage.removeItem(key);
   } catch {}
+  const notify = text => { if (typeof showToast === 'function') showToast(text, 7000); };
   function render() {
-    web.checked = !!preference?.web;
-    byId('composer-region-btn').classList.toggle('text-primary', !!preference);
-    status.textContent = preference?.mode === 'city' ? 'Cidade: ' + preference.city :
-      preference?.mode === 'gps' ? 'GPS automático ativo neste navegador.' : 'Localização desativada.';
+    button.classList.toggle('text-primary', !!mode || requesting);
+    button.setAttribute('aria-pressed', String(!!mode));
+    const label = requesting ? 'Cancelar solicitação de localização' : mode ? 'Desativar localização' : 'Ativar localização';
+    button.title = label; button.setAttribute('aria-label', label);
   }
   function save(value) {
-    preference = value;
+    mode = value;
     if (!value) position = null;
-    try { if (value) localStorage.setItem(key, JSON.stringify(value)); else localStorage.removeItem(key); } catch {}
+    try {
+      if (value) localStorage.setItem(key, JSON.stringify({mode:value,web:false}));
+      else localStorage.removeItem(key);
+    } catch {}
     render();
+  }
+  function remember(coords) {
+    const {latitude, longitude} = coords || {};
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+        Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+    const round = n => Math.round(n * 100) / 100;
+    position = {latitude:round(latitude), longitude:round(longitude), at:Date.now()};
+    return {latitude:position.latitude, longitude:position.longitude};
   }
   function getPosition() {
     if (pending) return pending;
-    if (!navigator.geolocation || !window.isSecureContext) return Promise.resolve(null);
-    pending = new Promise(resolve => {
-      navigator.geolocation.getCurrentPosition(pos => {
-        const round = n => Math.round(n * 100) / 100;
-        position = {latitude:round(pos.coords.latitude), longitude:round(pos.coords.longitude), at:Date.now()};
-        resolve({latitude:position.latitude, longitude:position.longitude});
-      }, () => { position = null; resolve(null); },
-      {enableHighAccuracy:false, timeout:5000, maximumAge:0});
-    }).catch(() => { position = null; return null; }).finally(() => { pending = null; });
+    if (!navigator.geolocation || !window.isSecureContext) return Promise.resolve({error:0});
+    const attempt = options => new Promise(resolve => {
+      try {
+        navigator.geolocation.getCurrentPosition(pos => resolve({coords:pos.coords}),
+          error => resolve({error:error?.code || 0}), options);
+      } catch { resolve({error:0}); }
+    });
+    pending = (async () => {
+      let result = await attempt({enableHighAccuracy:false, timeout:12000, maximumAge:60000});
+      if (result.error === 2 || result.error === 3) {
+        result = await attempt({enableHighAccuracy:true, timeout:18000, maximumAge:60000});
+      }
+      if (result.coords) {
+        const coords = remember(result.coords);
+        return coords ? {coords} : {error:2};
+      }
+      return result;
+    })().finally(() => { pending = null; });
     return pending;
   }
+  async function getSystemPosition() {
+    if (!local()) return null;
+    try {
+      const response = await fetch('/api/studio/location/system', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'
+      });
+      return response.ok ? remember(await response.json()) : null;
+    } catch { return null; }
+  }
   window.tensxRegionForRequest = text => {
-    if (!preference || !matches(text)) return undefined;
-    if (preference.mode === 'city') return {city:preference.city};
-    if (position && Date.now() - position.at < 15 * 60 * 1000) {
-      return {latitude:position.latitude, longitude:position.longitude};
-    }
-    return undefined;
+    if (!mode || !matches(text) || !position || Date.now() - position.at >= 15 * 60 * 1000) return undefined;
+    return {latitude:position.latitude, longitude:position.longitude};
   };
-  // Respect the browser's permission state. Browsers without the permissions
-  // API may show their own prompt even after the user opted into automatic GPS.
   window.tensxPrepareRegion = async text => {
-    if (!preference || !matches(text)) return undefined;
-    if (preference.mode === 'city') return {city:preference.city};
-    if (!navigator.geolocation || !window.isSecureContext) return undefined;
-    if (navigator.permissions?.query) {
+    if (!mode || !matches(text)) return undefined;
+    if (mode === 'gps' && navigator.permissions?.query) {
       try {
         const permission = await navigator.permissions.query({name:'geolocation'});
         if (permission.state !== 'granted') { position = null; return undefined; }
-      } catch {
-        // Some browsers do not expose geolocation permission state.
-        // The browser still controls any permission prompt.
-      }
+      } catch {}
     }
     const cached = window.tensxRegionForRequest(text);
     if (cached) return cached;
-    const fresh = await getPosition();
-    return preference?.mode === 'gps' ? fresh || undefined : undefined;
+    const current = mode, version = generation;
+    const coords = current === 'system' ? await getSystemPosition() : (await getPosition()).coords;
+    return version === generation && mode === current ? coords || undefined : undefined;
   };
-  window.tensxRegionWebQuery = (text, region = window.tensxRegionForRequest(text)) => {
-    if (!preference?.web || !region) return text;
-    return text + ' ' + (region.city || (region.latitude + ', ' + region.longitude));
-  };
-  byId('composer-region-btn').addEventListener('click', () => { render(); dialog.showModal(); });
-  byId('region-close').addEventListener('click', () => dialog.close());
-  byId('region-clear').addEventListener('click', () => save(null));
-  web.addEventListener('change', () => { if (preference) save({...preference, web:web.checked}); else web.checked = false; });
-  byId('region-save-city').addEventListener('click', () => {
-    const city = byId('region-city').value.trim();
-    if (!validCity(city)) { status.textContent = 'Informe uma cidade válida.'; return; }
-    position = null;
-    save({mode:'city', city, web:false});
-  });
-  byId('region-gps').addEventListener('click', async () => {
-    if (!navigator.geolocation || !window.isSecureContext) {
-      status.textContent = 'GPS requer HTTPS ou localhost. Informe a cidade manualmente.'; return;
+  // Location is never appended to third-party web searches.
+  window.tensxRegionWebQuery = text => text;
+  button.addEventListener('click', async () => {
+    const version = ++generation;
+    if (requesting || mode) {
+      requesting = false; save(null); notify('Localização desativada.'); return;
     }
-    status.textContent = 'Aguardando permissão de localização...';
-    const coords = await getPosition();
-    if (!coords) { status.textContent = 'Localização indisponível ou permissão negada. Informe a cidade manualmente.'; return; }
-    save({mode:'gps', web:preference?.web || false});
+    if (!window.isSecureContext || !navigator.geolocation) {
+      notify('Localização exige HTTPS ou localhost e suporte do navegador.'); return;
+    }
+    requesting = true; render();
+    notify('Solicitando localização. Permita o acesso no navegador.');
+    try {
+      const result = await getPosition();
+      if (version !== generation) return;
+      if (result.coords) {
+        save('gps'); notify('Localização ativada.'); return;
+      }
+      if ((result.error === 2 || result.error === 3) && local()) {
+        const coords = await getSystemPosition();
+        if (version !== generation) return;
+        if (coords) { save('system'); notify('Localização do sistema ativada.'); return; }
+      }
+      notify(result.error === 1
+        ? 'Permissão negada. Permita a localização nas configurações deste site.'
+        : 'Localização indisponível. Verifique as configurações de localização do dispositivo.');
+    } finally {
+      if (version === generation) { requesting = false; render(); }
+    }
   });
   render();
 })();

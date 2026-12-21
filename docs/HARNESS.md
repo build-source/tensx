@@ -16,6 +16,10 @@ O relógio é consultado a cada pedido. O contexto inclui data, dia da semana, h
 
 O Studio informa o deslocamento de fuso do navegador. Sem essa informação, o servidor usa seu fuso local. Clientes podem desativar o relógio com `"tensx_context":{"clock":false}` ou informar `"tensx_context":{"timezone_offset_minutes":-180}`. O valor aceito vai de -840 a 840 minutos a leste de UTC. O relógio do servidor precisa estar sincronizado.
 
+## Localização regional
+
+Quando o usuário autoriza a localização, perguntas regionais recebem uma referência geográfica próxima calculada localmente. A referência é aproximada e não confirma limites municipais. Consulte [Referência geográfica local](GEOGRAPHIC_REFERENCE.md) para a origem dos dados e as limitações.
+
 ## Seleção de modelo
 
 Com `model: "auto"`, o servidor considera a tarefa, o histórico e os recursos necessários. O raciocínio automático em tarefas complexas é opcional. Para habilitá-lo, adicione `"quality_thinking": true` ao `auto-routing.json` na pasta de modelos. Por padrão, essa opção fica desativada. `think: true` e `think: false` são escolhas explícitas na API Ollama. Na API OpenAI, use `enable_thinking` ou `reasoning_effort`. Um checkpoint com raciocínio obrigatório continua usando seu template oficial.
