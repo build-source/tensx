@@ -42,16 +42,14 @@ fn integration_steps(family: &str) -> &'static [&'static str] {
             "Implementar visão Pixtral e protocolo de ferramentas antes de anunciá-los",
         ],
         "kimi_k25" | "kimi_k2" => &[
-            "Validar atenção MLA e roteamento MoE do text_config",
-            "Implementar leitura do formato de especialistas indicado nos pesos",
-            "Implementar visão e protocolo de chat Kimi",
-            "Comparar tokens e memória com a implementação de referência",
+            "Executor nativo experimental implementado (MLA absorvida, MoE INT4, visão MoonVision3d e chat/ferramentas)",
+            "Executar paridade token a token e benchmarks no checkpoint real multi-shard (64 shards) com scripts/compare_kimi.py",
+            "Promover para experimental: false após validação no checkpoint oficial completo",
         ],
         "deepseek_v41" | "deepseek_v41_text" => &[
-            "Implementar atenção e compressão de cache específicas do V4.1",
-            "Validar formatos FP8/FP4 e escalas presentes no checkpoint",
-            "Implementar conexões e roteamento MoE específicos",
-            "Validar protocolo de chat, visão e paridade com a referência",
+            "Executor nativo experimental implementado (FP8/FP4 UE8M0, Hyper-Connections, KV comprimido, Indexer, Engram, visão ViT e DSML)",
+            "Executar paridade token a token e benchmarks no checkpoint real multi-shard (48 shards) com scripts/compare_deepseek.py",
+            "Promover para experimental: false após validação no checkpoint oficial completo",
         ],
         _ => &["Verificar layout, tipos, tokenizer e paridade antes de registrar suporte"],
     }
@@ -198,7 +196,8 @@ pub fn inspect(source: &Path, headers: bool) -> Result<Value> {
         "packed_weight_count": packed,
         "scale_count": scales,
         "components": component_counts(family, &names),
-        "tokenizer_present": source.join("tokenizer.json").is_file(),
+        "tokenizer_present": source.join("tokenizer.json").is_file()
+            || source.join("tiktoken.model").is_file(),
         "validation": "Inventário de metadados; não valida a inferência nem os valores dos pesos",
         "integration_steps": integration_steps(family),
     }))
@@ -229,7 +228,8 @@ mod tests {
         assert!(integration_steps("deepseek_v41")
             .iter()
             .any(|s| s.contains("FP8")));
-        assert!(tensx_architectures::find("kimi_k25").is_none());
-        assert!(tensx_architectures::find("deepseek_v41").is_none());
+        assert!(tensx_architectures::find("kimi_k25").is_some());
+        assert!(tensx_architectures::find("deepseek_v41").is_some());
+        assert!(tensx_architectures::find("future_arch").is_none());
     }
 }

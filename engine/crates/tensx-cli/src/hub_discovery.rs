@@ -169,16 +169,15 @@ pub async fn search_models(query: &str) -> Result<Vec<HubSearchResult>> {
         .filter(|item| validate_repo_id(&item.id).is_ok())
         .map(|item| {
             let model_type = model_type(item.config.as_ref());
+            let arch = model_type
+                .as_deref()
+                .and_then(tensx_architectures::find);
             let quantized = item
                 .config
                 .as_ref()
                 .and_then(|v| v.get("quantization_config"))
                 .is_some_and(|v| !v.is_null());
-            let supported = !quantized
-                && model_type
-                    .as_deref()
-                    .and_then(tensx_architectures::find)
-                    .is_some();
+            let supported = arch.is_some_and(|a| !quantized || a.accepts_native_quantization());
             HubSearchResult {
                 repo_id: item.id,
                 model_type,
@@ -320,6 +319,7 @@ fn is_checkpoint_file(name: &str) -> bool {
                 | "model.safetensors.index.json"
                 | "tokenizer.json"
                 | "tokenizer_config.json"
+                | "tiktoken.model"
                 | "special_tokens_map.json"
                 | "generation_config.json"
                 | "added_tokens.json"
@@ -361,7 +361,7 @@ fn build_inspection(
     let has_tokenizer = info.siblings.iter().any(|f| {
         matches!(
             f.rfilename.as_str(),
-            "tokenizer.json" | "tokenizer-compat/tokenizer.json"
+            "tokenizer.json" | "tokenizer-compat/tokenizer.json" | "tiktoken.model"
         )
     });
     // O índice escolhe os shards. Alguns repositórios incluem uma cópia consolidada.
@@ -414,15 +414,15 @@ fn build_inspection(
     let estimated_disk_bytes = size_bytes
         .and_then(|n| n.checked_mul(3))
         .and_then(|n| n.checked_add(1024 * 1024 * 1024));
+    let arch = model_type
+        .as_deref()
+        .and_then(tensx_architectures::find);
+    let allows_native_quant = arch.is_some_and(|a| a.accepts_native_quantization());
     let reason = if model_type.is_none() {
         Some("config.json sem model_type reconhecível.".to_string())
-    } else if model_type
-        .as_deref()
-        .and_then(tensx_architectures::find)
-        .is_none()
-    {
+    } else if arch.is_none() {
         Some("Arquitetura sem executor TensX registrado.".to_string())
-    } else if quantized {
+    } else if quantized && !allows_native_quant {
         Some(
             "Checkpoint com quantização detectada. O fluxo BF16 não aceita esta variante."
                 .to_string(),
@@ -430,8 +430,8 @@ fn build_inspection(
     } else if !has_weights {
         Some("Nenhum checkpoint safetensors encontrado.".to_string())
     } else if !has_tokenizer {
-        Some("tokenizer.json não encontrado na raiz ou em tokenizer-compat.".to_string())
-    } else if !dtypes.iter().any(|d| d.eq_ignore_ascii_case("BF16")) {
+        Some("tokenizer.json ou tiktoken.model não encontrado.".to_string())
+    } else if !allows_native_quant && !dtypes.iter().any(|d| d.eq_ignore_ascii_case("BF16")) {
         Some("Não foi possível confirmar pesos BF16 nos metadados do checkpoint.".to_string())
     } else {
         None

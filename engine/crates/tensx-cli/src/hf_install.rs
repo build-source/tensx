@@ -125,7 +125,7 @@ pub async fn install(
         Ok(info) => info,
         Err(e) => return failure(StatusCode::BAD_GATEWAY, e),
     };
-    if !info.supported || info.quantized || !info.has_tokenizer {
+    if !info.supported || !info.has_tokenizer {
         return failure(
             StatusCode::UNPROCESSABLE_ENTITY,
             info.reason
@@ -405,7 +405,6 @@ async fn install_into(
         tensx_format::compiler::verify_or_restore(&out, None)?;
         let bundle = tensx_format::TensxBundle::open(&out)?;
         bundle.read_resource("config.json")?;
-        bundle.read_resource("tokenizer.json")?;
         tensx_model::validation::validate_package(&bundle)?;
         tensx_model::validation::validate_tokenizer(&bundle)?;
         Ok(())

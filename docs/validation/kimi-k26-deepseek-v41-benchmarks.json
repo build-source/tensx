@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-21",
+  "gpu": "NVIDIA GeForce RTX 4070 (12282 MiB)",
+  "build_profile": "release",
+  "methodology": "Single-layer synthetic CUDA micro-benchmarks executed at official model hidden/attention/MoE dimensions with small vocab_size=256 and subset of routed experts (16) to fit available VRAM without downloading the 595 GB / 510 GB checkpoints.",
+  "note": "Extrapolated tokens/s assume all routed experts hit GPU cache and exclude full-model embedding/lm_head, Engram table lookups (DeepSeek), multi-shard disk/PCIe streaming, and thermal throttling. Real multi-shard benchmarks are required before removing experimental: true.",
+  "results": {
+    "kimi_k25": {
+      "model": "kimi_k25",
+      "hidden_size": 7168,
+      "n_heads": 64,
+      "moe_intermediate_size": 2048,
+      "prefill_tokens": 32,
+      "prefill_ms": 172.05757,
+      "decode_tokens": 16,
+      "decode_ms": 51.107504,
+      "single_layer_decode_ms": 3.194219,
+      "extrapolated_61_layer_decode_tok_s": 5.13222250038298,
+      "expert_cache_hits": 376,
+      "expert_cache_misses": 8
+    },
+    "deepseek_v41": {
+      "model": "deepseek_v41_real_dim_1layer",
+      "hidden_size": 5120,
+      "n_heads": 64,
+      "head_dim": 512,
+      "moe_intermediate_size": 2304,
+      "hc_mult": 4,
+      "prefill_tokens": 32,
+      "prefill_ms": 102.707562,
+      "decode_tokens": 16,
+      "decode_ms": 50.016698,
+      "single_layer_decode_ms": 3.126043625,
+      "extrapolated_40_layer_decode_tok_s": 7.997329211936382,
+      "expert_cache_hits": 288,
+      "expert_cache_misses": 0
+    }
+  }
+}

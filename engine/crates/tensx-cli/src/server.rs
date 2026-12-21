@@ -77,7 +77,7 @@ const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-st
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
 const STUDIO_ICON_512_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-512.png");
 
-const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.12-chat-scroll';
+const PWA_SW_JS: &str = r#"const CACHE_NAME = 'tensx-studio-v3.0.13-kimi-deepseek';
 const STATIC_ASSETS = ['/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
@@ -196,7 +196,10 @@ pub fn discover_models_in_dir(dir: &Path) -> Result<Vec<DiscoveredModel>> {
         let Ok(bundle) = tensx_format::TensxBundle::open(&path) else {
             continue;
         };
-        if bundle.read_resource("config.json").is_err() || bundle.read_resource("tokenizer.json").is_err() {
+        if bundle.read_resource("config.json").is_err()
+            || (bundle.read_resource("tokenizer.json").is_err()
+                && bundle.read_resource("tiktoken.model").is_err())
+        {
             continue;
         }
         let name = path
@@ -980,6 +983,45 @@ pub(crate) fn format_chat_prompt(
 ) -> (String, bool) {
     if matches!(
         tensx_architectures::find(family).map(|a| a.chat_format),
+        Some(tensx_architectures::ChatFormat::KimiK25)
+    ) {
+        let texts: Vec<String> = messages.iter().map(|m| m.content_text()).collect();
+        let kimi_msgs: Vec<crate::kimi_tools::KimiMessage<'_>> = messages
+            .iter()
+            .zip(texts.iter())
+            .map(|(m, text)| crate::kimi_tools::KimiMessage {
+                role: m.role.as_str(),
+                name: m.name.as_deref(),
+                content: text.as_str(),
+                reasoning: m.reasoning_content.as_deref().or(m.reasoning.as_deref()),
+                tool_call_id: m.tool_call_id.as_deref(),
+                tool_calls: m.tool_calls.as_deref().unwrap_or(&[]),
+                image_count: m.image_sources().len(),
+            })
+            .collect();
+        return crate::kimi_tools::format_chat_prompt(&kimi_msgs, tools, enable_thinking, json_mode);
+    }
+    if matches!(
+        tensx_architectures::find(family).map(|a| a.chat_format),
+        Some(tensx_architectures::ChatFormat::DeepseekV41)
+    ) {
+        let texts: Vec<String> = messages.iter().map(|m| m.content_text()).collect();
+        let ds_msgs: Vec<crate::deepseek_tools::DeepseekMessage<'_>> = messages
+            .iter()
+            .zip(texts.iter())
+            .map(|(m, text)| crate::deepseek_tools::DeepseekMessage {
+                role: m.role.as_str(),
+                content: text.as_str(),
+                reasoning: m.reasoning_content.as_deref().or(m.reasoning.as_deref()),
+                tool_call_id: m.tool_call_id.as_deref(),
+                tool_calls: m.tool_calls.as_deref().unwrap_or(&[]),
+                image_count: m.image_sources().len(),
+            })
+            .collect();
+        return crate::deepseek_tools::format_chat_prompt(&ds_msgs, tools, enable_thinking, json_mode);
+    }
+    if matches!(
+        tensx_architectures::find(family).map(|a| a.chat_format),
         Some(tensx_architectures::ChatFormat::Mistral3)
     ) {
         let mut prompt = String::from("<s>");
@@ -1056,7 +1098,11 @@ pub(crate) fn format_chat_prompt(
     let is_qwen4 = match tensx_architectures::find(family).map(|a| a.chat_format) {
         Some(tensx_architectures::ChatFormat::Qwen4) => true,
         Some(tensx_architectures::ChatFormat::Qwen3) => false,
-        Some(tensx_architectures::ChatFormat::Mistral3) => unreachable!(),
+        Some(
+            tensx_architectures::ChatFormat::Mistral3
+            | tensx_architectures::ChatFormat::KimiK25
+            | tensx_architectures::ChatFormat::DeepseekV41,
+        ) => unreachable!(),
         None => unreachable!("Executor sem formato de chat registrado: {family}"),
     };
 
@@ -1305,6 +1351,9 @@ fn strip_stop_tags(s: &str) -> String {
     s.replace("<|im_end|>", "")
         .replace("<|endoftext|>", "")
         .replace("<|im_start|>", "")
+        .replace("<｜end▁of▁sentence｜>", "")
+        .replace("[EOS]", "")
+        .replace("[EOT]", "")
 }
 
 fn split_thinking(raw: &str, started_inside_think: bool) -> (String, String) {
@@ -1479,25 +1528,48 @@ fn parse_qwen_tool_calls(raw: &str, tools: Option<&[Value]>) -> (String, Vec<Val
 fn parse_tool_calls_for_family(
     family: &str, raw: &str, tools: Option<&[Value]>,
 ) -> (String, Vec<Value>, Vec<Value>) {
-    if family != "mistral3" {
-        return parse_qwen_tool_calls(raw, tools);
+    let wrap = |text: &str, calls: Vec<(String, Value)>| {
+        let mut openai = Vec::new();
+        let mut ollama = Vec::new();
+        for (name, args) in calls {
+            openai.push(json!({"id": next_tool_call_id(), "type": "function",
+                "function": {"name": name, "arguments": args.to_string()}}));
+            ollama.push(json!({"function": {"name": name, "arguments": args}}));
+        }
+        (text.to_string(), openai, ollama)
+    };
+    match tensx_architectures::find(family).map(|a| a.chat_format) {
+        Some(tensx_architectures::ChatFormat::Mistral3) => {
+            let (text, calls) = crate::mistral_tools::parse(raw, tools);
+            wrap(text, calls)
+        }
+        Some(tensx_architectures::ChatFormat::KimiK25) => {
+            let (text, calls) = crate::kimi_tools::parse(raw, tools);
+            wrap(text, calls)
+        }
+        Some(tensx_architectures::ChatFormat::DeepseekV41) => {
+            let (text, calls) = crate::deepseek_tools::parse(raw, tools);
+            wrap(text, calls)
+        }
+        _ => parse_qwen_tool_calls(raw, tools),
     }
-    let (text, calls) = crate::mistral_tools::parse(raw, tools);
-    let mut openai = Vec::new();
-    let mut ollama = Vec::new();
-    for (name, args) in calls {
-        openai.push(json!({"id": next_tool_call_id(), "type": "function",
-            "function": {"name": name, "arguments": args.to_string()}}));
-        ollama.push(json!({"function": {"name": name, "arguments": args}}));
-    }
-    (text.to_string(), openai, ollama)
 }
 
 fn streamable_for_family<'a>(family: &str, text: &'a str, tools: bool, final_chunk: bool) -> &'a str {
-    if family == "mistral3" && tools {
-        crate::mistral_tools::streamable(text, final_chunk)
-    } else {
-        streamable_content_before_tool_call(text, tools, final_chunk)
+    if !tools {
+        return text;
+    }
+    match tensx_architectures::find(family).map(|a| a.chat_format) {
+        Some(tensx_architectures::ChatFormat::Mistral3) => {
+            crate::mistral_tools::streamable(text, final_chunk)
+        }
+        Some(tensx_architectures::ChatFormat::KimiK25) => {
+            crate::kimi_tools::streamable(text, final_chunk)
+        }
+        Some(tensx_architectures::ChatFormat::DeepseekV41) => {
+            crate::deepseek_tools::streamable(text, final_chunk)
+        }
+        _ => streamable_content_before_tool_call(text, tools, final_chunk),
     }
 }
 
@@ -1605,9 +1677,16 @@ fn encode_prompt_and_images(
                     .map_err(|e| anyhow!("{}", e))?;
                 ids.extend_from_slice(enc.get_ids());
             }
-            ids.push(VISION_START_TOKEN_ID);
-            ids.extend(std::iter::repeat(IMAGE_PAD_TOKEN_ID).take(count));
-            ids.push(VISION_END_TOKEN_ID);
+            let (start_id, pad_id, end_id) = model
+                .vision_token_layout()
+                .unwrap_or((Some(VISION_START_TOKEN_ID), IMAGE_PAD_TOKEN_ID, Some(VISION_END_TOKEN_ID)));
+            if let Some(sid) = start_id {
+                ids.push(sid);
+            }
+            ids.extend(std::iter::repeat(pad_id).take(count));
+            if let Some(eid) = end_id {
+                ids.push(eid);
+            }
             rest = &rest[pos + marker.len()..];
         }
     }

@@ -16,7 +16,7 @@ Compatível nativamente com as APIs do **Ollama**, **OpenAI**, **MCP / IDEs** (`
 
 Consulte também o [contexto e roteamento de chat](docs/HARNESS.md), com exemplos de CLI e avaliação.
 
-A versão 3.0.12 permite rolar livremente durante a geração e voltar ao final pela seta. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_12.md). A versão 3.0.11 melhora a captura de voz em celulares. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_11.md). A versão 3.0.10 aprimora a entrada por voz e a localização no Studio. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_10.md). A versão 3.0.9 adiciona duração configurável de sessões móveis e localização regional automática com permissão. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_9.md). A versão 3.0.8 aprimora a seleção automática de Skills, ferramentas e modelos, com roteamento semântico opcional e limites de espera. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_8.md). Os números históricos abaixo foram obtidos em versões anteriores. A validação do motor TensX 3.0.0 está em [relatório Qwen4](reports/release_candidate/tensx3-qwen4-rc.json). A versão 3.0.1 corrige o envio de mensagens no Studio. A versão 3.0.2 ajusta os prompts do Ministral. A versão 3.0.3 alinha o sistema padrão ao checkpoint e adiciona cálculo e verificação de arquivos ao agente. A versão 3.0.7 corrige o reinício após atualização, a seleção de ferramentas em contexto reduzido e a descoberta automática de modelos em volumes configurados. A versão 3.0.6 corrige a consulta de releases quando a API pública do GitHub atinge o limite e exige SHA-256 na atualização. A versão 3.0.5 melhora a validação de ferramentas, o tratamento de respostas truncadas e a integração com MCP. A versão 3.0.4 inicia o streaming durante a preparação do modelo e apresenta erros de conexão de forma legível.
+A versão 3.0.13 adiciona os executores nativos experimentais em Rust + CUDA para Kimi K2.6 (`kimi_k25`) e DeepSeek V4.1 Flash (`deepseek_v41`), com leitura nativa dos formatos INT4 e FP8/FP4 UE8M0 sem re-quantização. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_13.md). A versão 3.0.12 permite rolar livremente durante a geração e voltar ao final pela seta. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_12.md). A versão 3.0.11 melhora a captura de voz em celulares. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_11.md). A versão 3.0.10 aprimora a entrada por voz e a localização no Studio. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_10.md). A versão 3.0.9 adiciona duração configurável de sessões móveis e localização regional automática com permissão. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_9.md). A versão 3.0.8 aprimora a seleção automática de Skills, ferramentas e modelos, com roteamento semântico opcional e limites de espera. Consulte as [notas da versão](docs/RELEASE_NOTES_3_0_8.md). Os números históricos abaixo foram obtidos em versões anteriores. A validação do motor TensX 3.0.0 está em [relatório Qwen4](reports/release_candidate/tensx3-qwen4-rc.json). A versão 3.0.1 corrige o envio de mensagens no Studio. A versão 3.0.2 ajusta os prompts do Ministral. A versão 3.0.3 alinha o sistema padrão ao checkpoint e adiciona cálculo e verificação de arquivos ao agente. A versão 3.0.7 corrige o reinício após atualização, a seleção de ferramentas em contexto reduzido e a descoberta automática de modelos em volumes configurados. A versão 3.0.6 corrige a consulta de releases quando a API pública do GitHub atinge o limite e exige SHA-256 na atualização. A versão 3.0.5 melhora a validação de ferramentas, o tratamento de respostas truncadas e a integração com MCP. A versão 3.0.4 inicia o streaming durante a preparação do modelo e apresenta erros de conexão de forma legível.
 
 **Zero quantização lossy · até 3,1× mais rápido que PyTorch BF16 · até 43% menor em disco e VRAM · restauração SHA-256 byte a byte dos checkpoints originais:**
 
@@ -119,7 +119,7 @@ O executável Studio inclui o motor Rust/CUDA, a interface web e o banco SQLite 
 Após a publicação da versão 3.0.4, o instalador baixa o pacote da release e confere seu SHA-256.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.12/scripts/install-release.sh | sh
+curl -fsSL https://raw.githubusercontent.com/build-source/tensx/v3.0.13/scripts/install-release.sh | sh
 tensx --version
 ```
 
@@ -213,7 +213,7 @@ Para configurar o serviço por usuário, consulte [Headless e Studio](docs/HEADL
 Requisitos: Rust (`cargo`), driver NVIDIA CUDA e bibliotecas `libnvrtc.so.12` / `libcublas.so.12` (detectadas automaticamente em `.venv-cuda` ou no sistema).
 
 ```bash
-git clone --branch v3.0.12 https://github.com/build-source/tensx.git
+git clone --branch v3.0.13 https://github.com/build-source/tensx.git
 cd tensx
 cd engine && cargo build --release && cd ..
 

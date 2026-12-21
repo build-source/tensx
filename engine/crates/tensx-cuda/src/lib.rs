@@ -33,7 +33,16 @@ const CUDA_R_16BF: c_int = 14;
 const CUBLAS_COMPUTE_32F: c_int = 68;
 const CUBLAS_GEMM_DEFAULT_TENSOR_OP: c_int = 99;
 
-const KERNEL_SRC: &str = include_str!("../cuda/tensx_kernels.cu");
+pub mod deepseek;
+pub mod kimi;
+
+const KERNEL_SRC: &str = concat!(
+    include_str!("../cuda/tensx_kernels.cu"),
+    "\n",
+    include_str!("../cuda/kimi_kernels.cu"),
+    "\n",
+    include_str!("../cuda/deepseek_kernels.cu"),
+);
 
 fn check_cu(res: CuResult, op: &str) -> Result<()> {
     if res == 0 {
@@ -75,7 +84,7 @@ fn find_nvidia_lib(filenames: &[&str], env_var: &str, subdir: &str) -> Vec<PathB
     }
     // Procura automaticamente no .venv-cuda do repositório (Linux)
     #[cfg(not(windows))]
-    for base in [Path::new("."), Path::new(".."), Path::new("../..")] {
+    for base in [Path::new("."), Path::new(".."), Path::new("../.."), Path::new("../../..")] {
         let venv_lib = base.join(".venv-cuda/lib");
         if let Ok(entries) = std::fs::read_dir(&venv_lib) {
             for ent in entries.flatten() {
@@ -540,6 +549,18 @@ impl CudaEngine {
                 upload_staging: Mutex::new(UploadStaging::default()),
             }))
         }
+    }
+
+    pub fn get_function(&self, name: &str) -> Result<CuFunction> {
+        let cname = CString::new(name)?;
+        let mut f: CuFunction = ptr::null_mut();
+        unsafe {
+            check_cu(
+                (self.api.cu_module_get_function)(&mut f, self.module, cname.as_ptr()),
+                &format!("cuModuleGetFunction({})", name),
+            )?;
+        }
+        Ok(f)
     }
 
     pub fn mem_info(&self) -> Result<(usize, usize)> {

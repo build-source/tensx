@@ -275,6 +275,8 @@ pub fn validate_config(config: &serde_json::Value) -> Result<()> {
         Executor::Qwen4Moe => validate_qwen4_config(
             &serde_json::from_value(config.clone()).context("Configuração Qwen4 inválida")?,
         ),
+        Executor::KimiK25 => crate::kimi::validate_config(&serde_json::to_vec(config)?),
+        Executor::DeepseekV41 => crate::deepseek::validate_config(&serde_json::to_vec(config)?),
     }
 }
 
@@ -295,14 +297,14 @@ pub fn validate_package(bundle: &TensxBundle) -> Result<()> {
             bundle,
             serde_json::from_slice(&bytes).context("Configuração Qwen4 inválida")?,
         ),
+        Executor::KimiK25 => crate::kimi::validate_package(bundle),
+        Executor::DeepseekV41 => crate::deepseek::validate_package(bundle),
     }
 }
 
 /// Verifica o formato do tokenizer sem inicializar o executor.
 pub fn validate_tokenizer(bundle: &TensxBundle) -> Result<()> {
-    let bytes = bundle.read_resource("tokenizer.json")?;
-    tokenizers::Tokenizer::from_bytes(bytes)
-        .map_err(|e| anyhow::anyhow!("Tokenizer inválido: {e}"))?;
+    crate::bundle_tokenizer::load_bundle_tokenizer(bundle)?;
     Ok(())
 }
 

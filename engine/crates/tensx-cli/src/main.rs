@@ -27,6 +27,8 @@ mod hf_install;
 mod supported_compile;
 #[cfg(test)]
 mod hf_test_fixture;
+mod deepseek_tools;
+mod kimi_tools;
 mod mcp_client;
 mod mistral_tools;
 mod model_plan;
@@ -754,6 +756,100 @@ async fn main() -> Result<()> {
                 }
                 return Ok(());
             }
+            if matches!(
+                architecture.executor,
+                tensx_architectures::Executor::KimiK25 | tensx_architectures::Executor::DeepseekV41
+            ) {
+                let model = tensx_model::AnyTensxModel::load(
+                    &bundle,
+                    max_seq,
+                    verify,
+                    !no_graph,
+                    expert_cache,
+                    prewarm,
+                )?;
+                let mut prompt_ids: Vec<u32> = Vec::new();
+                let mut vis_embeds: Vec<Vec<u16>> = Vec::new();
+                let mut img_grids: Vec<(usize, usize)> = Vec::new();
+                if let Some(img_path) = &image {
+                    let raw = std::fs::read(img_path)?;
+                    let (embeds, gh, gw) = model.encode_image_bytes_with_grid(&raw)?;
+                    if let Some((start_id, pad_id, end_id)) = model.vision_token_layout() {
+                        if let Some(sid) = start_id {
+                            prompt_ids.push(sid);
+                        }
+                        prompt_ids.extend(std::iter::repeat(pad_id).take(embeds.len()));
+                        if let Some(eid) = end_id {
+                            prompt_ids.push(eid);
+                        }
+                    }
+                    let enc = model
+                        .tokenizer()
+                        .encode(prompt.as_str(), false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(enc.get_ids());
+                    vis_embeds = embeds;
+                    img_grids.push((gh, gw));
+                } else {
+                    let enc = model
+                        .tokenizer()
+                        .encode(prompt.as_str(), false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(enc.get_ids());
+                }
+                let mut acc: Vec<u32> = Vec::new();
+                let mut printed = 0usize;
+                let ve = if vis_embeds.is_empty() { None } else { Some(vis_embeds.as_slice()) };
+                let res = model.generate_controlled_with_progress(
+                    &prompt_ids,
+                    ve,
+                    &img_grids,
+                    tokens,
+                    !no_stop_eos,
+                    spec_k,
+                    &sampling,
+                    None,
+                    None,
+                    |tid| {
+                        acc.push(tid);
+                        if let Ok(s) = model.tokenizer().decode(&acc, true) {
+                            let mut end = s.find('\u{FFFD}').unwrap_or(s.len());
+                            while end > 0 && !s.is_char_boundary(end) {
+                                end -= 1;
+                            }
+                            if end > printed && s.is_char_boundary(printed) {
+                                print!("{}", &s[printed..end]);
+                                let _ = io::stdout().flush();
+                                printed = end;
+                            }
+                        }
+                        true
+                    },
+                )?;
+                println!();
+                let dec_toks = res.generated_ids.len().saturating_sub(1);
+                let tps = if res.decode_seconds > 0.0 {
+                    dec_toks as f64 / res.decode_seconds
+                } else {
+                    0.0
+                };
+                let metrics = model.metrics_snapshot();
+                eprintln!(
+                    "[tensx-{}] GPU: {} | prompt={} tok | gerados={} tok | TTFT={:.2} ms | decode={:.2} tok/s | MoE cache={}/{}",
+                    model.family(),
+                    model.gpu_name(),
+                    prompt_ids.len(),
+                    res.generated_ids.len(),
+                    res.prefill_seconds * 1000.0,
+                    tps,
+                    metrics.moe_hits,
+                    metrics.moe_hits + metrics.moe_misses,
+                );
+                if print_ids {
+                    println!("IDS={:?}", res.generated_ids);
+                }
+                return Ok(());
+            }
             let model = match architecture.executor {
                 tensx_architectures::Executor::Qwen3 => {
                     Qwen3TensxModel::load(&bundle, max_seq, verify, !no_graph)?
@@ -846,6 +942,65 @@ async fn main() -> Result<()> {
                 return Err(anyhow!("--prewarm se aplica ao Qwen4 MoE"));
             }
             let max_seq = length + tokens + 16;
+            if matches!(
+                architecture.executor,
+                tensx_architectures::Executor::KimiK25 | tensx_architectures::Executor::DeepseekV41
+            ) {
+                let model = tensx_model::AnyTensxModel::load(
+                    &bundle,
+                    max_seq,
+                    verify,
+                    !no_graph,
+                    expert_cache,
+                    prewarm,
+                )?;
+                let rich = "A engenharia de compiladores para redes neurais busca explorar padrões estruturais dos pesos sem alterar a semântica numérica da inferência. ";
+                let base = model
+                    .tokenizer()
+                    .encode(rich, false)
+                    .map_err(|e| anyhow!("{}", e))?
+                    .get_ids()
+                    .to_vec();
+                let mut ids = Vec::with_capacity(length);
+                while ids.len() < length {
+                    ids.extend_from_slice(&base);
+                }
+                ids.truncate(length);
+                for _ in 0..warmups {
+                    let _ = model.generate_speculative_greedy(&ids, tokens, false, spec_k, |_| {})?;
+                }
+                let mut pre_ms = Vec::with_capacity(repeats);
+                let mut dec_s = Vec::with_capacity(repeats);
+                let mut all_lats = Vec::with_capacity(repeats * (tokens - 1));
+                let mut last_ids = Vec::new();
+                for _ in 0..repeats {
+                    let r = model.generate_speculative_greedy(&ids, tokens, false, spec_k, |_| {})?;
+                    pre_ms.push(r.prefill_seconds * 1000.0);
+                    dec_s.push(r.decode_seconds);
+                    all_lats.extend_from_slice(&r.token_latencies_ms);
+                    last_ids = r.generated_ids;
+                }
+                let ttft_med = median(pre_ms);
+                let dec_med_s = median(dec_s);
+                let metrics = model.metrics_snapshot();
+                let report = json!({
+                    "engine": "tensx-rust-cuda",
+                    "family": model.family(),
+                    "bundle": bundle.display().to_string(),
+                    "gpu": model.gpu_name(),
+                    "prompt_tokens": length,
+                    "generated_tokens": last_ids.len(),
+                    "ttft_ms_median": ttft_med,
+                    "decode_tok_s_median": (tokens - 1) as f64 / dec_med_s,
+                    "prefill_tok_s_median": length as f64 / (ttft_med / 1000.0),
+                    "p95_token_ms": percentile(all_lats, 95.0),
+                    "moe_hits": metrics.moe_hits,
+                    "moe_misses": metrics.moe_misses,
+                    "vram_bytes": model.vram_bytes(),
+                });
+                emit_bench_report(report, output)?;
+                return Ok(());
+            }
             let model = match architecture.executor {
                 tensx_architectures::Executor::Qwen3 => {
                     Qwen3TensxModel::load(&bundle, max_seq, verify, !no_graph)?

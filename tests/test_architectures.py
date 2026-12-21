@@ -1,4 +1,5 @@
 """Testes de descoberta e pré-validação, sem GPU ou modelos externos."""
+import base64
 import json
 import math
 import os
@@ -119,7 +120,7 @@ class Architectures(unittest.TestCase):
         self.assertIn("model_type", self.cli("run", bundle, success=False).stderr)
 
     def test_model_plan_reports_unimplemented_families_and_headers(self):
-        source = self.checkpoint("kimi_k25")
+        source = self.checkpoint("future_arch")
         (source / "model.safetensors.index.json").write_text(json.dumps({
             "weight_map": {"language_model.model.layers.0.mlp.experts.0.up_proj.weight_packed":
                            "model.safetensors"}
@@ -128,11 +129,23 @@ class Architectures(unittest.TestCase):
         self.assertIsNone(plan["registered_executor"])
         self.assertEqual(plan["packed_weight_count"], 1)
         self.assertEqual(plan["tensor_dtypes"], {"BF16": 1})
-        self.assertEqual(plan["components"]["experts"], 1)
+        self.assertEqual(plan["components"], {})
         (source / "model.safetensors.index.json").write_text(json.dumps({
             "weight_map": {"weight": "../outside.safetensors"}
         }))
         self.assertIn("shard", self.cli("model-plan", source, success=False).stderr)
+
+    def test_registered_kimi_k25_executor_in_model_plan(self):
+        source = self.checkpoint("kimi_k25")
+        (source / "model.safetensors.index.json").write_text(json.dumps({
+            "weight_map": {"language_model.model.layers.0.mlp.experts.0.up_proj.weight_packed":
+                           "model.safetensors"}
+        }))
+        plan = json.loads(self.cli("model-plan", source, "--headers").stdout)
+        self.assertEqual(plan["registered_executor"], "kimi_k25")
+        self.assertTrue(plan["experimental"])
+        self.assertEqual(plan["packed_weight_count"], 1)
+        self.assertEqual(plan["components"]["experts"], 1)
 
     def test_invalid_mistral_config_rejected_before_compile(self):
         source = self.checkpoint("mistral3")
@@ -170,6 +183,230 @@ class Architectures(unittest.TestCase):
         }
         self.write_tensors(source, {prefix + name: shape for name, shape in shapes.items()})
         bundle = self.root / "ministral.tensx"
+        self.cli("compile", source, bundle, "--require-supported")
+        plan = json.loads(self.cli("model-plan", bundle).stdout)
+        self.assertTrue(plan["package_validation"]["accepted"], plan)
+        self.assertTrue(plan["experimental"])
+
+    @staticmethod
+    def write_typed_tensors(source, tensors):
+        header, data = {}, bytearray()
+        for name, (dtype, shape, raw) in tensors.items():
+            start = len(data)
+            data.extend(raw)
+            header[name] = {"dtype": dtype, "shape": shape, "data_offsets": [start, len(data)]}
+        encoded = json.dumps(header).encode()
+        (source / "model.safetensors").write_bytes(struct.pack("<Q", len(encoded)) + encoded + data)
+
+    def test_kimi_k25_package_layout_without_gpu(self):
+        source = self.root / "kimi_k25"
+        source.mkdir()
+        h, mi, heads, q_rank, kv_rank, nope, rope, v_dim, vocab, n_exp = (
+            64, 32, 2, 16, 16, 8, 8, 8, 256, 2
+        )
+        config = {
+            "model_type": "kimi_k25",
+            "tie_word_embeddings": True,
+            "text_config": {
+                "model_type": "kimi_k25",
+                "vocab_size": vocab,
+                "hidden_size": h,
+                "intermediate_size": h,
+                "moe_intermediate_size": mi,
+                "num_hidden_layers": 1,
+                "num_attention_heads": heads,
+                "q_lora_rank": q_rank,
+                "kv_lora_rank": kv_rank,
+                "qk_nope_head_dim": nope,
+                "qk_rope_head_dim": rope,
+                "v_head_dim": v_dim,
+                "rms_norm_eps": 1e-6,
+                "rope_theta": 10000.0,
+                "max_position_embeddings": 128,
+                "first_k_dense_replace": 0,
+                "moe_layer_freq": 1,
+                "n_routed_experts": n_exp,
+                "n_shared_experts": 1,
+                "num_experts_per_tok": 1,
+                "n_group": 1,
+                "topk_group": 1,
+                "routed_scaling_factor": 1.0,
+                "tie_word_embeddings": True,
+            },
+        }
+        (source / "config.json").write_text(json.dumps(config))
+        tiktoken_lines = [
+            f"{base64.b64encode(bytes([i])).decode()} {i}" for i in range(256)
+        ]
+        (source / "tiktoken.model").write_text("\n".join(tiktoken_lines) + "\n")
+        (source / "tokenizer_config.json").write_text(json.dumps({
+            "added_tokens_decoder": {
+                "255": {"content": "<|im_end|>", "special": True}
+            }
+        }))
+
+        counter = [0]
+
+        def bf16(shape):
+            counter[0] += 1
+            seed = counter[0]
+            words = array("H", (0x3E80 + (j + seed * 7) % 128 for j in range(math.prod(shape))))
+            if sys.byteorder != "little":
+                words.byteswap()
+            return ("BF16", shape, words.tobytes())
+
+        def i32(shape):
+            counter[0] += 1
+            seed = counter[0]
+            words = array("I", (0x88888888 ^ ((j + seed) & 0xFF) for j in range(math.prod(shape))))
+            if sys.byteorder != "little":
+                words.byteswap()
+            return ("I32", shape, words.tobytes())
+
+        p = "language_model.model.layers.0"
+        tensors = {
+            "language_model.model.embed_tokens.weight": bf16([vocab, h]),
+            "language_model.model.norm.weight": bf16([h]),
+            f"{p}.input_layernorm.weight": bf16([h]),
+            f"{p}.post_attention_layernorm.weight": bf16([h]),
+            f"{p}.self_attn.q_a_proj.weight": bf16([q_rank, h]),
+            f"{p}.self_attn.q_a_layernorm.weight": bf16([q_rank]),
+            f"{p}.self_attn.q_b_proj.weight": bf16([heads * (nope + rope), q_rank]),
+            f"{p}.self_attn.kv_a_proj_with_mqa.weight": bf16([kv_rank + rope, h]),
+            f"{p}.self_attn.kv_a_layernorm.weight": bf16([kv_rank]),
+            f"{p}.self_attn.kv_b_proj.weight": bf16([heads * (nope + v_dim), kv_rank]),
+            f"{p}.self_attn.o_proj.weight": bf16([h, heads * v_dim]),
+            f"{p}.mlp.gate.weight": bf16([n_exp, h]),
+            f"{p}.mlp.gate.e_score_correction_bias": ("F32", [n_exp], b"\x00\x00\x00\x00" * n_exp),
+            f"{p}.mlp.shared_experts.gate_proj.weight": bf16([mi, h]),
+            f"{p}.mlp.shared_experts.up_proj.weight": bf16([mi, h]),
+            f"{p}.mlp.shared_experts.down_proj.weight": bf16([h, mi]),
+        }
+        for e in range(n_exp):
+            ep = f"{p}.mlp.experts.{e}"
+            for proj, r, c in [("gate_proj", mi, h), ("up_proj", mi, h), ("down_proj", h, mi)]:
+                tensors[f"{ep}.{proj}.weight_packed"] = i32([r, c // 8])
+                tensors[f"{ep}.{proj}.weight_scale"] = bf16([r, c // 32])
+        self.write_typed_tensors(source, tensors)
+        bundle = self.root / "kimi_k25.tensx"
+        self.cli("compile", source, bundle, "--require-supported")
+        plan = json.loads(self.cli("model-plan", bundle).stdout)
+        self.assertTrue(plan["package_validation"]["accepted"], plan)
+        self.assertTrue(plan["experimental"])
+
+    def test_deepseek_v41_package_layout_without_gpu(self):
+        source = self.root / "deepseek_v41"
+        source.mkdir()
+        vocab, h, mi, heads, hd, rd, q_lora, o_lora, o_groups = 128, 64, 32, 2, 32, 16, 32, 16, 2
+        hc_mult, n_exp, idx_h, idx_d = 2, 2, 2, 32
+        mix_hc = hc_mult * (hc_mult + 2)
+        config = {
+            "model_type": "deepseek_v41",
+            "quantization_config": {
+                "quant_method": "fp8",
+                "weight_block_size": [32, 32],
+                "scale_fmt": "ue8m0",
+                "expert_dtype": "fp4",
+            },
+            "text_config": {
+                "vocab_size": vocab,
+                "hidden_size": h,
+                "moe_intermediate_size": mi,
+                "num_hidden_layers": 1,
+                "num_attention_heads": heads,
+                "head_dim": hd,
+                "qk_rope_head_dim": rd,
+                "q_lora_rank": q_lora,
+                "o_lora_rank": o_lora,
+                "o_groups": o_groups,
+                "rms_norm_eps": 1e-20,
+                "rope_theta": 10000.0,
+                "n_routed_experts": n_exp,
+                "n_shared_experts": 1,
+                "num_experts_per_tok": 1,
+                "norm_topk_prob": True,
+                "routed_scaling_factor": 1.0,
+                "sliding_window": 4,
+                "compress_ratios": [2],
+                "compress_rope_theta": 160000.0,
+                "kv_source_layer_ids": [0],
+                "index_source_layer_ids": [0],
+                "index_n_heads": idx_h,
+                "index_head_dim": idx_d,
+                "index_topk": 2,
+                "candidate_source_layer_id": 0,
+                "candidate_topk_blocks": 1,
+                "candidate_block_size": 2,
+                "hc_mult": hc_mult,
+                "hc_sinkhorn_iters": 4,
+                "hc_eps": 1e-6,
+            },
+        }
+        (source / "config.json").write_text(json.dumps(config))
+        (source / "tokenizer.json").write_text(self.valid_tokenizer())
+
+        counter = [0]
+
+        def bf16(shape):
+            counter[0] += 1
+            seed = counter[0]
+            words = array("H", (0x3E80 + (j + seed * 7) % 128 for j in range(math.prod(shape))))
+            if sys.byteorder != "little":
+                words.byteswap()
+            return ("BF16", shape, words.tobytes())
+
+        def f32(shape):
+            return ("F32", shape, b"\x00\x00\x80\x3f" * math.prod(shape))
+
+        def fp8_pair(tensors, name, r, c):
+            tensors[f"{name}.weight"] = ("F8_E4M3", [r, c], b"\x38" * (r * c))
+            sr, sc = math.ceil(r / 32), math.ceil(c / 32)
+            tensors[f"{name}.scale"] = ("U8", [sr, sc], b"\x7f" * (sr * sc))
+
+        def fp4_pair(tensors, name, r, c):
+            tensors[f"{name}.weight"] = ("F4_E2M1", [r, c // 2], b"\x00" * (r * (c // 2)))
+            tensors[f"{name}.scale"] = ("U8", [r, c // 32], b"\x7f" * (r * (c // 32)))
+
+        p = "layers.0"
+        tensors = {
+            "embed.weight": bf16([vocab, h]),
+            "head.weight": bf16([vocab, h]),
+            "norm.weight": f32([h]),
+            f"{p}.hc_attn_fn": f32([mix_hc, hc_mult * h]),
+            f"{p}.hc_attn_scale": f32([3]),
+            f"{p}.hc_attn_base": f32([mix_hc]),
+            f"{p}.hc_ffn_fn": f32([mix_hc, hc_mult * h]),
+            f"{p}.hc_ffn_scale": f32([3]),
+            f"{p}.hc_ffn_base": f32([mix_hc]),
+            f"{p}.attn_norm.weight": f32([h]),
+            f"{p}.ffn_norm.weight": f32([h]),
+            f"{p}.attn.attn_sink": f32([heads]),
+            f"{p}.attn.q_norm.weight": f32([q_lora]),
+            f"{p}.attn.kv_norm.weight": f32([hd]),
+            f"{p}.attn.wo_a.weight": bf16([o_groups, o_lora, (heads * hd) // o_groups]),
+            f"{p}.attn.compressor.norm.weight": f32([hd]),
+            f"{p}.attn.compressor.wkv.weight": f32([hd, h]),
+            f"{p}.attn.compressor.wgate.weight": f32([hd, h]),
+            f"{p}.attn.indexer.wq_b.weight": bf16([idx_h * idx_d, q_lora]),
+            f"{p}.attn.indexer.weights_proj.weight": bf16([idx_h, h]),
+            f"{p}.attn.indexer.wk.weight": bf16([idx_d, hd]),
+            f"{p}.attn.indexer.k_norm.weight": f32([idx_d]),
+            f"{p}.ffn.gate.weight": bf16([n_exp, h]),
+            f"{p}.ffn.gate.bias": f32([n_exp]),
+        }
+        fp8_pair(tensors, f"{p}.attn.wq_a", q_lora, h)
+        fp8_pair(tensors, f"{p}.attn.wq_b", heads * hd, q_lora)
+        fp8_pair(tensors, f"{p}.attn.wkv", hd, h)
+        fp8_pair(tensors, f"{p}.attn.wo_b", h, o_groups * o_lora)
+        fp8_pair(tensors, f"{p}.ffn.shared_experts.w1", mi, h)
+        fp8_pair(tensors, f"{p}.ffn.shared_experts.w2", h, mi)
+        fp8_pair(tensors, f"{p}.ffn.shared_experts.w3", mi, h)
+        for e in range(n_exp):
+            fp4_pair(tensors, f"{p}.ffn.experts.{e}.w1", mi, h)
+            fp4_pair(tensors, f"{p}.ffn.experts.{e}.w2", h, mi)
+            fp4_pair(tensors, f"{p}.ffn.experts.{e}.w3", mi, h)
+        self.write_typed_tensors(source, tensors)
+        bundle = self.root / "deepseek_v41.tensx"
         self.cli("compile", source, bundle, "--require-supported")
         plan = json.loads(self.cli("model-plan", bundle).stdout)
         self.assertTrue(plan["package_validation"]["accepted"], plan)

@@ -1,0 +1,58 @@
+{
+  "status": "passed",
+  "binary": "engine/target/release/tensx",
+  "models": {
+    "kimi_k25": {
+      "model": "kimi_k25",
+      "status": "passed",
+      "checks": {
+        "compile_require_supported": true,
+        "verify": true,
+        "model_plan_accepted": true,
+        "model_plan_experimental": true,
+        "cli_run_text": true,
+        "cli_run_vision": true,
+        "cli_bench": true,
+        "health": true,
+        "auth_required": true,
+        "v1_models": true,
+        "generate_ok": true,
+        "generate_deterministic": true,
+        "generate_stream_matches": true,
+        "concurrent_generate": true,
+        "openai_chat_think_False": true,
+        "openai_chat_think_True": true,
+        "openai_chat_stream": true,
+        "openai_chat_vision": true,
+        "ollama_chat_tools": true,
+        "ollama_chat_tools_stream": true
+      }
+    },
+    "deepseek_v41": {
+      "model": "deepseek_v41",
+      "status": "passed",
+      "checks": {
+        "compile_require_supported": true,
+        "verify": true,
+        "model_plan_accepted": true,
+        "model_plan_experimental": true,
+        "cli_run_text": true,
+        "cli_run_vision": true,
+        "cli_bench": true,
+        "health": true,
+        "auth_required": true,
+        "v1_models": true,
+        "generate_ok": true,
+        "generate_deterministic": true,
+        "generate_stream_matches": true,
+        "concurrent_generate": true,
+        "openai_chat_think_False": true,
+        "openai_chat_think_True": true,
+        "openai_chat_stream": true,
+        "openai_chat_vision": true,
+        "ollama_chat_tools": true,
+        "ollama_chat_tools_stream": true
+      }
+    }
+  }
+}

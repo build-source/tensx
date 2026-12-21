@@ -1,9 +1,15 @@
 //! Executor nativo Qwen3 e Qwen4-35B-A3B em Rust + CUDA sobre pesos `.tensx` (zero Python/PyTorch).
 
+pub mod bundle_tokenizer;
 pub mod bundle_weights;
+pub mod deepseek;
+pub mod deepseek_engram;
 pub mod deepseek_reference;
+pub mod deepseek_vision;
 pub mod expert_reference;
+pub mod kimi;
 pub mod kimi_reference;
+pub mod kimi_vision;
 pub mod ministral;
 pub mod moe_reference;
 pub mod native_weights;
@@ -1743,10 +1749,13 @@ pub struct ModelMetrics {
     pub vram_total_bytes: usize,
 }
 
-/// Motor unificado que despacha automaticamente entre `Qwen3` e `Qwen4-35B-A3B` (`qwen4_moe`).
+/// Motor unificado que despacha automaticamente entre `Qwen3`, `Qwen4-35B-A3B` (`qwen4_moe`),
+/// `Ministral 3` (`mistral3`), `Kimi K2.5/K2.6` (`kimi_k25`) e `DeepSeek V4.1` (`deepseek_v41`).
 pub enum AnyTensxModel {
     Qwen3(Qwen3TensxModel),
     Qwen4(qwen4::Qwen4TensxModel),
+    Kimi(kimi::KimiTensxModel),
+    Deepseek(deepseek::DeepseekTensxModel),
 }
 
 impl AnyTensxModel {
@@ -1786,6 +1795,20 @@ impl AnyTensxModel {
                 verify_sha256,
                 use_cuda_graph,
             )?)),
+            tensx_architectures::Executor::KimiK25 => Ok(Self::Kimi(kimi::KimiTensxModel::load(
+                bundle_path,
+                max_seq,
+                expert_cache_slots,
+                verify_sha256,
+            )?)),
+            tensx_architectures::Executor::DeepseekV41 => Ok(Self::Deepseek(
+                deepseek::DeepseekTensxModel::load(
+                    bundle_path,
+                    max_seq,
+                    expert_cache_slots,
+                    verify_sha256,
+                )?,
+            )),
         }
     }
 
@@ -1794,6 +1817,8 @@ impl AnyTensxModel {
             Self::Qwen3(m) if m.cfg.is_mistral => "mistral3",
             Self::Qwen3(_) => "qwen3",
             Self::Qwen4(_) => "qwen4_moe",
+            Self::Kimi(_) => "kimi_k25",
+            Self::Deepseek(_) => "deepseek_v41",
         }
     }
 
@@ -1801,6 +1826,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => &m.eng.device_name,
             Self::Qwen4(m) => &m.eng.device_name,
+            Self::Kimi(m) => &m.eng.device_name,
+            Self::Deepseek(m) => &m.eng.device_name,
         }
     }
 
@@ -1808,6 +1835,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.weight_vram_bytes,
             Self::Qwen4(m) => m.dense_vram_bytes,
+            Self::Kimi(m) => m.weight_vram_bytes,
+            Self::Deepseek(m) => m.weight_vram_bytes,
         }
     }
 
@@ -1815,6 +1844,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => &m.tokenizer,
             Self::Qwen4(m) => &m.tokenizer,
+            Self::Kimi(m) => &m.tokenizer,
+            Self::Deepseek(m) => &m.tokenizer,
         }
     }
 
@@ -1822,6 +1853,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.eng.bind_current_thread(),
             Self::Qwen4(m) => m.eng.bind_current_thread(),
+            Self::Kimi(m) => m.eng.bind_current_thread(),
+            Self::Deepseek(m) => m.eng.bind_current_thread(),
         }
     }
 
@@ -1829,6 +1862,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.kv.max_seq,
             Self::Qwen4(m) => m.max_seq(),
+            Self::Kimi(m) => m.max_seq(),
+            Self::Deepseek(m) => m.max_seq(),
         }
     }
 
@@ -1857,6 +1892,30 @@ impl AnyTensxModel {
                     vram_total_bytes: total,
                 }
             }
+            Self::Kimi(m) => {
+                let _ = m.eng.bind_current_thread();
+                let (free, total) = m.eng.mem_info().unwrap_or((0, 0));
+                let (moe_hits, moe_misses) = m.expert_cache_stats();
+                ModelMetrics {
+                    moe_hits,
+                    moe_misses,
+                    vram_free_bytes: free,
+                    vram_total_bytes: total,
+                    ..Default::default()
+                }
+            }
+            Self::Deepseek(m) => {
+                let _ = m.eng.bind_current_thread();
+                let (free, total) = m.eng.mem_info().unwrap_or((0, 0));
+                let (moe_hits, moe_misses) = m.expert_cache_stats();
+                ModelMetrics {
+                    moe_hits,
+                    moe_misses,
+                    vram_free_bytes: free,
+                    vram_total_bytes: total,
+                    ..Default::default()
+                }
+            }
         }
     }
 
@@ -1864,6 +1923,22 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(_) => false,
             Self::Qwen4(m) => m.has_vision(),
+            Self::Kimi(m) => m.has_vision(),
+            Self::Deepseek(m) => m.has_vision(),
+        }
+    }
+
+    /// Retorna `(start_id, pad_id, end_id)` usados para delimitar embeddings visuais no prompt.
+    pub fn vision_token_layout(&self) -> Option<(Option<u32>, u32, Option<u32>)> {
+        match self {
+            Self::Qwen3(_) => None,
+            Self::Qwen4(_) => Some((
+                Some(qwen4_vision::VISION_START_TOKEN_ID),
+                qwen4_vision::IMAGE_PAD_TOKEN_ID,
+                Some(qwen4_vision::VISION_END_TOKEN_ID),
+            )),
+            Self::Kimi(m) => Some((None, m.media_placeholder_token_id(), None)),
+            Self::Deepseek(m) => Some((None, m.image_token_id(), None)),
         }
     }
 
@@ -1871,14 +1946,14 @@ impl AnyTensxModel {
     pub fn mistral_reasoning_system(&self) -> Option<&str> {
         match self {
             Self::Qwen3(m) => m.mistral_reasoning_system.as_deref(),
-            Self::Qwen4(_) => None,
+            Self::Qwen4(_) | Self::Kimi(_) | Self::Deepseek(_) => None,
         }
     }
 
     pub fn mistral_default_system(&self) -> Option<&ministral::DefaultSystemTemplate> {
         match self {
             Self::Qwen3(m) => m.mistral_default_system.as_ref(),
-            Self::Qwen4(_) => None,
+            Self::Qwen4(_) | Self::Kimi(_) | Self::Deepseek(_) => None,
         }
     }
 
@@ -1886,6 +1961,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(_) => bail!("Qwen3 não possui codificador visual nativo"),
             Self::Qwen4(m) => m.encode_image_bytes_with_grid(img_bytes),
+            Self::Kimi(m) => m.encode_image_bytes_with_grid(img_bytes),
+            Self::Deepseek(m) => m.encode_image_bytes_with_grid(img_bytes),
         }
     }
 
@@ -1893,6 +1970,8 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(_) => bail!("Qwen3 não possui codificador visual nativo"),
             Self::Qwen4(m) => m.encode_image_bytes(img_bytes),
+            Self::Kimi(m) => m.encode_image_bytes(img_bytes),
+            Self::Deepseek(m) => m.encode_image_bytes(img_bytes),
         }
     }
 
@@ -1930,6 +2009,28 @@ impl AnyTensxModel {
                 max_new_tokens,
                 stop_on_eos,
                 draft_k,
+                sampling,
+                cancel,
+                prefill_progress,
+                on_token,
+            ),
+            Self::Kimi(m) => m.generate_controlled_with_progress(
+                prompt_ids,
+                visual_embeds,
+                image_grids,
+                max_new_tokens,
+                stop_on_eos,
+                sampling,
+                cancel,
+                prefill_progress,
+                on_token,
+            ),
+            Self::Deepseek(m) => m.generate_controlled_with_progress(
+                prompt_ids,
+                visual_embeds,
+                image_grids,
+                max_new_tokens,
+                stop_on_eos,
                 sampling,
                 cancel,
                 prefill_progress,
@@ -2012,6 +2113,22 @@ impl AnyTensxModel {
                 max_new_tokens,
                 stop_on_eos,
                 draft_k,
+                sampling,
+                on_token,
+            ),
+            Self::Kimi(m) => m.generate_with_sampling(
+                prompt_ids,
+                visual_embeds,
+                max_new_tokens,
+                stop_on_eos,
+                sampling,
+                on_token,
+            ),
+            Self::Deepseek(m) => m.generate_with_sampling(
+                prompt_ids,
+                visual_embeds,
+                max_new_tokens,
+                stop_on_eos,
                 sampling,
                 on_token,
             ),

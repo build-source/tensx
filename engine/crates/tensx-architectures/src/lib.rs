@@ -11,6 +11,8 @@ pub enum Executor {
     Qwen3,
     Qwen4Moe,
     Mistral3Text,
+    KimiK25,
+    DeepseekV41,
 }
 
 /// Protocolo de mensagens e ferramentas usado pelo servidor.
@@ -20,6 +22,8 @@ pub enum ChatFormat {
     Qwen3,
     Qwen4,
     Mistral3,
+    KimiK25,
+    DeepseekV41,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,6 +48,14 @@ pub struct Architecture {
     /// Exige validação adicional antes de uso em produção.
     pub experimental: bool,
     pub capabilities: Capabilities,
+}
+
+impl Architecture {
+    /// Indica se o executor lê formatos nativos de baixa precisão (INT4/FP4/FP8)
+    /// diretamente do checkpoint oficial, sem converter nem reaplicar quantização.
+    pub fn accepts_native_quantization(&self) -> bool {
+        matches!(self.executor, Executor::KimiK25 | Executor::DeepseekV41)
+    }
 }
 
 const REGISTRY: &[Architecture] = &[
@@ -90,6 +102,36 @@ const REGISTRY: &[Architecture] = &[
             tools: true,
             thinking: false,
             moe: false,
+        },
+    },
+    Architecture {
+        model_type: "kimi_k25",
+        name: "Kimi K2.5/K2.6 MoE",
+        executor: Executor::KimiK25,
+        chat_format: ChatFormat::KimiK25,
+        vision_tensor: Some("vision_tower.patch_embed.proj.weight"),
+        experimental: true,
+        capabilities: Capabilities {
+            text: true,
+            vision: true,
+            tools: true,
+            thinking: true,
+            moe: true,
+        },
+    },
+    Architecture {
+        model_type: "deepseek_v41",
+        name: "DeepSeek V4.1 MoE",
+        executor: Executor::DeepseekV41,
+        chat_format: ChatFormat::DeepseekV41,
+        vision_tensor: Some("vision.patch_embed.proj.weight"),
+        experimental: true,
+        capabilities: Capabilities {
+            text: true,
+            vision: true,
+            tools: true,
+            thinking: true,
+            moe: true,
         },
     },
 ];
@@ -163,6 +205,12 @@ mod tests {
             assert!(arch.capabilities.text);
             assert_eq!(arch.capabilities.vision, arch.vision_tensor.is_some());
         }
+        assert_eq!(all().len(), 5);
+        assert!(!find("qwen3").unwrap().accepts_native_quantization());
+        assert!(!find("qwen4_moe").unwrap().accepts_native_quantization());
+        assert!(!find("mistral3").unwrap().accepts_native_quantization());
+        assert!(find("kimi_k25").unwrap().accepts_native_quantization());
+        assert!(find("deepseek_v41").unwrap().accepts_native_quantization());
     }
 
     #[test]
@@ -192,5 +240,11 @@ mod tests {
         assert!(!has_vision("qwen4_moe", |_| false));
         assert!(!has_vision("qwen3", |_| true));
         assert!(!has_vision("unknown", |_| true));
+        assert!(has_vision("kimi_k25", |name| name
+            == "vision_tower.patch_embed.proj.weight"));
+        assert!(!has_vision("kimi_k25", |_| false));
+        assert!(has_vision("deepseek_v41", |name| name
+            == "vision.patch_embed.proj.weight"));
+        assert!(!has_vision("deepseek_v41", |_| false));
     }
 }
