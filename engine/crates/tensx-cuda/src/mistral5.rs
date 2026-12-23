@@ -449,13 +449,14 @@ impl Mistral5CudaKernels {
         eps: f32,
     ) -> Result<()> {
         let (mut x, mut w, mut o) = (x, weight, out);
-        let (mut d, mut e) = (dim, eps);
-        let mut params: [*mut c_void; 5] = [
+        let (mut d, mut e, mut w_is_f32) = (dim, eps, 0i32);
+        let mut params: [*mut c_void; 6] = [
             &mut x as *mut _ as *mut c_void,
             &mut w as *mut _ as *mut c_void,
             &mut o as *mut _ as *mut c_void,
             &mut d as *mut _ as *mut c_void,
             &mut e as *mut _ as *mut c_void,
+            &mut w_is_f32 as *mut _ as *mut c_void,
         ];
         unsafe { eng.launch(self.rmsnorm_bf16, (rows as u32).max(1), 256, &mut params) }
     }

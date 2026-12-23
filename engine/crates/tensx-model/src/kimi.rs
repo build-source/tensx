@@ -650,6 +650,25 @@ enum DenseStorage {
     Pinned { pinned: PinnedBuf, bytes: usize },
 }
 
+fn plan_expert_cache_slots(
+    requested_slots: usize,
+    total_experts: usize,
+    slot_bytes: usize,
+    free_after_bytes: usize,
+    headroom_bytes: usize,
+) -> usize {
+    if total_experts == 0 || slot_bytes == 0 {
+        return 0;
+    }
+    let cap = if requested_slots > 0 {
+        requested_slots.min(total_experts)
+    } else {
+        256usize.min(total_experts)
+    };
+    let avail = free_after_bytes.saturating_sub(headroom_bytes);
+    (avail / slot_bytes).min(cap).max(1)
+}
+
 struct KimiDenseWeight {
     storage: DenseStorage,
     rows: usize,
@@ -671,9 +690,22 @@ impl KimiDenseWeight {
             bytes.len()
         );
         let storage = if bytes.len() <= *vram_budget {
-            let buf = eng.upload_bytes(bytes)?;
-            *vram_budget = vram_budget.saturating_sub(buf.bytes);
-            DenseStorage::Gpu(buf)
+            match eng.upload_bytes(bytes) {
+                Ok(buf) => {
+                    *vram_budget = vram_budget.saturating_sub(buf.bytes);
+                    DenseStorage::Gpu(buf)
+                }
+                Err(_) => {
+                    *vram_budget = 0;
+                    let mut pinned = eng.alloc_pinned(bytes.len())?;
+                    pinned.as_mut_slice()[..bytes.len()].copy_from_slice(bytes);
+                    *max_stage_bytes = (*max_stage_bytes).max(bytes.len());
+                    DenseStorage::Pinned {
+                        pinned,
+                        bytes: bytes.len(),
+                    }
+                }
+            }
         } else {
             let mut pinned = eng.alloc_pinned(bytes.len())?;
             pinned.as_mut_slice()[..bytes.len()].copy_from_slice(bytes);
@@ -1228,25 +1260,35 @@ impl KimiTensxModel {
         let (free_vram, _total_vram) = eng.mem_info()?;
         let has_any_moe =
             cfg.n_routed_experts > 0 && (0..cfg.num_hidden_layers).any(|l| cfg.is_moe_layer(l));
-        let expert_reserve = if has_any_moe && expert_cache_slots > 0 {
-            let mi = cfg.moe_intermediate_size;
-            let h_est = cfg.hidden_size;
-            let slot_est = align256(mi * (h_est / 2))
-                + align256(mi * (h_est / 32) * 2)
-                + align256(mi * (h_est / 2))
-                + align256(mi * (h_est / 32) * 2)
-                + align256(h_est * (mi / 2))
-                + align256(h_est * (mi / 32) * 2);
-            let max_experts = cfg.num_hidden_layers.saturating_mul(cfg.n_routed_experts);
-            slot_est.saturating_mul(expert_cache_slots.min(max_experts))
+        let max_experts = cfg.num_hidden_layers.saturating_mul(cfg.n_routed_experts);
+        let mi_est = cfg.moe_intermediate_size;
+        let h_est = cfg.hidden_size;
+        let slot_est = align256(mi_est * (h_est / 2))
+            + align256(mi_est * (h_est / 32) * 2)
+            + align256(mi_est * (h_est / 2))
+            + align256(mi_est * (h_est / 32) * 2)
+            + align256(h_est * (mi_est / 2))
+            + align256(h_est * (mi_est / 32) * 2);
+        let requested_slots = if has_any_moe {
+            if expert_cache_slots > 0 {
+                expert_cache_slots.min(max_experts)
+            } else {
+                256usize.min(max_experts)
+            }
         } else {
             0
         };
-        let mut vram_budget = free_vram.saturating_sub(
-            VRAM_HEADROOM_BYTES
-                .saturating_add(MAX_STAGE_SLAB_BYTES)
-                .saturating_add(expert_reserve),
-        );
+        let avail_pool =
+            free_vram.saturating_sub(VRAM_HEADROOM_BYTES.saturating_add(MAX_STAGE_SLAB_BYTES));
+        let min_slots = if requested_slots == 0 {
+            0
+        } else {
+            (cfg.num_experts_per_tok * 4)
+                .max(16)
+                .min(requested_slots)
+        };
+        let min_expert_reserve = min_slots.saturating_mul(slot_est).min(avail_pool / 3);
+        let mut vram_budget = avail_pool.saturating_sub(min_expert_reserve);
         let mut max_stage_bytes = 0usize;
         let mut weight_vram_bytes = rope_freqs.bytes + final_norm.0.bytes;
 
@@ -1257,16 +1299,6 @@ impl KimiTensxModel {
         } else {
             "language_model.lm_head.weight"
         };
-        let head_bytes = read_bf16_bytes(&bundle, head_name, verify_sha256)?;
-        let lm_head = KimiDenseWeight::from_bf16_bytes(
-            &eng,
-            &head_bytes,
-            cfg.vocab_size,
-            cfg.hidden_size,
-            &mut vram_budget,
-            &mut max_stage_bytes,
-        )?;
-        weight_vram_bytes += lm_head.gpu_bytes();
 
         let h = cfg.hidden_size;
         let heads = cfg.num_attention_heads;
@@ -1301,8 +1333,10 @@ impl KimiTensxModel {
                 &format!("{p}.self_attn.kv_a_layernorm.weight"),
                 verify_sha256,
             )?;
-            weight_vram_bytes +=
+            let norm_bytes =
                 input_norm.0.bytes + post_attn_norm.0.bytes + q_a_norm.0.bytes + kv_a_norm.0.bytes;
+            weight_vram_bytes += norm_bytes;
+            vram_budget = vram_budget.saturating_sub(norm_bytes);
 
             let qa_b = read_bf16_bytes(&bundle, &format!("{p}.self_attn.q_a_proj.weight"), verify_sha256)?;
             let q_a_proj = KimiDenseWeight::from_bf16_bytes(
@@ -1538,6 +1572,18 @@ impl KimiTensxModel {
             });
         }
 
+        // lm_head fica por último para priorizar as camadas centrais na GPU.
+        let head_bytes = read_bf16_bytes(&bundle, head_name, verify_sha256)?;
+        let lm_head = KimiDenseWeight::from_bf16_bytes(
+            &eng,
+            &head_bytes,
+            cfg.vocab_size,
+            cfg.hidden_size,
+            &mut vram_budget,
+            &mut max_stage_bytes,
+        )?;
+        weight_vram_bytes += lm_head.gpu_bytes();
+
         let min_stage = (h.max(q_rank).max(kv_rank).max(heads * (nope + rope)) * 2).max(16);
         let stage_bytes = max_stage_bytes.min(MAX_STAGE_SLAB_BYTES).max(if max_stage_bytes > 0 { min_stage } else { 0 });
         let stage_slab = if stage_bytes > 0 {
@@ -1549,34 +1595,63 @@ impl KimiTensxModel {
             None
         };
 
+        eng.sync()?;
+        let (free_now, _) = eng.mem_info()?;
+        let mut actual_slots = 0usize;
         let expert_cache = if has_moe && total_experts > 0 {
-            let slots = if expert_cache_slots > 0 {
-                expert_cache_slots.min(total_experts)
-            } else {
-                let (free_now, _) = eng.mem_info()?;
-                let mi = cfg.moe_intermediate_size;
-                let slot_est = align256(mi * (h / 2))
-                    + align256(mi * (h / 32) * max_scale_elem_bytes)
-                    + align256(mi * (h / 2))
-                    + align256(mi * (h / 32) * max_scale_elem_bytes)
-                    + align256(h * (mi / 2))
-                    + align256(h * (mi / 32) * max_scale_elem_bytes);
-                let avail = free_now.saturating_sub(VRAM_HEADROOM_BYTES);
-                (avail / slot_est.max(1)).clamp(1, total_experts)
+            let mi = cfg.moe_intermediate_size;
+            let slot_est_actual = align256(mi * (h / 2))
+                + align256(mi * (h / 32) * max_scale_elem_bytes)
+                + align256(mi * (h / 2))
+                + align256(mi * (h / 32) * max_scale_elem_bytes)
+                + align256(h * (mi / 2))
+                + align256(h * (mi / 32) * max_scale_elem_bytes);
+            actual_slots = plan_expert_cache_slots(
+                expert_cache_slots,
+                total_experts,
+                slot_est_actual,
+                free_now,
+                VRAM_HEADROOM_BYTES,
+            );
+            let cache = loop {
+                match KimiExpertCache::new(
+                    &eng,
+                    h,
+                    cfg.moe_intermediate_size,
+                    max_scale_elem_bytes,
+                    actual_slots,
+                ) {
+                    Ok(cache) => break cache,
+                    Err(err) if actual_slots > 1 => {
+                        let next = (actual_slots / 2).max(1);
+                        eprintln!(
+                            "[tensx-kimi] Aviso ao alocar expert_cache ({actual_slots} slots): {err}; reduzindo para {next}"
+                        );
+                        actual_slots = next;
+                    }
+                    Err(err) => {
+                        return Err(err).with_context(|| {
+                            format!("Falha ao alocar KimiExpertCache ({actual_slots} slots)")
+                        });
+                    }
+                }
             };
-            let cache = KimiExpertCache::new(
-                &eng,
-                h,
-                cfg.moe_intermediate_size,
-                max_scale_elem_bytes,
-                slots,
-            )
-            .with_context(|| format!("Falha ao alocar KimiExpertCache ({slots} slots)"))?;
             weight_vram_bytes += cache.arena.bytes;
             Some(cache)
         } else {
             None
         };
+
+        eng.sync()?;
+        let (free_final, _) = eng.mem_info()?;
+        eprintln!(
+            "[tensx-kimi] Carregado: vram={:.1} MiB, stage_slab={:.1} MiB, expert_cache={}/{} slots, vram_livre={:.1} MiB",
+            weight_vram_bytes as f64 / (1024.0 * 1024.0),
+            stage_bytes as f64 / (1024.0 * 1024.0),
+            actual_slots,
+            requested_slots,
+            free_final as f64 / (1024.0 * 1024.0),
+        );
 
         let vision = if let Some(ref vc) = root.vision_config {
             KimiVisionEncoder::try_load(&bundle, &eng, vc, h)?
@@ -3107,5 +3182,41 @@ mod tests {
             let b = eng.download_u16(&y_pin, t * rows).unwrap();
             assert_eq!(a, b, "chunked Pinned gemm (t={t}) must match Gpu gemm exactly");
         }
+    }
+
+    #[test]
+    fn plan_expert_cache_slots_caps_to_free_vram() {
+        // Kimi K2.6 INT4 expert: mi=2048, h=7168 -> ~23.62 MiB
+        let slot_bytes = align256(2048 * 3584)
+            + align256(2048 * 224 * 2)
+            + align256(2048 * 3584)
+            + align256(2048 * 224 * 2)
+            + align256(7168 * 1024)
+            + align256(7168 * 64 * 2);
+        let total_experts = 60 * 384;
+        let free_after = 3000 * 1024 * 1024;
+        let slots = plan_expert_cache_slots(
+            1050,
+            total_experts,
+            slot_bytes,
+            free_after,
+            VRAM_HEADROOM_BYTES,
+        );
+        assert_eq!(slots, (free_after - VRAM_HEADROOM_BYTES) / slot_bytes);
+        assert!(slots < 1050);
+        assert!(slots * slot_bytes <= free_after - VRAM_HEADROOM_BYTES);
+
+        assert_eq!(
+            plan_expert_cache_slots(1050, total_experts, slot_bytes, 500 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            1
+        );
+        assert_eq!(
+            plan_expert_cache_slots(1050, 0, slot_bytes, 8 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            0
+        );
+        assert_eq!(
+            plan_expert_cache_slots(0, total_experts, slot_bytes, 8 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            256
+        );
     }
 }

@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tensx_cuda::mistral5::Mistral5CudaKernels;
-use tensx_cuda::{CuDevicePtr, CudaEngine, DeviceBuf};
+use tensx_cuda::{CuDevicePtr, CudaEngine, DeviceBuf, PinnedBuf};
 use tensx_format::TensxBundle;
 use tokenizers::Tokenizer;
 
@@ -459,12 +459,96 @@ fn f32_to_bf16(x: f32) -> u16 {
     ((u.wrapping_add(0x7fff).wrapping_add((u >> 16) & 1)) >> 16) as u16
 }
 
+const VRAM_HEADROOM_BYTES: usize = 896 * 1024 * 1024;
+const MAX_STAGE_SLAB_BYTES: usize = 64 * 1024 * 1024;
+
+#[inline]
+fn align256(n: usize) -> usize {
+    (n + 255) & !255
+}
+
+fn plan_expert_cache_slots(
+    requested_slots: usize,
+    total_experts: usize,
+    slot_bytes: usize,
+    free_after_bytes: usize,
+    headroom_bytes: usize,
+) -> usize {
+    if total_experts == 0 || slot_bytes == 0 {
+        return 0;
+    }
+    let cap = if requested_slots > 0 {
+        requested_slots.min(total_experts)
+    } else {
+        256usize.min(total_experts)
+    };
+    let avail = free_after_bytes.saturating_sub(headroom_bytes);
+    (avail / slot_bytes).min(cap).max(1)
+}
+
 enum Bf16Weight {
-    Gpu { buf: DeviceBuf, rows: usize, cols: usize },
-    Host { bytes: Vec<u8>, rows: usize, cols: usize },
+    Gpu {
+        buf: DeviceBuf,
+        rows: usize,
+        cols: usize,
+    },
+    HostPinned {
+        pinned: PinnedBuf,
+        rows: usize,
+        cols: usize,
+    },
+    HostVec {
+        bytes: Vec<u8>,
+        rows: usize,
+        cols: usize,
+    },
 }
 
 impl Bf16Weight {
+    fn from_bytes(
+        eng: &CudaEngine,
+        bf16_bytes: Vec<u8>,
+        rows: usize,
+        cols: usize,
+        vram_budget: &mut usize,
+        max_stage_bytes: &mut usize,
+    ) -> Result<Self> {
+        ensure!(
+            bf16_bytes.len() == rows * cols * 2,
+            "Tamanho inválido para [{rows}, {cols}]: {} != {}",
+            bf16_bytes.len(),
+            rows * cols * 2
+        );
+        if *vram_budget >= bf16_bytes.len() {
+            match eng.upload_bytes(&bf16_bytes) {
+                Ok(buf) => {
+                    *vram_budget = vram_budget.saturating_sub(buf.bytes);
+                    return Ok(Self::Gpu { buf, rows, cols });
+                }
+                Err(_) => {
+                    // Pressão transitória de VRAM: para de colocar novos pesos densos na GPU.
+                    *vram_budget = 0;
+                }
+            }
+        }
+        *max_stage_bytes = (*max_stage_bytes).max(bf16_bytes.len());
+        match eng.alloc_pinned(bf16_bytes.len()) {
+            Ok(mut pinned) => {
+                pinned.as_mut_slice()[..bf16_bytes.len()].copy_from_slice(&bf16_bytes);
+                Ok(Self::HostPinned {
+                    pinned,
+                    rows,
+                    cols,
+                })
+            }
+            Err(_) => Ok(Self::HostVec {
+                bytes: bf16_bytes,
+                rows,
+                cols,
+            }),
+        }
+    }
+
     fn load(
         eng: &CudaEngine,
         bundle: &TensxBundle,
@@ -473,6 +557,7 @@ impl Bf16Weight {
         cols: usize,
         verify: bool,
         vram_budget: &mut usize,
+        max_stage_bytes: &mut usize,
     ) -> Result<Self> {
         let raw = bundle
             .read_raw_bytes(name, verify)
@@ -488,29 +573,15 @@ impl Bf16Weight {
                 .collect(),
             other => bail!("Dtype não suportado em {name}: {other}"),
         };
-        ensure!(
-            bf16_bytes.len() == rows * cols * 2,
-            "Tamanho inválido em {name}: {} != {}",
-            bf16_bytes.len(),
-            rows * cols * 2
-        );
-        if *vram_budget >= bf16_bytes.len() {
-            let buf = eng.upload_bytes(&bf16_bytes)?;
-            *vram_budget = vram_budget.saturating_sub(buf.bytes);
-            Ok(Self::Gpu { buf, rows, cols })
-        } else {
-            Ok(Self::Host {
-                bytes: bf16_bytes,
-                rows,
-                cols,
-            })
-        }
+        Self::from_bytes(eng, bf16_bytes, rows, cols, vram_budget, max_stage_bytes)
+            .with_context(|| format!("Carregando {name}"))
     }
 
     fn matvec_bf16(
         &self,
         eng: &CudaEngine,
         k: &Mistral5CudaKernels,
+        stage_slab: Option<&DeviceBuf>,
         x: CuDevicePtr,
         out: CuDevicePtr,
     ) -> Result<()> {
@@ -518,11 +589,66 @@ impl Bf16Weight {
             Self::Gpu { buf, rows, cols } => {
                 k.bf16_matvec_bf16(eng, buf.ptr, x, out, *rows as i32, *cols as i32)
             }
-            Self::Host { bytes, rows, cols } => {
-                let tmp = eng.upload_bytes(bytes)?;
-                let res = k.bf16_matvec_bf16(eng, tmp.ptr, x, out, *rows as i32, *cols as i32);
-                eng.sync()?;
-                res
+            Self::HostPinned {
+                pinned,
+                rows,
+                cols,
+            } => {
+                let slab = stage_slab
+                    .ok_or_else(|| anyhow!("Staging slab ausente para peso BF16 em Pinned RAM"))?;
+                let row_bytes = (*cols).max(1) * 2;
+                let chunk_rows = (slab.bytes / row_bytes).max(1).min(*rows);
+                let mut r0 = 0usize;
+                while r0 < *rows {
+                    let nr = (r0 + chunk_rows).min(*rows) - r0;
+                    let off_b = r0 * row_bytes;
+                    let len_b = nr * row_bytes;
+                    ensure!(
+                        len_b <= slab.bytes,
+                        "Bloco BF16 ({len_b}B) excede staging slab ({}B)",
+                        slab.bytes
+                    );
+                    eng.copy_htod_async(slab.ptr, unsafe { pinned.ptr.add(off_b) }, len_b)?;
+                    k.bf16_matvec_bf16(
+                        eng,
+                        slab.ptr,
+                        x,
+                        out + (r0 * 2) as u64,
+                        nr as i32,
+                        *cols as i32,
+                    )?;
+                    r0 += nr;
+                }
+                Ok(())
+            }
+            Self::HostVec { bytes, rows, cols } => {
+                let slab = stage_slab
+                    .ok_or_else(|| anyhow!("Staging slab ausente para peso BF16 em RAM"))?;
+                let row_bytes = (*cols).max(1) * 2;
+                let chunk_rows = (slab.bytes / row_bytes).max(1).min(*rows);
+                let mut r0 = 0usize;
+                while r0 < *rows {
+                    let nr = (r0 + chunk_rows).min(*rows) - r0;
+                    let off_b = r0 * row_bytes;
+                    let len_b = nr * row_bytes;
+                    ensure!(
+                        len_b <= slab.bytes,
+                        "Bloco BF16 ({len_b}B) excede staging slab ({}B)",
+                        slab.bytes
+                    );
+                    eng.upload_bytes_range(slab.ptr, &bytes[off_b..off_b + len_b])?;
+                    k.bf16_matvec_bf16(
+                        eng,
+                        slab.ptr,
+                        x,
+                        out + (r0 * 2) as u64,
+                        nr as i32,
+                        *cols as i32,
+                    )?;
+                    eng.sync()?;
+                    r0 += nr;
+                }
+                Ok(())
             }
         }
     }
@@ -531,6 +657,7 @@ impl Bf16Weight {
         &self,
         eng: &CudaEngine,
         k: &Mistral5CudaKernels,
+        stage_slab: Option<&DeviceBuf>,
         x: CuDevicePtr,
         out: CuDevicePtr,
     ) -> Result<()> {
@@ -538,17 +665,57 @@ impl Bf16Weight {
             Self::Gpu { buf, rows, cols } => {
                 k.bf16_matvec_f32(eng, buf.ptr, x, out, *rows as i32, *cols as i32)
             }
-            Self::Host { bytes, rows, cols } => {
-                let chunk_rows = ((64 * 1024 * 1024usize) / (cols * 2).max(1)).max(1).min(*rows);
+            Self::HostPinned {
+                pinned,
+                rows,
+                cols,
+            } => {
+                let slab = stage_slab
+                    .ok_or_else(|| anyhow!("Staging slab ausente para peso BF16 em Pinned RAM"))?;
+                let row_bytes = (*cols).max(1) * 2;
+                let chunk_rows = (slab.bytes / row_bytes).max(1).min(*rows);
                 let mut r0 = 0usize;
                 while r0 < *rows {
                     let nr = (r0 + chunk_rows).min(*rows) - r0;
-                    let off_b = r0 * cols * 2;
-                    let len_b = nr * cols * 2;
-                    let tmp = eng.upload_bytes(&bytes[off_b..off_b + len_b])?;
+                    let off_b = r0 * row_bytes;
+                    let len_b = nr * row_bytes;
+                    ensure!(
+                        len_b <= slab.bytes,
+                        "Bloco BF16 ({len_b}B) excede staging slab ({}B)",
+                        slab.bytes
+                    );
+                    eng.copy_htod_async(slab.ptr, unsafe { pinned.ptr.add(off_b) }, len_b)?;
                     k.bf16_matvec_f32(
                         eng,
-                        tmp.ptr,
+                        slab.ptr,
+                        x,
+                        out + (r0 * 4) as u64,
+                        nr as i32,
+                        *cols as i32,
+                    )?;
+                    r0 += nr;
+                }
+                Ok(())
+            }
+            Self::HostVec { bytes, rows, cols } => {
+                let slab = stage_slab
+                    .ok_or_else(|| anyhow!("Staging slab ausente para peso BF16 em RAM"))?;
+                let row_bytes = (*cols).max(1) * 2;
+                let chunk_rows = (slab.bytes / row_bytes).max(1).min(*rows);
+                let mut r0 = 0usize;
+                while r0 < *rows {
+                    let nr = (r0 + chunk_rows).min(*rows) - r0;
+                    let off_b = r0 * row_bytes;
+                    let len_b = nr * row_bytes;
+                    ensure!(
+                        len_b <= slab.bytes,
+                        "Bloco BF16 ({len_b}B) excede staging slab ({}B)",
+                        slab.bytes
+                    );
+                    eng.upload_bytes_range(slab.ptr, &bytes[off_b..off_b + len_b])?;
+                    k.bf16_matvec_f32(
+                        eng,
+                        slab.ptr,
                         x,
                         out + (r0 * 4) as u64,
                         nr as i32,
@@ -563,69 +730,180 @@ impl Bf16Weight {
     }
 }
 
-struct GpuExpertWeights {
-    w1_w: DeviceBuf,
-    w1_s: DeviceBuf,
-    w2_w: DeviceBuf,
-    w2_s: DeviceBuf,
+#[derive(Copy, Clone)]
+struct ExpertSlotPtrs {
+    w1_w: CuDevicePtr,
+    w1_s: CuDevicePtr,
+    w2_w: CuDevicePtr,
+    w2_s: CuDevicePtr,
 }
 
 struct Mistral5ExpertCache {
-    capacity: usize,
-    entries: HashMap<(usize, usize), GpuExpertWeights>,
-    lru: Vec<(usize, usize)>,
+    arena: DeviceBuf,
+    off_w1_w: usize,
+    off_w1_s: usize,
+    off_w2_w: usize,
+    off_w2_s: usize,
+    w1_w_bytes: usize,
+    w1_s_bytes: usize,
+    w2_w_bytes: usize,
+    w2_s_bytes: usize,
+    slot_bytes: usize,
+    #[allow(dead_code)]
+    slots: usize,
+    map: HashMap<(usize, usize), usize>,
+    owner: Vec<Option<(usize, usize)>>,
+    last_used: Vec<u64>,
+    clock: u64,
     hits: u64,
     misses: u64,
 }
 
 impl Mistral5ExpertCache {
-    fn new(capacity: usize) -> Self {
-        Self {
-            capacity,
-            entries: HashMap::new(),
-            lru: Vec::new(),
+    fn layout(eh: usize, ld: usize) -> (usize, usize, usize, usize, usize, usize, usize, usize, usize) {
+        let w1_w_bytes = eh * (ld / 2);
+        let w1_s_bytes = eh * (ld / 32);
+        let w2_w_bytes = ld * (eh / 2);
+        let w2_s_bytes = ld * (eh / 32);
+        let mut cursor = 0usize;
+        let off_w1_w = cursor;
+        cursor += align256(w1_w_bytes);
+        let off_w1_s = cursor;
+        cursor += align256(w1_s_bytes);
+        let off_w2_w = cursor;
+        cursor += align256(w2_w_bytes);
+        let off_w2_s = cursor;
+        cursor += align256(w2_s_bytes);
+        (
+            off_w1_w, off_w1_s, off_w2_w, off_w2_s,
+            w1_w_bytes, w1_s_bytes, w2_w_bytes, w2_s_bytes,
+            cursor,
+        )
+    }
+
+    fn slot_bytes_for(eh: usize, ld: usize) -> usize {
+        Self::layout(eh, ld).8
+    }
+
+    fn new(eng: &CudaEngine, eh: usize, ld: usize, slots: usize) -> Result<Self> {
+        let slots = slots.max(1);
+        let (
+            off_w1_w,
+            off_w1_s,
+            off_w2_w,
+            off_w2_s,
+            w1_w_bytes,
+            w1_s_bytes,
+            w2_w_bytes,
+            w2_s_bytes,
+            slot_bytes,
+        ) = Self::layout(eh, ld);
+        let total = slot_bytes
+            .checked_mul(slots)
+            .ok_or_else(|| anyhow!("Overflow no tamanho do cache LRU de especialistas Mistral 5"))?;
+        let arena = eng.alloc(total)?;
+        Ok(Self {
+            arena,
+            off_w1_w,
+            off_w1_s,
+            off_w2_w,
+            off_w2_s,
+            w1_w_bytes,
+            w1_s_bytes,
+            w2_w_bytes,
+            w2_s_bytes,
+            slot_bytes,
+            slots,
+            map: HashMap::with_capacity(slots),
+            owner: vec![None; slots],
+            last_used: vec![0; slots],
+            clock: 0,
             hits: 0,
             misses: 0,
+        })
+    }
+
+    fn slot_ptrs(&self, slot: usize) -> ExpertSlotPtrs {
+        let base = self.arena.ptr + (slot * self.slot_bytes) as u64;
+        ExpertSlotPtrs {
+            w1_w: base + self.off_w1_w as u64,
+            w1_s: base + self.off_w1_s as u64,
+            w2_w: base + self.off_w2_w as u64,
+            w2_s: base + self.off_w2_s as u64,
         }
     }
 
-    fn fetch_or_load<'a>(
-        &'a mut self,
+    fn fetch_or_load(
+        &mut self,
         eng: &CudaEngine,
         bundle: &TensxBundle,
         sublayer_idx: usize,
         expert_id: usize,
-    ) -> Result<&'a GpuExpertWeights> {
+    ) -> Result<ExpertSlotPtrs> {
+        self.clock = self.clock.wrapping_add(1);
+        let tick = self.clock;
         let key = (sublayer_idx, expert_id);
-        if self.entries.contains_key(&key) {
+        if let Some(&slot) = self.map.get(&key) {
+            self.last_used[slot] = tick;
             self.hits += 1;
-            if let Some(pos) = self.lru.iter().position(|&k| k == key) {
-                self.lru.remove(pos);
-            }
-            self.lru.push(key);
-            return Ok(self.entries.get(&key).unwrap());
+            return Ok(self.slot_ptrs(slot));
         }
         self.misses += 1;
-        if self.capacity > 0 && self.entries.len() >= self.capacity {
-            if let Some(old) = self.lru.first().copied() {
-                self.lru.remove(0);
-                self.entries.remove(&old);
+        let victim = if let Some(empty) = self.owner.iter().position(Option::is_none) {
+            empty
+        } else {
+            self.last_used
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, &ts)| ts)
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+        };
+        if let Some(old_key) = self.owner[victim].take() {
+            self.map.remove(&old_key);
+        }
+
+        let fp = format!("layers.{sublayer_idx}.experts.{expert_id}");
+        let ptrs = self.slot_ptrs(victim);
+        let targets = [
+            (format!("{fp}.w1.weight"), ptrs.w1_w, self.w1_w_bytes),
+            (format!("{fp}.w1.weight_scale"), ptrs.w1_s, self.w1_s_bytes),
+            (format!("{fp}.w2.weight"), ptrs.w2_w, self.w2_w_bytes),
+            (format!("{fp}.w2.weight_scale"), ptrs.w2_s, self.w2_s_bytes),
+        ];
+        // Mantém buffers descomprimidos vivos até o eng.sync() final.
+        let mut owned_bufs: Vec<Vec<u8>> = Vec::new();
+        for (name, dst, expected_len) in &targets {
+            let seg = bundle
+                .segment(name)
+                .with_context(|| format!("Tensor de especialista Mistral 5 ausente: {name}"))?;
+            if seg.codec == "raw" {
+                let slice = bundle.raw_tensor_view(name)?;
+                ensure!(
+                    slice.len() == *expected_len,
+                    "Tamanho inesperado em {name}: {} != {expected_len}",
+                    slice.len()
+                );
+                eng.upload_bytes_range(*dst, slice)?;
+            } else {
+                let owned = bundle.read_raw_bytes(name, false)?.bytes;
+                ensure!(
+                    owned.len() == *expected_len,
+                    "Tamanho inesperado em {name}: {} != {expected_len}",
+                    owned.len()
+                );
+                eng.upload_bytes_range(*dst, &owned)?;
+                owned_bufs.push(owned);
             }
         }
-        let fp = format!("layers.{sublayer_idx}.experts.{expert_id}");
-        let w1_w_raw = bundle.read_raw_bytes(&format!("{fp}.w1.weight"), false)?;
-        let w1_s_raw = bundle.read_raw_bytes(&format!("{fp}.w1.weight_scale"), false)?;
-        let w2_w_raw = bundle.read_raw_bytes(&format!("{fp}.w2.weight"), false)?;
-        let w2_s_raw = bundle.read_raw_bytes(&format!("{fp}.w2.weight_scale"), false)?;
-        let ew = GpuExpertWeights {
-            w1_w: eng.upload_bytes(&w1_w_raw.bytes)?,
-            w1_s: eng.upload_bytes(&w1_s_raw.bytes)?,
-            w2_w: eng.upload_bytes(&w2_w_raw.bytes)?,
-            w2_s: eng.upload_bytes(&w2_s_raw.bytes)?,
-        };
-        self.lru.push(key);
-        self.entries.insert(key, ew);
-        Ok(self.entries.get(&key).unwrap())
+        if !owned_bufs.is_empty() {
+            eng.sync()?;
+        }
+
+        self.owner[victim] = Some(key);
+        self.last_used[victim] = tick;
+        self.map.insert(key, victim);
+        Ok(ptrs)
     }
 }
 
@@ -719,9 +997,131 @@ enum MixerState {
     },
 }
 
+struct Mistral5IndexerScratch {
+    q_in: DeviceBuf,
+    q_idx: DeviceBuf,
+    k_raw: DeviceBuf,
+    k_idx: DeviceBuf,
+    w_idx: DeviceBuf,
+    scores: DeviceBuf,
+    topk: DeviceBuf,
+}
+
+struct Mistral5Scratch {
+    emb_gpu: DeviceBuf,
+    streams: DeviceBuf,
+    attn_in: DeviceBuf,
+    shortcut: DeviceBuf,
+    attn_out: DeviceBuf,
+    ffn_in: DeviceBuf,
+    ffn_out: DeviceBuf,
+    routed_out: DeviceBuf,
+    final_h: DeviceBuf,
+    // GDP scratch
+    gdp_q_raw: DeviceBuf,
+    gdp_q_c: DeviceBuf,
+    gdp_k_raw: DeviceBuf,
+    gdp_k_c: DeviceBuf,
+    gdp_v_raw: DeviceBuf,
+    gdp_v_c: DeviceBuf,
+    gdp_gate: DeviceBuf,
+    gdp_y: DeviceBuf,
+    gdp_yn: DeviceBuf,
+    gdp_decay: DeviceBuf,
+    gdp_beta: DeviceBuf,
+    // SparseMqa scratch
+    mqa_q: DeviceBuf,
+    mqa_k: DeviceBuf,
+    mqa_v: DeviceBuf,
+    mqa_ao: DeviceBuf,
+    indexer: Option<Mistral5IndexerScratch>,
+    // Dense FFN scratch
+    dense_h1: DeviceBuf,
+    // MoE scratch
+    moe_r_logits: DeviceBuf,
+    moe_latent: DeviceBuf,
+    moe_routed_latent: DeviceBuf,
+    moe_eh: DeviceBuf,
+    moe_eo: DeviceBuf,
+    moe_routed_norm: DeviceBuf,
+    moe_sh: DeviceBuf,
+    // Logits
+    logits_gpu: DeviceBuf,
+}
+
+impl Mistral5Scratch {
+    fn new(eng: &CudaEngine, cfg: &Mistral5Params, eff_max_seq: usize) -> Result<Self> {
+        let d = cfg.dim;
+        let ns = cfg.residual.wide_residual.num_residuals;
+        let g = &cfg.gdp;
+        let qd_gdp = g.n_qk_heads * g.qk_head_dim;
+        let kd_gdp = g.n_qk_heads * g.num_householder * g.qk_head_dim;
+        let vd_gdp = g.n_v_heads * g.num_householder * g.v_head_dim;
+        let od_gdp = g.n_v_heads * g.v_head_dim;
+        let qd_mqa = cfg.n_heads * cfg.head_dim;
+        let kvd_mqa = cfg.n_kv_heads * cfg.head_dim;
+        let m = &cfg.moe;
+        let ld = m.expert_latent_dim;
+        let eh = m.expert_hidden_dim;
+        let sh = eh * m.num_shared_experts;
+
+        let indexer = if let Some(dsa) = cfg.dsa.as_ref() {
+            Some(Mistral5IndexerScratch {
+                q_in: eng.alloc(d * 2)?,
+                q_idx: eng.alloc(dsa.n_heads * dsa.head_dim * 2)?,
+                k_raw: eng.alloc(dsa.head_dim * 2)?,
+                k_idx: eng.alloc(dsa.head_dim * 2)?,
+                w_idx: eng.alloc(dsa.n_heads * 2)?,
+                scores: eng.alloc(eff_max_seq.max(1) * 4)?,
+                topk: eng.alloc(dsa.topk.max(1) * 4)?,
+            })
+        } else {
+            None
+        };
+
+        Ok(Self {
+            emb_gpu: eng.alloc(d * 2)?,
+            streams: eng.alloc(ns * d * 4)?,
+            attn_in: eng.alloc(d * 2)?,
+            shortcut: eng.alloc(d * 2)?,
+            attn_out: eng.alloc(d * 2)?,
+            ffn_in: eng.alloc(d * 2)?,
+            ffn_out: eng.alloc(d * 2)?,
+            routed_out: eng.alloc(d * 2)?,
+            final_h: eng.alloc(d * 2)?,
+            gdp_q_raw: eng.alloc(qd_gdp * 2)?,
+            gdp_q_c: eng.alloc(qd_gdp * 2)?,
+            gdp_k_raw: eng.alloc(kd_gdp * 2)?,
+            gdp_k_c: eng.alloc(kd_gdp * 2)?,
+            gdp_v_raw: eng.alloc(vd_gdp * 2)?,
+            gdp_v_c: eng.alloc(vd_gdp * 2)?,
+            gdp_gate: eng.alloc(od_gdp * 2)?,
+            gdp_y: eng.alloc(od_gdp * 2)?,
+            gdp_yn: eng.alloc(od_gdp * 2)?,
+            gdp_decay: eng.alloc(g.n_v_heads * 2)?,
+            gdp_beta: eng.alloc(g.n_v_heads * g.num_householder * 2)?,
+            mqa_q: eng.alloc(qd_mqa * 2)?,
+            mqa_k: eng.alloc(kvd_mqa * 2)?,
+            mqa_v: eng.alloc(kvd_mqa * 2)?,
+            mqa_ao: eng.alloc(qd_mqa * 2)?,
+            indexer,
+            dense_h1: eng.alloc(cfg.hidden_dim * 2)?,
+            moe_r_logits: eng.alloc(m.num_experts * 4)?,
+            moe_latent: eng.alloc(ld * 2)?,
+            moe_routed_latent: eng.alloc(ld * 2)?,
+            moe_eh: eng.alloc(eh * 2)?,
+            moe_eo: eng.alloc(ld * 2)?,
+            moe_routed_norm: eng.alloc(ld * 2)?,
+            moe_sh: eng.alloc(sh * 2)?,
+            logits_gpu: eng.alloc(cfg.vocab_size * 4)?,
+        })
+    }
+}
+
 struct Mistral5KvState {
     seq_len: usize,
     blocks: Vec<MixerState>,
+    scratch: Mistral5Scratch,
 }
 
 // ============================================================================
@@ -741,8 +1141,9 @@ pub struct Mistral5TensxModel {
     final_norm: DeviceBuf,
     final_read_logit: DeviceBuf,
     lm_head: Bf16Weight,
+    stage_slab: Option<DeviceBuf>,
     blocks: Vec<Mistral5Block>,
-    expert_cache: Mutex<Mistral5ExpertCache>,
+    expert_cache: Mutex<Option<Mistral5ExpertCache>>,
     state: Mutex<Mistral5KvState>,
     vision_cfg: Option<Mistral5VisionConfig>,
     vision_enc: Mutex<Option<Mistral5VisionEncoder>>,
@@ -765,6 +1166,18 @@ fn upload_bf16_vec(eng: &CudaEngine, bundle: &TensxBundle, name: &str, verify: b
         }
         other => bail!("Dtype inválido em {name}: {other}"),
     }
+}
+
+fn upload_bf16_vec_budgeted(
+    eng: &CudaEngine,
+    bundle: &TensxBundle,
+    name: &str,
+    verify: bool,
+    vram_budget: &mut usize,
+) -> Result<DeviceBuf> {
+    let buf = upload_bf16_vec(eng, bundle, name, verify)?;
+    *vram_budget = vram_budget.saturating_sub(buf.bytes);
+    Ok(buf)
 }
 
 fn read_f32_vec(bundle: &TensxBundle, name: &str, verify: bool) -> Result<Vec<f32>> {
@@ -795,11 +1208,10 @@ impl Mistral5TensxModel {
         eng.bind_current_thread()?;
         let kernels = Mistral5CudaKernels::load(&eng)?;
 
-        let (free_vram, _total_vram) = eng.mem_info().unwrap_or((0, 0));
-        // Reserve ~1.2 GiB headroom for expert cache, KV cache, and scratch buffers
-        let mut vram_budget = free_vram.saturating_sub(1280 * 1024 * 1024);
-
+        let (free_initial, _total_vram) = eng.mem_info().unwrap_or((0, 0));
         let d = cfg.dim;
+        let eff_max_seq = max_seq.max(1).min(cfg.max_context());
+
         let embed_raw = bundle.read_raw_bytes("tok_embeddings.weight", verify_sha256)?;
         ensure!(embed_raw.dtype == "BF16", "tok_embeddings.weight exige BF16");
         let embed_host: Vec<u16> = embed_raw
@@ -808,39 +1220,20 @@ impl Mistral5TensxModel {
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
 
+        // Aloca TODO estado fixo (normas finais, scratch buffers, KV/SSM caches) antes de medir VRAM livre.
         let final_norm = upload_bf16_vec(&eng, &bundle, "norm.weight", verify_sha256)?;
         let final_read_logit =
             upload_bf16_vec(&eng, &bundle, "wide_residual_readout.read_logit", verify_sha256)?;
-        let lm_head = Bf16Weight::load(
-            &eng,
-            &bundle,
-            "output.weight",
-            cfg.vocab_size,
-            d,
-            verify_sha256,
-            &mut vram_budget,
-        )?;
+        let scratch = Mistral5Scratch::new(&eng, &cfg, eff_max_seq)?;
 
-        let mut blocks = Vec::with_capacity(specs.len());
         let mut state_blocks = Vec::with_capacity(specs.len());
-        let eff_max_seq = max_seq.max(1).min(cfg.max_context());
-
         for spec in &specs {
-            let ap = format!("layers.{}", spec.attn_sublayer_idx);
-            let attn_norm = upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention_norm.weight"), verify_sha256)?;
-            let attn_conn = WideConnGpu {
-                read_logit: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention_connection.reader.read_logit"), verify_sha256)?,
-                write_logit: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention_connection.writer.write_logit"), verify_sha256)?,
-                retention_logit: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention_connection.writer.discount.retention_logit"), verify_sha256)?,
-            };
-
-            let mixer = match spec.mixer_kind {
+            match spec.mixer_kind {
                 MixerKind::LinearGdp => {
                     let g = &cfg.gdp;
                     let qd = g.n_qk_heads * g.qk_head_dim;
                     let kd = g.n_qk_heads * g.num_householder * g.qk_head_dim;
                     let vd = g.n_v_heads * g.num_householder * g.v_head_dim;
-                    let od = g.n_v_heads * g.v_head_dim;
                     let st_len = g.conv_kernel_size - 1;
                     let conv_q = eng.alloc(qd * st_len * 2)?;
                     let conv_k = eng.alloc(kd * st_len * 2)?;
@@ -851,59 +1244,117 @@ impl Mistral5TensxModel {
                     eng.zero_buf(&conv_v)?;
                     eng.zero_buf(&ssm)?;
                     state_blocks.push(MixerState::Gdp { conv_q, conv_k, conv_v, ssm });
-
-                    MixerWeights::Gdp {
-                        wq: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wq.weight"), qd, d, verify_sha256, &mut vram_budget)?,
-                        wk: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wk.weight"), kd, d, verify_sha256, &mut vram_budget)?,
-                        wv: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wv.weight"), vd, d, verify_sha256, &mut vram_budget)?,
-                        wo: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wo.weight"), d, od, verify_sha256, &mut vram_budget)?,
-                        wo_gate: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wo_gate.weight"), od, d, verify_sha256, &mut vram_budget)?,
-                        w_decay: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.w_decay.weight"), g.n_v_heads, d, verify_sha256, &mut vram_budget)?,
-                        w_beta: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.w_beta.weight"), g.n_v_heads * g.num_householder, d, verify_sha256, &mut vram_budget)?,
-                        q_conv: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.q_conv1d.weight"), verify_sha256)?,
-                        k_conv: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.k_conv1d.weight"), verify_sha256)?,
-                        v_conv: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.v_conv1d.weight"), verify_sha256)?,
-                        a_log: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.decay.A_log"), verify_sha256)?,
-                        dt_bias: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.decay.dt_bias"), verify_sha256)?,
-                        o_norm: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.o_norm.weight"), verify_sha256)?,
-                    }
                 }
                 MixerKind::SparseMqa => {
-                    let qd = cfg.n_heads * cfg.head_dim;
                     let kvd = cfg.n_kv_heads * cfg.head_dim;
                     let k_cache = eng.alloc(eff_max_seq * kvd * 2)?;
                     let v_cache = eng.alloc(eff_max_seq * kvd * 2)?;
                     eng.zero_buf(&k_cache)?;
                     eng.zero_buf(&v_cache)?;
-
-                    let (indexer, idx_k_cache) = if spec.has_indexer {
+                    let idx_k_cache = if spec.has_indexer {
                         let dsa = cfg.dsa.as_ref().unwrap();
                         let ikc = eng.alloc(eff_max_seq * dsa.head_dim * 2)?;
                         eng.zero_buf(&ikc)?;
-                        let iw = IndexerWeights {
-                            q_input_norm_w: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.indexer.q_input_norm.weight"), verify_sha256)?,
-                            q_input_norm_b: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.indexer.q_input_norm.bias"), verify_sha256)?,
-                            k_norm_w: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.indexer.k_norm.weight"), verify_sha256)?,
-                            k_norm_b: upload_bf16_vec(&eng, &bundle, &format!("{ap}.attention.indexer.k_norm.bias"), verify_sha256)?,
-                            wq_b: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.indexer.wq_b.weight"), dsa.n_heads * dsa.head_dim, d, verify_sha256, &mut vram_budget)?,
-                            wk: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.indexer.wk.weight"), dsa.head_dim, d, verify_sha256, &mut vram_budget)?,
-                            weights_proj: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.indexer.weights_proj.weight"), dsa.n_heads, d, verify_sha256, &mut vram_budget)?,
-                        };
-                        (Some(iw), Some(ikc))
+                        Some(ikc)
                     } else {
-                        (None, None)
+                        None
                     };
                     state_blocks.push(MixerState::SparseMqa {
                         k_cache,
                         v_cache,
                         idx_k_cache,
                     });
+                }
+            }
+        }
+        eng.sync()?;
+
+        let (free_after_fixed, _) = eng.mem_info().unwrap_or((0, 0));
+        let n_moe_layers = specs.iter().filter(|s| s.ffn_kind == FfnKind::Moe).count();
+        let total_experts = n_moe_layers.saturating_mul(cfg.moe.num_experts);
+        let expert_slot_bytes = Mistral5ExpertCache::slot_bytes_for(
+            cfg.moe.expert_hidden_dim,
+            cfg.moe.expert_latent_dim,
+        );
+        let requested_slots = if total_experts == 0 {
+            0
+        } else if expert_cache_slots > 0 {
+            expert_cache_slots.min(total_experts)
+        } else {
+            256usize.min(total_experts)
+        };
+        let avail_pool = free_after_fixed
+            .saturating_sub(VRAM_HEADROOM_BYTES.saturating_add(MAX_STAGE_SLAB_BYTES));
+        let min_slots = if requested_slots == 0 {
+            0
+        } else {
+            (cfg.moe.num_experts_per_tok * 4)
+                .max(32)
+                .min(requested_slots)
+        };
+        let min_expert_reserve = min_slots
+            .saturating_mul(expert_slot_bytes)
+            .min(avail_pool / 3);
+        let mut vram_budget = avail_pool.saturating_sub(min_expert_reserve);
+        let mut max_stage_bytes = 0usize;
+
+        // Carrega camadas primeiro para priorizar pesos centrais na GPU antes de lm_head.
+        let mut blocks = Vec::with_capacity(specs.len());
+        for spec in &specs {
+            let ap = format!("layers.{}", spec.attn_sublayer_idx);
+            let attn_norm = upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention_norm.weight"), verify_sha256, &mut vram_budget)?;
+            let attn_conn = WideConnGpu {
+                read_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention_connection.reader.read_logit"), verify_sha256, &mut vram_budget)?,
+                write_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention_connection.writer.write_logit"), verify_sha256, &mut vram_budget)?,
+                retention_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention_connection.writer.discount.retention_logit"), verify_sha256, &mut vram_budget)?,
+            };
+
+            let mixer = match spec.mixer_kind {
+                MixerKind::LinearGdp => {
+                    let g = &cfg.gdp;
+                    let qd = g.n_qk_heads * g.qk_head_dim;
+                    let kd = g.n_qk_heads * g.num_householder * g.qk_head_dim;
+                    let vd = g.n_v_heads * g.num_householder * g.v_head_dim;
+                    let od = g.n_v_heads * g.v_head_dim;
+                    MixerWeights::Gdp {
+                        wq: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wq.weight"), qd, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wk: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wk.weight"), kd, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wv: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wv.weight"), vd, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wo: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wo.weight"), d, od, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wo_gate: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wo_gate.weight"), od, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        w_decay: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.w_decay.weight"), g.n_v_heads, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        w_beta: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.w_beta.weight"), g.n_v_heads * g.num_householder, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        q_conv: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.q_conv1d.weight"), verify_sha256, &mut vram_budget)?,
+                        k_conv: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.k_conv1d.weight"), verify_sha256, &mut vram_budget)?,
+                        v_conv: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.v_conv1d.weight"), verify_sha256, &mut vram_budget)?,
+                        a_log: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.decay.A_log"), verify_sha256, &mut vram_budget)?,
+                        dt_bias: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.decay.dt_bias"), verify_sha256, &mut vram_budget)?,
+                        o_norm: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.o_norm.weight"), verify_sha256, &mut vram_budget)?,
+                    }
+                }
+                MixerKind::SparseMqa => {
+                    let qd = cfg.n_heads * cfg.head_dim;
+                    let kvd = cfg.n_kv_heads * cfg.head_dim;
+                    let indexer = if spec.has_indexer {
+                        let dsa = cfg.dsa.as_ref().unwrap();
+                        Some(IndexerWeights {
+                            q_input_norm_w: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.indexer.q_input_norm.weight"), verify_sha256, &mut vram_budget)?,
+                            q_input_norm_b: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.indexer.q_input_norm.bias"), verify_sha256, &mut vram_budget)?,
+                            k_norm_w: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.indexer.k_norm.weight"), verify_sha256, &mut vram_budget)?,
+                            k_norm_b: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{ap}.attention.indexer.k_norm.bias"), verify_sha256, &mut vram_budget)?,
+                            wq_b: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.indexer.wq_b.weight"), dsa.n_heads * dsa.head_dim, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                            wk: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.indexer.wk.weight"), dsa.head_dim, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                            weights_proj: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.indexer.weights_proj.weight"), dsa.n_heads, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        })
+                    } else {
+                        None
+                    };
 
                     MixerWeights::SparseMqa {
-                        wq: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wq.weight"), qd, d, verify_sha256, &mut vram_budget)?,
-                        wk: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wk.weight"), kvd, d, verify_sha256, &mut vram_budget)?,
-                        wv: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wv.weight"), kvd, d, verify_sha256, &mut vram_budget)?,
-                        wo: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wo.weight"), d, qd, verify_sha256, &mut vram_budget)?,
+                        wq: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wq.weight"), qd, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wk: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wk.weight"), kvd, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wv: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wv.weight"), kvd, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        wo: Bf16Weight::load(&eng, &bundle, &format!("{ap}.attention.wo.weight"), d, qd, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
                         indexer,
                     }
                 }
@@ -914,14 +1365,14 @@ impl Mistral5TensxModel {
                 FfnKind::Dense => {
                     let fp = format!("layers.{}", spec.ffn_sublayer_idx.unwrap());
                     FfnWeights::Dense {
-                        ffn_norm: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_norm.weight"), verify_sha256)?,
+                        ffn_norm: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_norm.weight"), verify_sha256, &mut vram_budget)?,
                         conn: WideConnGpu {
-                            read_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_connection.reader.read_logit"), verify_sha256)?,
-                            write_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_connection.writer.write_logit"), verify_sha256)?,
-                            retention_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_connection.writer.discount.retention_logit"), verify_sha256)?,
+                            read_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_connection.reader.read_logit"), verify_sha256, &mut vram_budget)?,
+                            write_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_connection.writer.write_logit"), verify_sha256, &mut vram_budget)?,
+                            retention_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_connection.writer.discount.retention_logit"), verify_sha256, &mut vram_budget)?,
                         },
-                        w1: Bf16Weight::load(&eng, &bundle, &format!("{fp}.ffn.ffn.w1.weight"), cfg.hidden_dim, d, verify_sha256, &mut vram_budget)?,
-                        w2: Bf16Weight::load(&eng, &bundle, &format!("{fp}.ffn.ffn.w2.weight"), d, cfg.hidden_dim, verify_sha256, &mut vram_budget)?,
+                        w1: Bf16Weight::load(&eng, &bundle, &format!("{fp}.ffn.ffn.w1.weight"), cfg.hidden_dim, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        w2: Bf16Weight::load(&eng, &bundle, &format!("{fp}.ffn.ffn.w2.weight"), d, cfg.hidden_dim, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
                     }
                 }
                 FfnKind::Moe => {
@@ -930,21 +1381,21 @@ impl Mistral5TensxModel {
                     let ld = m.expert_latent_dim;
                     let sh = m.expert_hidden_dim * m.num_shared_experts;
                     FfnWeights::Moe {
-                        ffn_norm: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_norm.weight"), verify_sha256)?,
+                        ffn_norm: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_norm.weight"), verify_sha256, &mut vram_budget)?,
                         conn: WideConnGpu {
-                            read_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_connection.reader.read_logit"), verify_sha256)?,
-                            write_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_connection.writer.write_logit"), verify_sha256)?,
-                            retention_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.ffn_connection.writer.discount.retention_logit"), verify_sha256)?,
+                            read_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_connection.reader.read_logit"), verify_sha256, &mut vram_budget)?,
+                            write_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_connection.writer.write_logit"), verify_sha256, &mut vram_budget)?,
+                            retention_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.ffn_connection.writer.discount.retention_logit"), verify_sha256, &mut vram_budget)?,
                         },
-                        shortcut_norm: upload_bf16_vec(&eng, &bundle, &format!("{fp}.shortcut_moe_pre_norm.weight"), verify_sha256)?,
-                        shortcut_read_logit: upload_bf16_vec(&eng, &bundle, &format!("{fp}.shortcut_moe_reader.read_logit"), verify_sha256)?,
-                        gate: Bf16Weight::load(&eng, &bundle, &format!("{fp}.gate.weight"), m.num_experts, d, verify_sha256, &mut vram_budget)?,
+                        shortcut_norm: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.shortcut_moe_pre_norm.weight"), verify_sha256, &mut vram_budget)?,
+                        shortcut_read_logit: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.shortcut_moe_reader.read_logit"), verify_sha256, &mut vram_budget)?,
+                        gate: Bf16Weight::load(&eng, &bundle, &format!("{fp}.gate.weight"), m.num_experts, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
                         router_biases: read_f32_vec(&bundle, &format!("{fp}.router_biases"), verify_sha256)?,
-                        down_proj: Bf16Weight::load(&eng, &bundle, &format!("{fp}.routed_expert_down_proj.weight"), ld, d, verify_sha256, &mut vram_budget)?,
-                        latent_norm: upload_bf16_vec(&eng, &bundle, &format!("{fp}.routed_expert_norm.weight"), verify_sha256)?,
-                        up_proj: Bf16Weight::load(&eng, &bundle, &format!("{fp}.routed_expert_up_proj.weight"), d, ld, verify_sha256, &mut vram_budget)?,
-                        shared_w1: Bf16Weight::load(&eng, &bundle, &format!("{fp}.shared_experts.w1.weight"), sh, d, verify_sha256, &mut vram_budget)?,
-                        shared_w2: Bf16Weight::load(&eng, &bundle, &format!("{fp}.shared_experts.w2.weight"), d, sh, verify_sha256, &mut vram_budget)?,
+                        down_proj: Bf16Weight::load(&eng, &bundle, &format!("{fp}.routed_expert_down_proj.weight"), ld, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        latent_norm: upload_bf16_vec_budgeted(&eng, &bundle, &format!("{fp}.routed_expert_norm.weight"), verify_sha256, &mut vram_budget)?,
+                        up_proj: Bf16Weight::load(&eng, &bundle, &format!("{fp}.routed_expert_up_proj.weight"), d, ld, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        shared_w1: Bf16Weight::load(&eng, &bundle, &format!("{fp}.shared_experts.w1.weight"), sh, d, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
+                        shared_w2: Bf16Weight::load(&eng, &bundle, &format!("{fp}.shared_experts.w2.weight"), d, sh, verify_sha256, &mut vram_budget, &mut max_stage_bytes)?,
                     }
                 }
             };
@@ -958,21 +1409,87 @@ impl Mistral5TensxModel {
             });
         }
 
-        let (free_after, _) = eng.mem_info().unwrap_or((free_vram, _total_vram));
-        let weight_vram_bytes = free_vram.saturating_sub(free_after);
+        // lm_head (grande: ~1.5 GiB no Nano) fica por último para não deslocar camadas.
+        let lm_head = Bf16Weight::load(
+            &eng,
+            &bundle,
+            "output.weight",
+            cfg.vocab_size,
+            d,
+            verify_sha256,
+            &mut vram_budget,
+            &mut max_stage_bytes,
+        )?;
+
+        let stage_slab = if max_stage_bytes > 0 {
+            let min_row_bytes = (d
+                .max(cfg.hidden_dim)
+                .max(cfg.n_heads * cfg.head_dim)
+                .max(cfg.gdp.n_v_heads * cfg.gdp.v_head_dim)
+                * 2)
+            .max(16);
+            let slab_bytes = max_stage_bytes
+                .min(MAX_STAGE_SLAB_BYTES)
+                .max(min_row_bytes);
+            Some(
+                eng.alloc(slab_bytes)
+                    .with_context(|| format!("Falha ao alocar stage_slab ({slab_bytes}B)"))?,
+            )
+        } else {
+            None
+        };
+
+        eng.sync()?;
+        let (free_before_experts, _) = eng.mem_info().unwrap_or((0, 0));
+        let mut actual_slots = plan_expert_cache_slots(
+            expert_cache_slots,
+            total_experts,
+            expert_slot_bytes,
+            free_before_experts,
+            VRAM_HEADROOM_BYTES,
+        );
+        let expert_cache = if actual_slots > 0 {
+            loop {
+                match Mistral5ExpertCache::new(
+                    &eng,
+                    cfg.moe.expert_hidden_dim,
+                    cfg.moe.expert_latent_dim,
+                    actual_slots,
+                ) {
+                    Ok(cache) => break Some(cache),
+                    Err(err) if actual_slots > 1 => {
+                        let next = (actual_slots / 2).max(1);
+                        eprintln!(
+                            "[tensx-mistral5] Aviso ao alocar expert_cache ({actual_slots} slots): {err}; reduzindo para {next}"
+                        );
+                        actual_slots = next;
+                    }
+                    Err(err) => {
+                        return Err(err).with_context(|| {
+                            format!("Falha ao alocar Mistral5ExpertCache ({actual_slots} slots)")
+                        });
+                    }
+                }
+            }
+        } else {
+            None
+        };
+
+        eng.sync()?;
+        let (free_final, _) = eng.mem_info().unwrap_or((free_initial, _total_vram));
+        let weight_vram_bytes = free_initial.saturating_sub(free_final);
+        let slab_mb = stage_slab.as_ref().map(|b| b.bytes).unwrap_or(0) as f64 / (1024.0 * 1024.0);
+        eprintln!(
+            "[tensx-mistral5] Carregado: vram={:.1} MiB, stage_slab={:.1} MiB, expert_cache={}/{} slots, vram_livre={:.1} MiB",
+            weight_vram_bytes as f64 / (1024.0 * 1024.0),
+            slab_mb,
+            actual_slots,
+            requested_slots,
+            free_final as f64 / (1024.0 * 1024.0),
+        );
 
         let vision_cfg = Mistral5VisionConfig::from_config_bytes(&cfg_bytes)?
             .filter(|_| bundle.segment("vision_encoder.patch_conv.weight").is_some());
-
-        let auto_slots = if expert_cache_slots > 0 {
-            expert_cache_slots
-        } else {
-            let per_exp = (cfg.moe.expert_hidden_dim * cfg.moe.expert_latent_dim / 2
-                + cfg.moe.expert_hidden_dim * cfg.moe.expert_latent_dim / 32)
-                * 2;
-            let avail = free_after.saturating_sub(512 * 1024 * 1024);
-            (avail / per_exp.max(1)).clamp(8, 256)
-        };
 
         Ok(Self {
             cfg,
@@ -987,11 +1504,13 @@ impl Mistral5TensxModel {
             final_norm,
             final_read_logit,
             lm_head,
+            stage_slab,
             blocks,
-            expert_cache: Mutex::new(Mistral5ExpertCache::new(auto_slots)),
+            expert_cache: Mutex::new(expert_cache),
             state: Mutex::new(Mistral5KvState {
                 seq_len: 0,
                 blocks: state_blocks,
+                scratch,
             }),
             vision_cfg,
             vision_enc: Mutex::new(None),
@@ -1004,7 +1523,7 @@ impl Mistral5TensxModel {
 
     pub fn expert_cache_stats(&self) -> (u64, u64) {
         let c = self.expert_cache.lock().unwrap_or_else(|e| e.into_inner());
-        (c.hits, c.misses)
+        c.as_ref().map(|ec| (ec.hits, ec.misses)).unwrap_or((0, 0))
     }
 
     pub fn has_vision(&self) -> bool {
@@ -1062,9 +1581,18 @@ impl Mistral5TensxModel {
 
     /// Executa 1 token pelo modelo e retorna logits FP32 `[vocab_size]`.
     pub fn forward_embedding(&self, emb_bf16: &[u16]) -> Result<Vec<f32>> {
+        self.forward_embedding_inner(emb_bf16, true)
+    }
+
+    fn forward_embedding_inner(
+        &self,
+        emb_bf16: &[u16],
+        compute_logits: bool,
+    ) -> Result<Vec<f32>> {
         self.eng.bind_current_thread()?;
         let cfg = &self.cfg;
         let k = &self.kernels;
+        let slab = self.stage_slab.as_ref();
         let d = cfg.dim;
         let ns = cfg.residual.wide_residual.num_residuals;
         let max_forget = cfg.residual.wide_residual.retention.max_forget;
@@ -1073,30 +1601,34 @@ impl Mistral5TensxModel {
 
         ensure!(emb_bf16.len() == d, "Embedding com dimensão inválida");
 
-        let emb_gpu = self.eng.upload_u16(emb_bf16)?;
-        let streams = self.eng.alloc(ns * d * 4)?;
-        k.init_wide_streams(&self.eng, emb_gpu.ptr, streams.ptr, 1, ns as i32, d as i32)?;
-
-        let attn_in = self.eng.alloc(d * 2)?;
-        let shortcut = self.eng.alloc(d * 2)?;
-        let attn_out = self.eng.alloc(d * 2)?;
-        let ffn_in = self.eng.alloc(d * 2)?;
-        let ffn_out = self.eng.alloc(d * 2)?;
-        let routed_out = self.eng.alloc(d * 2)?;
-
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let pos = st.seq_len;
+        let Mistral5KvState {
+            seq_len,
+            blocks: state_blocks,
+            scratch,
+        } = &mut *st;
+        let pos = *seq_len;
         ensure!(pos < self.max_seq, "Contexto excedeu max_seq={}", self.max_seq);
+
+        self.eng.upload_u16_async(&scratch.emb_gpu, emb_bf16)?;
+        k.init_wide_streams(
+            &self.eng,
+            scratch.emb_gpu.ptr,
+            scratch.streams.ptr,
+            1,
+            ns as i32,
+            d as i32,
+        )?;
 
         let lb = cfg.gdp.decay.as_ref().and_then(|d| d.lower_bound);
 
         for (bi, blk) in self.blocks.iter().enumerate() {
             k.wide_read_rmsnorm(
                 &self.eng,
-                streams.ptr,
+                scratch.streams.ptr,
                 blk.attn_conn.read_logit.ptr,
                 blk.attn_norm.ptr,
-                attn_in.ptr,
+                scratch.attn_in.ptr,
                 1,
                 ns as i32,
                 d as i32,
@@ -1112,10 +1644,10 @@ impl Mistral5TensxModel {
             {
                 k.wide_read_rmsnorm(
                     &self.eng,
-                    streams.ptr,
+                    scratch.streams.ptr,
                     shortcut_read_logit.ptr,
                     shortcut_norm.ptr,
-                    shortcut.ptr,
+                    scratch.shortcut.ptr,
                     1,
                     ns as i32,
                     d as i32,
@@ -1123,7 +1655,7 @@ impl Mistral5TensxModel {
                 )?;
             }
 
-            match (&blk.mixer, &mut st.blocks[bi]) {
+            match (&blk.mixer, &mut state_blocks[bi]) {
                 (
                     MixerWeights::Gdp {
                         wq, wk, wv, wo, wo_gate, w_decay, w_beta,
@@ -1135,121 +1667,98 @@ impl Mistral5TensxModel {
                     let qd = g.n_qk_heads * g.qk_head_dim;
                     let kd = g.n_qk_heads * g.num_householder * g.qk_head_dim;
                     let vd = g.n_v_heads * g.num_householder * g.v_head_dim;
-                    let od = g.n_v_heads * g.v_head_dim;
 
-                    let q_raw = self.eng.alloc(qd * 2)?;
-                    let k_raw = self.eng.alloc(kd * 2)?;
-                    let v_raw = self.eng.alloc(vd * 2)?;
-                    let q_c = self.eng.alloc(qd * 2)?;
-                    let k_c = self.eng.alloc(kd * 2)?;
-                    let v_c = self.eng.alloc(vd * 2)?;
-                    let gate_b = self.eng.alloc(od * 2)?;
-                    let decay_b = self.eng.alloc(g.n_v_heads * 2)?;
-                    let beta_b = self.eng.alloc(g.n_v_heads * g.num_householder * 2)?;
-                    let y_b = self.eng.alloc(od * 2)?;
-                    let yn_b = self.eng.alloc(od * 2)?;
+                    wq.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.gdp_q_raw.ptr)?;
+                    wk.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.gdp_k_raw.ptr)?;
+                    wv.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.gdp_v_raw.ptr)?;
+                    wo_gate.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.gdp_gate.ptr)?;
+                    w_decay.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.gdp_decay.ptr)?;
+                    w_beta.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.gdp_beta.ptr)?;
 
-                    wq.matvec_bf16(&self.eng, k, attn_in.ptr, q_raw.ptr)?;
-                    wk.matvec_bf16(&self.eng, k, attn_in.ptr, k_raw.ptr)?;
-                    wv.matvec_bf16(&self.eng, k, attn_in.ptr, v_raw.ptr)?;
-                    wo_gate.matvec_bf16(&self.eng, k, attn_in.ptr, gate_b.ptr)?;
-                    w_decay.matvec_bf16(&self.eng, k, attn_in.ptr, decay_b.ptr)?;
-                    w_beta.matvec_bf16(&self.eng, k, attn_in.ptr, beta_b.ptr)?;
-
-                    k.causal_conv1d_step(&self.eng, q_raw.ptr, conv_q.ptr, q_conv.ptr, q_c.ptr, qd as i32, g.conv_kernel_size as i32, 1, 1)?;
-                    k.causal_conv1d_step(&self.eng, k_raw.ptr, conv_k.ptr, k_conv.ptr, k_c.ptr, kd as i32, g.conv_kernel_size as i32, 1, 1)?;
-                    k.causal_conv1d_step(&self.eng, v_raw.ptr, conv_v.ptr, v_conv.ptr, v_c.ptr, vd as i32, g.conv_kernel_size as i32, 1, 1)?;
+                    k.causal_conv1d_step(&self.eng, scratch.gdp_q_raw.ptr, conv_q.ptr, q_conv.ptr, scratch.gdp_q_c.ptr, qd as i32, g.conv_kernel_size as i32, 1, 1)?;
+                    k.causal_conv1d_step(&self.eng, scratch.gdp_k_raw.ptr, conv_k.ptr, k_conv.ptr, scratch.gdp_k_c.ptr, kd as i32, g.conv_kernel_size as i32, 1, 1)?;
+                    k.causal_conv1d_step(&self.eng, scratch.gdp_v_raw.ptr, conv_v.ptr, v_conv.ptr, scratch.gdp_v_c.ptr, vd as i32, g.conv_kernel_size as i32, 1, 1)?;
 
                     k.gdp_step(
                         &self.eng,
-                        q_c.ptr, k_c.ptr, v_c.ptr, decay_b.ptr, beta_b.ptr,
-                        a_log.ptr, dt_bias.ptr, ssm.ptr, y_b.ptr,
+                        scratch.gdp_q_c.ptr, scratch.gdp_k_c.ptr, scratch.gdp_v_c.ptr,
+                        scratch.gdp_decay.ptr, scratch.gdp_beta.ptr,
+                        a_log.ptr, dt_bias.ptr, ssm.ptr, scratch.gdp_y.ptr,
                         g.n_v_heads as i32, g.qk_head_dim as i32, g.v_head_dim as i32,
                         g.num_householder as i32, lb,
                     )?;
                     // norm_before_gate = False: RMSNorm(y * silu(gate)) * o_norm.weight
                     k.rmsnorm_gated_before(
-                        &self.eng, y_b.ptr, gate_b.ptr, o_norm.ptr, yn_b.ptr,
+                        &self.eng, scratch.gdp_y.ptr, scratch.gdp_gate.ptr, o_norm.ptr, scratch.gdp_yn.ptr,
                         g.n_v_heads as i32, g.n_v_heads as i32, g.v_head_dim as i32, eps,
                     )?;
-                    wo.matvec_bf16(&self.eng, k, yn_b.ptr, attn_out.ptr)?;
+                    wo.matvec_bf16(&self.eng, k, slab, scratch.gdp_yn.ptr, scratch.attn_out.ptr)?;
                 }
                 (
                     MixerWeights::SparseMqa { wq, wk, wv, wo, indexer },
                     MixerState::SparseMqa { k_cache, v_cache, idx_k_cache },
                 ) => {
-                    let qd = cfg.n_heads * cfg.head_dim;
                     let kvd = cfg.n_kv_heads * cfg.head_dim;
-                    let q_b = self.eng.alloc(qd * 2)?;
-                    let k_b = self.eng.alloc(kvd * 2)?;
-                    let v_b = self.eng.alloc(kvd * 2)?;
-                    let ao_b = self.eng.alloc(qd * 2)?;
 
-                    wq.matvec_bf16(&self.eng, k, attn_in.ptr, q_b.ptr)?;
-                    wk.matvec_bf16(&self.eng, k, attn_in.ptr, k_b.ptr)?;
-                    wv.matvec_bf16(&self.eng, k, attn_in.ptr, v_b.ptr)?;
+                    wq.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.mqa_q.ptr)?;
+                    wk.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.mqa_k.ptr)?;
+                    wv.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, scratch.mqa_v.ptr)?;
 
                     let kv_off = (pos * kvd * 2) as u64;
-                    k.copy_bf16(&self.eng, k_cache.ptr + kv_off, k_b.ptr, kvd as i32)?;
-                    k.copy_bf16(&self.eng, v_cache.ptr + kv_off, v_b.ptr, kvd as i32)?;
+                    k.copy_bf16(&self.eng, k_cache.ptr + kv_off, scratch.mqa_k.ptr, kvd as i32)?;
+                    k.copy_bf16(&self.eng, v_cache.ptr + kv_off, scratch.mqa_v.ptr, kvd as i32)?;
                     let cur_len = pos + 1;
 
-                    let mut topk_buf: Option<DeviceBuf> = None;
-                    let n_sel = if let (Some(iw), Some(ikc), Some(dsa)) =
-                        (indexer.as_ref(), idx_k_cache.as_ref(), cfg.dsa.as_ref())
-                    {
-                        let q_in = self.eng.alloc(d * 2)?;
-                        let q_idx = self.eng.alloc(dsa.n_heads * dsa.head_dim * 2)?;
-                        let k_raw = self.eng.alloc(dsa.head_dim * 2)?;
-                        let k_idx = self.eng.alloc(dsa.head_dim * 2)?;
-                        let w_idx = self.eng.alloc(dsa.n_heads * 2)?;
-
-                        k.layernorm(&self.eng, attn_in.ptr, iw.q_input_norm_w.ptr, iw.q_input_norm_b.ptr, q_in.ptr, 1, d as i32, dsa.norm_eps)?;
-                        iw.wq_b.matvec_bf16(&self.eng, k, q_in.ptr, q_idx.ptr)?;
-                        iw.wk.matvec_bf16(&self.eng, k, attn_in.ptr, k_raw.ptr)?;
-                        k.layernorm(&self.eng, k_raw.ptr, iw.k_norm_w.ptr, iw.k_norm_b.ptr, k_idx.ptr, 1, dsa.head_dim as i32, dsa.norm_eps)?;
-                        iw.weights_proj.matvec_bf16(&self.eng, k, attn_in.ptr, w_idx.ptr)?;
-                        k.copy_bf16(&self.eng, ikc.ptr + (pos * dsa.head_dim * 2) as u64, k_idx.ptr, dsa.head_dim as i32)?;
+                    let (n_sel, topk_ptr) = if let (Some(iw), Some(ikc), Some(dsa), Some(idx_sc)) = (
+                        indexer.as_ref(),
+                        idx_k_cache.as_ref(),
+                        cfg.dsa.as_ref(),
+                        scratch.indexer.as_ref(),
+                    ) {
+                        k.layernorm(&self.eng, scratch.attn_in.ptr, iw.q_input_norm_w.ptr, iw.q_input_norm_b.ptr, idx_sc.q_in.ptr, 1, d as i32, dsa.norm_eps)?;
+                        iw.wq_b.matvec_bf16(&self.eng, k, slab, idx_sc.q_in.ptr, idx_sc.q_idx.ptr)?;
+                        iw.wk.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, idx_sc.k_raw.ptr)?;
+                        k.layernorm(&self.eng, idx_sc.k_raw.ptr, iw.k_norm_w.ptr, iw.k_norm_b.ptr, idx_sc.k_idx.ptr, 1, dsa.head_dim as i32, dsa.norm_eps)?;
+                        iw.weights_proj.matvec_bf16(&self.eng, k, slab, scratch.attn_in.ptr, idx_sc.w_idx.ptr)?;
+                        k.copy_bf16(&self.eng, ikc.ptr + (pos * dsa.head_dim * 2) as u64, idx_sc.k_idx.ptr, dsa.head_dim as i32)?;
 
                         if cur_len <= dsa.topk {
-                            cur_len
+                            (cur_len, 0u64)
                         } else {
-                            let scores_gpu = self.eng.alloc(cur_len * 4)?;
                             let ws = 1.0f32 / ((dsa.n_heads * dsa.head_dim) as f32).sqrt();
                             k.indexer_score(
-                                &self.eng, q_idx.ptr, ikc.ptr, w_idx.ptr, scores_gpu.ptr,
+                                &self.eng, idx_sc.q_idx.ptr, ikc.ptr, idx_sc.w_idx.ptr, idx_sc.scores.ptr,
                                 cur_len as i32, dsa.n_heads as i32, dsa.head_dim as i32, ws,
                             )?;
                             self.eng.sync()?;
-                            let scores_host = self.eng.download_f32(&scores_gpu, cur_len)?;
+                            let scores_host = self.eng.download_f32(&idx_sc.scores, cur_len)?;
                             let mut idxs: Vec<usize> = (0..cur_len).collect();
                             idxs.sort_by(|&a, &b| scores_host[b].total_cmp(&scores_host[a]).then_with(|| a.cmp(&b)));
                             idxs.truncate(dsa.topk);
                             idxs.sort_unstable();
-                            let i32_bytes: Vec<u8> = idxs.iter().flat_map(|&i| (i as i32).to_le_bytes()).collect();
-                            topk_buf = Some(self.eng.upload_bytes(&i32_bytes)?);
-                            dsa.topk
+                            let idxs_i32: Vec<i32> = idxs.into_iter().map(|i| i as i32).collect();
+                            self.eng.upload_i32_async(&idx_sc.topk, &idxs_i32)?;
+                            (dsa.topk, idx_sc.topk.ptr)
                         }
                     } else {
-                        cur_len
+                        (cur_len, 0u64)
                     };
 
                     let scale = 1.0f32 / (cfg.head_dim as f32).sqrt();
-                    let topk_ptr = topk_buf.as_ref().map(|b| b.ptr).unwrap_or(0);
                     k.sparse_mqa(
-                        &self.eng, q_b.ptr, k_cache.ptr, v_cache.ptr, topk_ptr, ao_b.ptr,
+                        &self.eng, scratch.mqa_q.ptr, k_cache.ptr, v_cache.ptr, topk_ptr, scratch.mqa_ao.ptr,
                         cfg.n_heads as i32, cfg.n_kv_heads as i32, cfg.head_dim as i32,
                         n_sel as i32, scale,
                     )?;
-                    wo.matvec_bf16(&self.eng, k, ao_b.ptr, attn_out.ptr)?;
+                    wo.matvec_bf16(&self.eng, k, slab, scratch.mqa_ao.ptr, scratch.attn_out.ptr)?;
                 }
                 _ => unreachable!(),
             }
 
             k.wide_write(
                 &self.eng,
-                streams.ptr,
-                attn_out.ptr,
+                scratch.streams.ptr,
+                scratch.attn_out.ptr,
                 0,
                 blk.attn_conn.write_logit.ptr,
                 blk.attn_conn.retention_logit.ptr,
@@ -1263,15 +1772,14 @@ impl Mistral5TensxModel {
                 FfnWeights::None => {}
                 FfnWeights::Dense { ffn_norm, conn, w1, w2 } => {
                     k.wide_read_rmsnorm(
-                        &self.eng, streams.ptr, conn.read_logit.ptr, ffn_norm.ptr, ffn_in.ptr,
+                        &self.eng, scratch.streams.ptr, conn.read_logit.ptr, ffn_norm.ptr, scratch.ffn_in.ptr,
                         1, ns as i32, d as i32, eps,
                     )?;
-                    let h1 = self.eng.alloc(cfg.hidden_dim * 2)?;
-                    w1.matvec_bf16(&self.eng, k, ffn_in.ptr, h1.ptr)?;
-                    k.clamped_relu2(&self.eng, h1.ptr, cfg.hidden_dim as i32, clamp_scale)?;
-                    w2.matvec_bf16(&self.eng, k, h1.ptr, ffn_out.ptr)?;
+                    w1.matvec_bf16(&self.eng, k, slab, scratch.ffn_in.ptr, scratch.dense_h1.ptr)?;
+                    k.clamped_relu2(&self.eng, scratch.dense_h1.ptr, cfg.hidden_dim as i32, clamp_scale)?;
+                    w2.matvec_bf16(&self.eng, k, slab, scratch.dense_h1.ptr, scratch.ffn_out.ptr)?;
                     k.wide_write(
-                        &self.eng, streams.ptr, ffn_out.ptr, 0,
+                        &self.eng, scratch.streams.ptr, scratch.ffn_out.ptr, 0,
                         conn.write_logit.ptr, conn.retention_logit.ptr, max_forget,
                         1, ns as i32, d as i32,
                     )?;
@@ -1286,15 +1794,14 @@ impl Mistral5TensxModel {
                     let sh = eh * m.num_shared_experts;
 
                     k.wide_read_rmsnorm(
-                        &self.eng, streams.ptr, conn.read_logit.ptr, ffn_norm.ptr, ffn_in.ptr,
+                        &self.eng, scratch.streams.ptr, conn.read_logit.ptr, ffn_norm.ptr, scratch.ffn_in.ptr,
                         1, ns as i32, d as i32, eps,
                     )?;
 
                     // Route using pre-attention shortcut
-                    let r_logits_gpu = self.eng.alloc(m.num_experts * 4)?;
-                    gate.matvec_f32(&self.eng, k, shortcut.ptr, r_logits_gpu.ptr)?;
+                    gate.matvec_f32(&self.eng, k, slab, scratch.shortcut.ptr, scratch.moe_r_logits.ptr)?;
                     self.eng.sync()?;
-                    let r_logits = self.eng.download_f32(&r_logits_gpu, m.num_experts)?;
+                    let r_logits = self.eng.download_f32(&scratch.moe_r_logits, m.num_experts)?;
                     let chosen = crate::mistral5_reference::route_sigmoid_bias(
                         &r_logits,
                         router_biases,
@@ -1302,37 +1809,34 @@ impl Mistral5TensxModel {
                         m.routed_scale,
                     );
 
-                    let latent = self.eng.alloc(ld * 2)?;
-                    down_proj.matvec_bf16(&self.eng, k, shortcut.ptr, latent.ptr)?;
-                    let routed_latent = self.eng.alloc(ld * 2)?;
-                    self.eng.zero_buf(&routed_latent)?;
-                    let eh_buf = self.eng.alloc(eh * 2)?;
-                    let eo_buf = self.eng.alloc(ld * 2)?;
+                    down_proj.matvec_bf16(&self.eng, k, slab, scratch.shortcut.ptr, scratch.moe_latent.ptr)?;
+                    self.eng.zero_buf(&scratch.moe_routed_latent)?;
 
                     let sub_idx = blk.spec.ffn_sublayer_idx.unwrap();
                     {
-                        let mut cache = self.expert_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut guard = self.expert_cache.lock().unwrap_or_else(|e| e.into_inner());
+                        let cache = guard
+                            .as_mut()
+                            .ok_or_else(|| anyhow!("Mistral5ExpertCache não inicializado"))?;
                         for (eid, ew) in chosen {
                             let w = cache.fetch_or_load(&self.eng, &self.bundle, sub_idx, eid)?;
-                            k.fp4_matvec(&self.eng, w.w1_w.ptr, w.w1_s.ptr, latent.ptr, eh_buf.ptr, eh as i32, ld as i32)?;
-                            k.clamped_relu2(&self.eng, eh_buf.ptr, eh as i32, clamp_scale)?;
-                            k.fp4_matvec(&self.eng, w.w2_w.ptr, w.w2_s.ptr, eh_buf.ptr, eo_buf.ptr, ld as i32, eh as i32)?;
-                            k.weighted_add(&self.eng, routed_latent.ptr, eo_buf.ptr, ew, ld as i32)?;
+                            k.fp4_matvec(&self.eng, w.w1_w, w.w1_s, scratch.moe_latent.ptr, scratch.moe_eh.ptr, eh as i32, ld as i32)?;
+                            k.clamped_relu2(&self.eng, scratch.moe_eh.ptr, eh as i32, clamp_scale)?;
+                            k.fp4_matvec(&self.eng, w.w2_w, w.w2_s, scratch.moe_eh.ptr, scratch.moe_eo.ptr, ld as i32, eh as i32)?;
+                            k.weighted_add(&self.eng, scratch.moe_routed_latent.ptr, scratch.moe_eo.ptr, ew, ld as i32)?;
                         }
                     }
 
-                    let routed_norm = self.eng.alloc(ld * 2)?;
-                    k.rmsnorm(&self.eng, routed_latent.ptr, latent_norm.ptr, routed_norm.ptr, 1, ld as i32, eps)?;
-                    up_proj.matvec_bf16(&self.eng, k, routed_norm.ptr, routed_out.ptr)?;
+                    k.rmsnorm(&self.eng, scratch.moe_routed_latent.ptr, latent_norm.ptr, scratch.moe_routed_norm.ptr, 1, ld as i32, eps)?;
+                    up_proj.matvec_bf16(&self.eng, k, slab, scratch.moe_routed_norm.ptr, scratch.routed_out.ptr)?;
 
                     // Shared expert on post-attention ffn_in
-                    let sh_buf = self.eng.alloc(sh * 2)?;
-                    shared_w1.matvec_bf16(&self.eng, k, ffn_in.ptr, sh_buf.ptr)?;
-                    k.clamped_relu2(&self.eng, sh_buf.ptr, sh as i32, clamp_scale)?;
-                    shared_w2.matvec_bf16(&self.eng, k, sh_buf.ptr, ffn_out.ptr)?;
+                    shared_w1.matvec_bf16(&self.eng, k, slab, scratch.ffn_in.ptr, scratch.moe_sh.ptr)?;
+                    k.clamped_relu2(&self.eng, scratch.moe_sh.ptr, sh as i32, clamp_scale)?;
+                    shared_w2.matvec_bf16(&self.eng, k, slab, scratch.moe_sh.ptr, scratch.ffn_out.ptr)?;
 
                     k.wide_write(
-                        &self.eng, streams.ptr, routed_out.ptr, ffn_out.ptr,
+                        &self.eng, scratch.streams.ptr, scratch.routed_out.ptr, scratch.ffn_out.ptr,
                         conn.write_logit.ptr, conn.retention_logit.ptr, max_forget,
                         1, ns as i32, d as i32,
                     )?;
@@ -1340,32 +1844,39 @@ impl Mistral5TensxModel {
             }
         }
 
-        st.seq_len += 1;
+        *seq_len += 1;
 
-        let final_h = self.eng.alloc(d * 2)?;
+        if !compute_logits {
+            return Ok(Vec::new());
+        }
+
         k.wide_read_rmsnorm(
             &self.eng,
-            streams.ptr,
+            scratch.streams.ptr,
             self.final_read_logit.ptr,
             self.final_norm.ptr,
-            final_h.ptr,
+            scratch.final_h.ptr,
             1,
             ns as i32,
             d as i32,
             eps,
         )?;
-        let logits_gpu = self.eng.alloc(cfg.vocab_size * 4)?;
-        self.lm_head.matvec_f32(&self.eng, k, final_h.ptr, logits_gpu.ptr)?;
+        self.lm_head
+            .matvec_f32(&self.eng, k, slab, scratch.final_h.ptr, scratch.logits_gpu.ptr)?;
         self.eng.sync()?;
-        self.eng.download_f32(&logits_gpu, cfg.vocab_size)
+        self.eng.download_f32(&scratch.logits_gpu, cfg.vocab_size)
     }
 
     pub fn forward_token(&self, token_id: u32) -> Result<Vec<f32>> {
+        self.forward_token_inner(token_id, true)
+    }
+
+    fn forward_token_inner(&self, token_id: u32, compute_logits: bool) -> Result<Vec<f32>> {
         let d = self.cfg.dim;
         let tid = token_id as usize;
         ensure!(tid < self.cfg.vocab_size, "Token ID fora do vocabulário: {tid}");
         let emb = &self.embed_host[tid * d..(tid + 1) * d];
-        self.forward_embedding(emb)
+        self.forward_embedding_inner(emb, compute_logits)
     }
 
     pub fn generate_controlled_with_progress<F>(
@@ -1396,15 +1907,16 @@ impl Mistral5TensxModel {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 break;
             }
+            let compute_logits = i + 1 == prompt_ids.len();
             if let Some(ve) = vision_embeds {
                 if tid == img_tok && vis_idx < ve.len() {
-                    logits = self.forward_embedding(&ve[vis_idx])?;
+                    logits = self.forward_embedding_inner(&ve[vis_idx], compute_logits)?;
                     vis_idx += 1;
                 } else {
-                    logits = self.forward_token(tid)?;
+                    logits = self.forward_token_inner(tid, compute_logits)?;
                 }
             } else {
-                logits = self.forward_token(tid)?;
+                logits = self.forward_token_inner(tid, compute_logits)?;
             }
             if let Some(p) = progress {
                 p.done.store(i + 1, Ordering::Relaxed);
@@ -1642,6 +2154,112 @@ mod tests {
     }
 
     #[test]
+    fn plan_expert_cache_slots_caps_to_free_vram() {
+        let slot_bytes = Mistral5ExpertCache::slot_bytes_for(4096, 768);
+        assert_eq!(slot_bytes, 3_342_336);
+        let total_experts = 28 * 512;
+        // 1900 MiB free - 896 MiB headroom = 1004 MiB = 1_052_770_304 bytes -> 314 slots
+        let slots = plan_expert_cache_slots(
+            1050,
+            total_experts,
+            slot_bytes,
+            1900 * 1024 * 1024,
+            VRAM_HEADROOM_BYTES,
+        );
+        assert_eq!(slots, 314);
+        assert!(slots * slot_bytes <= (1900 * 1024 * 1024 - VRAM_HEADROOM_BYTES));
+
+        // Less free VRAM than headroom returns safe minimum 1 when total_experts > 0
+        assert_eq!(
+            plan_expert_cache_slots(1050, total_experts, slot_bytes, 500 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            1
+        );
+        // Zero experts returns 0
+        assert_eq!(
+            plan_expert_cache_slots(1050, 0, slot_bytes, 4 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            0
+        );
+        // When requested_slots == 0, default auto cap is 256
+        assert_eq!(
+            plan_expert_cache_slots(0, total_experts, slot_bytes, 4 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            256
+        );
+    }
+
+    #[test]
+    fn host_bf16_weight_chunked_stage_slab_matches_cpu() {
+        let Ok(eng) = CudaEngine::new(0) else {
+            eprintln!("SKIP: CUDA indisponível");
+            return;
+        };
+        eng.bind_current_thread().unwrap();
+        let kernels = Mistral5CudaKernels::load(&eng).unwrap();
+        let rows = 17usize;
+        let cols = 32usize;
+        let mut seed = 0x51a7_cafe_1234_5678u64;
+        let w_f32: Vec<f32> = rand_vec(&mut seed, rows * cols, 0.4)
+            .into_iter()
+            .map(|v| bf16_to_f32(f32_to_bf16(v)))
+            .collect();
+        let x_f32: Vec<f32> = rand_vec(&mut seed, cols, 0.5)
+            .into_iter()
+            .map(|v| bf16_to_f32(f32_to_bf16(v)))
+            .collect();
+        let w_bytes = bf16_bytes_from_f32(&w_f32);
+        let x_u16: Vec<u16> = x_f32.iter().map(|&v| f32_to_bf16(v)).collect();
+
+        let expected: Vec<f32> = (0..rows)
+            .map(|r| {
+                (0..cols)
+                    .map(|c| w_f32[r * cols + c] * x_f32[c])
+                    .sum::<f32>()
+            })
+            .collect();
+
+        // Slab holds at most 4 rows (< 17 rows) to force multi-chunk row slicing.
+        let slab = eng.alloc(4 * cols * 2).unwrap();
+        let x_gpu = eng.upload_u16(&x_u16).unwrap();
+        let out_f32 = eng.alloc(rows * 4).unwrap();
+        let out_bf16 = eng.alloc(rows * 2).unwrap();
+
+        let mut pinned = eng.alloc_pinned(w_bytes.len()).unwrap();
+        pinned.as_mut_slice()[..w_bytes.len()].copy_from_slice(&w_bytes);
+        let w_pinned = Bf16Weight::HostPinned {
+            pinned,
+            rows,
+            cols,
+        };
+        let w_vec = Bf16Weight::HostVec {
+            bytes: w_bytes,
+            rows,
+            cols,
+        };
+
+        for (label, w) in [("HostPinned", &w_pinned), ("HostVec", &w_vec)] {
+            eng.zero_buf(&out_f32).unwrap();
+            w.matvec_f32(&eng, &kernels, Some(&slab), x_gpu.ptr, out_f32.ptr)
+                .unwrap();
+            eng.sync().unwrap();
+            let got_f32 = eng.download_f32(&out_f32, rows).unwrap();
+            for r in 0..rows {
+                let diff = (got_f32[r] - expected[r]).abs();
+                assert!(diff < 1e-4, "{label} f32 row {r}: got={} expected={}", got_f32[r], expected[r]);
+            }
+
+            eng.zero_buf(&out_bf16).unwrap();
+            w.matvec_bf16(&eng, &kernels, Some(&slab), x_gpu.ptr, out_bf16.ptr)
+                .unwrap();
+            eng.sync().unwrap();
+            let got_bf16 = eng.download_u16(&out_bf16, rows).unwrap();
+            for r in 0..rows {
+                let exp_bf16 = bf16_to_f32(f32_to_bf16(expected[r]));
+                let diff = (bf16_to_f32(got_bf16[r]) - exp_bf16).abs();
+                assert!(diff < 1e-3, "{label} bf16 row {r}: got={} expected={}", bf16_to_f32(got_bf16[r]), exp_bf16);
+            }
+        }
+    }
+
+    #[test]
     fn synthetic_mistral5_cuda_matches_cpu_reference() {
         if CudaEngine::new(0).is_err() {
             eprintln!("SKIP: CUDA indisponível");
@@ -1858,7 +2476,26 @@ mod tests {
         let model = Mistral5TensxModel::load(&dst, 16, 4, true).unwrap();
         let mut cpu_st = CpuMistral5State::new();
 
-        for &tok in &[1u32, 42, 7, 13] {
+        // Warm up first token (ensures staging/upload pool slots are initialized)
+        let (free_after_first, _) = {
+            let gpu_logits = model.forward_token(1).unwrap();
+            let cpu_logits = forward_token_cpu(&p, &specs, &cpu_w, &mut cpu_st, 1);
+            let max_abs = gpu_logits
+                .iter()
+                .zip(cpu_logits.iter())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            let gpu_top = gpu_logits.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+            let cpu_top = cpu_logits.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
+            assert!(
+                max_abs < 0.05,
+                "tok=1: max_abs={max_abs} muito alto (gpu_top={gpu_top}, cpu_top={cpu_top})"
+            );
+            assert_eq!(gpu_top, cpu_top, "tok=1: top-1 divergiu");
+            model.eng.mem_info().unwrap()
+        };
+
+        for &tok in &[42u32, 7, 13] {
             let gpu_logits = model.forward_token(tok).unwrap();
             let cpu_logits = forward_token_cpu(&p, &specs, &cpu_w, &mut cpu_st, tok as usize);
             let max_abs = gpu_logits
@@ -1874,6 +2511,11 @@ mod tests {
             );
             assert_eq!(gpu_top, cpu_top, "tok={tok}: top-1 divergiu");
         }
+        let (free_after_all, _) = model.eng.mem_info().unwrap();
+        assert_eq!(
+            free_after_all, free_after_first,
+            "VRAM livre caiu durante forward passes: {free_after_first} -> {free_after_all}"
+        );
         let (hits, misses) = model.expert_cache_stats();
         assert!(hits + misses > 0);
         let _ = fs::remove_dir_all(&root);

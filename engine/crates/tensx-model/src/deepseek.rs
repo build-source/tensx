@@ -625,17 +625,25 @@ impl LinearWeight {
             };
             let need = w_raw.bytes.len() + s_raw.bytes.len();
             if *vram_budget >= need {
-                let w = eng.upload_bytes(&w_raw.bytes)?;
-                let s = eng.upload_bytes(&s_raw.bytes)?;
-                *vram_budget = vram_budget.saturating_sub(w.bytes + s.bytes);
-                return Ok(Self::GpuFp8 {
-                    w,
-                    s,
-                    rows,
-                    cols: cols_stored,
-                    block_r,
-                    block_c,
-                });
+                let uploaded = eng
+                    .upload_bytes(&w_raw.bytes)
+                    .and_then(|w| eng.upload_bytes(&s_raw.bytes).map(|s| (w, s)));
+                match uploaded {
+                    Ok((w, s)) => {
+                        *vram_budget = vram_budget.saturating_sub(w.bytes + s.bytes);
+                        return Ok(Self::GpuFp8 {
+                            w,
+                            s,
+                            rows,
+                            cols: cols_stored,
+                            block_r,
+                            block_c,
+                        });
+                    }
+                    Err(_) => {
+                        *vram_budget = 0;
+                    }
+                }
             }
             let mut pw = eng.alloc_pinned(w_raw.bytes.len())?;
             pw.as_mut_slice()[..w_raw.bytes.len()].copy_from_slice(&w_raw.bytes);
@@ -665,22 +673,27 @@ impl LinearWeight {
             other => bail!("Dtype não suportado em {wname}: {other}"),
         };
         if *vram_budget >= bf16_bytes.len() {
-            let w = eng.upload_bytes(&bf16_bytes)?;
-            *vram_budget = vram_budget.saturating_sub(w.bytes);
-            Ok(Self::GpuBf16 {
-                w,
-                rows,
-                cols: cols_stored,
-            })
-        } else {
-            let mut pw = eng.alloc_pinned(bf16_bytes.len())?;
-            pw.as_mut_slice()[..bf16_bytes.len()].copy_from_slice(&bf16_bytes);
-            Ok(Self::PinnedBf16 {
-                w: pw,
-                rows,
-                cols: cols_stored,
-            })
+            match eng.upload_bytes(&bf16_bytes) {
+                Ok(w) => {
+                    *vram_budget = vram_budget.saturating_sub(w.bytes);
+                    return Ok(Self::GpuBf16 {
+                        w,
+                        rows,
+                        cols: cols_stored,
+                    });
+                }
+                Err(_) => {
+                    *vram_budget = 0;
+                }
+            }
         }
+        let mut pw = eng.alloc_pinned(bf16_bytes.len())?;
+        pw.as_mut_slice()[..bf16_bytes.len()].copy_from_slice(&bf16_bytes);
+        Ok(Self::PinnedBf16 {
+            w: pw,
+            rows,
+            cols: cols_stored,
+        })
     }
 
     fn from_bf16_u16(
@@ -693,16 +706,22 @@ impl LinearWeight {
         let bytes: &[u8] =
             unsafe { std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 2) };
         if *vram_budget >= bytes.len() {
-            let w = eng.upload_bytes(bytes)?;
-            *vram_budget = vram_budget.saturating_sub(w.bytes);
-            Ok(Self::GpuBf16 { w, rows, cols })
-        } else {
-            let mut pw = eng.alloc_pinned(bytes.len())?;
-            pw.as_mut_slice()[..bytes.len()].copy_from_slice(bytes);
-            Ok(Self::PinnedBf16 { w: pw, rows, cols })
+            match eng.upload_bytes(bytes) {
+                Ok(w) => {
+                    *vram_budget = vram_budget.saturating_sub(w.bytes);
+                    return Ok(Self::GpuBf16 { w, rows, cols });
+                }
+                Err(_) => {
+                    *vram_budget = 0;
+                }
+            }
         }
+        let mut pw = eng.alloc_pinned(bytes.len())?;
+        pw.as_mut_slice()[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self::PinnedBf16 { w: pw, rows, cols })
     }
 
+    #[allow(dead_code)]
     fn vram_bytes(&self) -> usize {
         match self {
             Self::GpuFp8 { w, s, .. } => w.bytes + s.bytes,
@@ -906,32 +925,52 @@ impl HostF32Linear {
 }
 
 // ============================================================================
-// 4. LRU Expert Cache (FP4 E2M1x2 + UE8M0, or BF16/FP8 fallback)
+// 4. Pre-allocated LRU Expert Cache (FP4 E2M1x2 + UE8M0, or BF16/FP8 fallback)
 // ============================================================================
 
-enum ExpertMatrix {
+#[derive(Copy, Clone)]
+enum ExpertMatrixKind {
     Fp4 {
-        packed: DeviceBuf,
-        scale: DeviceBuf,
         rows: usize,
         cols: usize,
     },
     Fp8 {
-        w: DeviceBuf,
-        scale: DeviceBuf,
         rows: usize,
         cols: usize,
         block_r: usize,
         block_c: usize,
     },
     Bf16 {
-        w: DeviceBuf,
         rows: usize,
         cols: usize,
     },
 }
 
-impl ExpertMatrix {
+#[derive(Copy, Clone)]
+struct ExpertMatrixLayout {
+    kind: ExpertMatrixKind,
+    off_w: usize,
+    w_bytes: usize,
+    off_s: usize,
+    s_bytes: usize,
+}
+
+#[derive(Copy, Clone)]
+struct ExpertSlotLayout {
+    w1: ExpertMatrixLayout,
+    w2: ExpertMatrixLayout,
+    w3: ExpertMatrixLayout,
+    slot_bytes: usize,
+}
+
+#[derive(Copy, Clone)]
+struct ExpertMatrixView {
+    kind: ExpertMatrixKind,
+    w_ptr: CuDevicePtr,
+    s_ptr: CuDevicePtr,
+}
+
+impl ExpertMatrixView {
     fn matvec(
         &self,
         eng: &CudaEngine,
@@ -939,130 +978,215 @@ impl ExpertMatrix {
         x_ptr: CuDevicePtr,
         out_ptr: CuDevicePtr,
     ) -> Result<()> {
-        match self {
-            Self::Fp4 {
-                packed,
-                scale,
-                rows,
-                cols,
-            } => k.fp4_matvec(eng, packed.ptr, scale.ptr, x_ptr, out_ptr, *rows as i32, *cols as i32),
-            Self::Fp8 {
-                w,
-                scale,
+        match self.kind {
+            ExpertMatrixKind::Fp4 { rows, cols } => {
+                k.fp4_matvec(eng, self.w_ptr, self.s_ptr, x_ptr, out_ptr, rows as i32, cols as i32)
+            }
+            ExpertMatrixKind::Fp8 {
                 rows,
                 cols,
                 block_r,
                 block_c,
             } => k.fp8_matvec(
                 eng,
-                w.ptr,
-                scale.ptr,
+                self.w_ptr,
+                self.s_ptr,
                 x_ptr,
                 out_ptr,
-                *rows as i32,
-                *cols as i32,
-                *block_r as i32,
-                *block_c as i32,
+                rows as i32,
+                cols as i32,
+                block_r as i32,
+                block_c as i32,
             ),
-            Self::Bf16 { w, rows, cols } => {
-                eng.bf16_gemm_nt(x_ptr, w.ptr, out_ptr, 1, *rows as i32, *cols as i32)
+            ExpertMatrixKind::Bf16 { rows, cols } => {
+                eng.bf16_gemm_nt(x_ptr, self.w_ptr, out_ptr, 1, rows as i32, cols as i32)
             }
         }
     }
 }
 
-struct CachedExpert {
-    w1: ExpertMatrix,
-    w2: ExpertMatrix,
-    w3: ExpertMatrix,
-    last_used: u64,
+#[derive(Copy, Clone)]
+struct ExpertSlotView {
+    w1: ExpertMatrixView,
+    w2: ExpertMatrixView,
+    w3: ExpertMatrixView,
 }
 
 struct DeepseekExpertCache {
-    capacity: usize,
-    block_size: [usize; 2],
+    arena: DeviceBuf,
+    layout: ExpertSlotLayout,
+    #[allow(dead_code)]
+    slots: usize,
+    map: HashMap<(usize, usize), usize>,
+    owner: Vec<Option<(usize, usize)>>,
+    last_used: Vec<u64>,
     clock: u64,
-    hits: u64,
-    misses: u64,
-    entries: HashMap<(usize, usize), CachedExpert>,
+    pub(crate) hits: u64,
+    pub(crate) misses: u64,
 }
 
 impl DeepseekExpertCache {
-    fn new(capacity: usize, block_size: [usize; 2]) -> Self {
-        Self {
-            capacity: capacity.max(1),
-            block_size,
-            clock: 0,
-            hits: 0,
-            misses: 0,
-            entries: HashMap::new(),
-        }
-    }
-
-    fn load_matrix(
+    fn probe_matrix(
         bundle: &TensxBundle,
-        eng: &CudaEngine,
         canonical: &str,
         block_size: [usize; 2],
-    ) -> Result<ExpertMatrix> {
+        cursor: &mut usize,
+    ) -> Result<ExpertMatrixLayout> {
         let wname = find_tensor_name(bundle, canonical)
             .with_context(|| format!("Peso expert ausente: {canonical}"))?;
         let seg = bundle.segment(&wname).unwrap();
         let shape = seg.shape.clone().context("Shape ausente em expert")?;
+        ensure!(shape.len() == 2, "Shape 2D esperado em expert {wname}: {:?}", shape);
         let rows = shape[0];
         let cols_stored = shape[1];
         let dt = seg.dtype.as_deref().unwrap_or("BF16");
 
-        if let Some(sname) = find_scale_name(bundle, &wname) {
+        let (kind, w_bytes, s_bytes) = if let Some(sname) = find_scale_name(bundle, &wname) {
             let sseg = bundle.segment(&sname).unwrap();
             let fallback_shape = [rows, 1];
             let s_shape = sseg.shape.as_deref().unwrap_or(&fallback_shape);
-            let w_raw = bundle.read_raw_bytes(&wname, false)?;
-            let s_raw = bundle.read_raw_bytes(&sname, false)?;
-            if is_fp4_dtype(Some(dt)) && s_raw.bytes.len() == rows * ((cols_stored * 2) / 32) {
-                return Ok(ExpertMatrix::Fp4 {
-                    packed: eng.upload_bytes(&w_raw.bytes)?,
-                    scale: eng.upload_bytes(&s_raw.bytes)?,
-                    rows,
-                    cols: cols_stored * 2,
-                });
-            }
-            let br = block_size[0].max(1);
-            let bc = block_size[1].max(1);
-            let (block_r, block_c) = if s_raw.bytes.len() == rows.div_ceil(br) * cols_stored.div_ceil(bc) {
-                (br, bc)
-            } else {
+            let s_bytes: usize = s_shape.iter().product();
+            let w_bytes = rows * cols_stored;
+            if is_fp4_dtype(Some(dt)) && s_bytes == rows * ((cols_stored * 2) / 32) {
                 (
-                    (rows / s_shape[0].max(1)).max(1),
-                    (cols_stored / s_shape[1].max(1)).max(1),
+                    ExpertMatrixKind::Fp4 {
+                        rows,
+                        cols: cols_stored * 2,
+                    },
+                    w_bytes,
+                    s_bytes,
                 )
-            };
-            return Ok(ExpertMatrix::Fp8 {
-                w: eng.upload_bytes(&w_raw.bytes)?,
-                scale: eng.upload_bytes(&s_raw.bytes)?,
-                rows,
-                cols: cols_stored,
-                block_r,
-                block_c,
-            });
-        }
-        let raw = bundle.read_raw_bytes(&wname, false)?;
-        let bytes = match raw.dtype.as_str() {
-            "BF16" => raw.bytes,
-            "F32" => raw
-                .bytes
-                .chunks_exact(4)
-                .flat_map(|c| {
-                    f32_to_bf16(f32::from_le_bytes([c[0], c[1], c[2], c[3]])).to_le_bytes()
-                })
-                .collect(),
-            other => bail!("Dtype não suportado em expert {wname}: {other}"),
+            } else {
+                let br = block_size[0].max(1);
+                let bc = block_size[1].max(1);
+                let (block_r, block_c) =
+                    if s_bytes == rows.div_ceil(br) * cols_stored.div_ceil(bc) {
+                        (br, bc)
+                    } else {
+                        (
+                            (rows / s_shape[0].max(1)).max(1),
+                            (cols_stored / s_shape[1].max(1)).max(1),
+                        )
+                    };
+                (
+                    ExpertMatrixKind::Fp8 {
+                        rows,
+                        cols: cols_stored,
+                        block_r,
+                        block_c,
+                    },
+                    w_bytes,
+                    s_bytes,
+                )
+            }
+        } else {
+            (
+                ExpertMatrixKind::Bf16 {
+                    rows,
+                    cols: cols_stored,
+                },
+                rows * cols_stored * 2,
+                0,
+            )
         };
-        Ok(ExpertMatrix::Bf16 {
-            w: eng.upload_bytes(&bytes)?,
-            rows,
-            cols: cols_stored,
+
+        let off_w = *cursor;
+        *cursor += align256(w_bytes);
+        let off_s = *cursor;
+        if s_bytes > 0 {
+            *cursor += align256(s_bytes);
+        }
+        Ok(ExpertMatrixLayout {
+            kind,
+            off_w,
+            w_bytes,
+            off_s,
+            s_bytes,
         })
+    }
+
+    fn probe_slot_layout(bundle: &TensxBundle, block_size: [usize; 2]) -> Result<ExpertSlotLayout> {
+        let mut cursor = 0usize;
+        let base = "layers.0.ffn.experts.0";
+        let w1 = Self::probe_matrix(bundle, &format!("{base}.w1.weight"), block_size, &mut cursor)?;
+        let w2 = Self::probe_matrix(bundle, &format!("{base}.w2.weight"), block_size, &mut cursor)?;
+        let w3 = Self::probe_matrix(bundle, &format!("{base}.w3.weight"), block_size, &mut cursor)?;
+        Ok(ExpertSlotLayout {
+            w1,
+            w2,
+            w3,
+            slot_bytes: cursor,
+        })
+    }
+
+    fn new(eng: &CudaEngine, layout: ExpertSlotLayout, slots: usize) -> Result<Self> {
+        let slots = slots.max(1);
+        let total = layout
+            .slot_bytes
+            .checked_mul(slots)
+            .ok_or_else(|| anyhow!("Overflow no tamanho do cache LRU de especialistas DeepSeek"))?;
+        let arena = eng.alloc(total)?;
+        Ok(Self {
+            arena,
+            layout,
+            slots,
+            map: HashMap::with_capacity(slots),
+            owner: vec![None; slots],
+            last_used: vec![0; slots],
+            clock: 0,
+            hits: 0,
+            misses: 0,
+        })
+    }
+
+    fn slot_view(&self, slot: usize) -> ExpertSlotView {
+        let base = self.arena.ptr + (slot * self.layout.slot_bytes) as u64;
+        let mk = |ml: ExpertMatrixLayout| ExpertMatrixView {
+            kind: ml.kind,
+            w_ptr: base + ml.off_w as u64,
+            s_ptr: if ml.s_bytes > 0 {
+                base + ml.off_s as u64
+            } else {
+                0
+            },
+        };
+        ExpertSlotView {
+            w1: mk(self.layout.w1),
+            w2: mk(self.layout.w2),
+            w3: mk(self.layout.w3),
+        }
+    }
+
+    fn upload_tensor_checked(
+        bundle: &TensxBundle,
+        eng: &CudaEngine,
+        name: &str,
+        dst: CuDevicePtr,
+        expected_len: usize,
+        owned_bufs: &mut Vec<Vec<u8>>,
+    ) -> Result<()> {
+        let seg = bundle
+            .segment(name)
+            .with_context(|| format!("Tensor de especialista DeepSeek ausente: {name}"))?;
+        if seg.codec == "raw" {
+            let slice = bundle.raw_tensor_view(name)?;
+            ensure!(
+                slice.len() == expected_len,
+                "Tamanho inesperado em {name}: {} != {expected_len}",
+                slice.len()
+            );
+            eng.upload_bytes_range(dst, slice)
+        } else {
+            let owned = bundle.read_raw_bytes(name, false)?.bytes;
+            ensure!(
+                owned.len() == expected_len,
+                "Tamanho inesperado em {name}: {} != {expected_len}",
+                owned.len()
+            );
+            eng.upload_bytes_range(dst, &owned)?;
+            owned_bufs.push(owned);
+            Ok(())
+        }
     }
 
     fn get_or_load(
@@ -1071,30 +1195,90 @@ impl DeepseekExpertCache {
         eng: &CudaEngine,
         layer: usize,
         expert: usize,
-    ) -> Result<&CachedExpert> {
-        self.clock += 1;
+    ) -> Result<ExpertSlotView> {
+        self.clock = self.clock.wrapping_add(1);
+        let tick = self.clock;
         let key = (layer, expert);
-        if self.entries.contains_key(&key) {
+        if let Some(&slot) = self.map.get(&key) {
+            self.last_used[slot] = tick;
             self.hits += 1;
-            let entry = self.entries.get_mut(&key).unwrap();
-            entry.last_used = self.clock;
-            return Ok(self.entries.get(&key).unwrap());
+            return Ok(self.slot_view(slot));
         }
         self.misses += 1;
-        if self.entries.len() >= self.capacity {
-            if let Some((&evict_key, _)) = self.entries.iter().min_by_key(|(_, e)| e.last_used) {
-                self.entries.remove(&evict_key);
+        let victim = if let Some(empty) = self.owner.iter().position(Option::is_none) {
+            empty
+        } else {
+            self.last_used
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, &ts)| ts)
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+        };
+        if let Some(old_key) = self.owner[victim].take() {
+            self.map.remove(&old_key);
+        }
+
+        let base = format!("layers.{layer}.ffn.experts.{expert}");
+        let view = self.slot_view(victim);
+        let matrices = [
+            ("w1.weight", self.layout.w1, view.w1),
+            ("w2.weight", self.layout.w2, view.w2),
+            ("w3.weight", self.layout.w3, view.w3),
+        ];
+        // Mantém buffers descomprimidos/convertidos vivos até o eng.sync() final.
+        let mut owned_bufs: Vec<Vec<u8>> = Vec::new();
+        for (suffix, ml, mv) in matrices {
+            let wname = find_tensor_name(bundle, &format!("{base}.{suffix}"))
+                .with_context(|| format!("Peso expert ausente: {base}.{suffix}"))?;
+            if ml.s_bytes > 0 {
+                let sname = find_scale_name(bundle, &wname)
+                    .with_context(|| format!("Scale expert ausente para {wname}"))?;
+                Self::upload_tensor_checked(bundle, eng, &wname, mv.w_ptr, ml.w_bytes, &mut owned_bufs)?;
+                Self::upload_tensor_checked(bundle, eng, &sname, mv.s_ptr, ml.s_bytes, &mut owned_bufs)?;
+            } else {
+                let seg = bundle.segment(&wname).unwrap();
+                if seg.codec == "raw" && seg.dtype.as_deref() == Some("BF16") {
+                    let slice = bundle.raw_tensor_view(&wname)?;
+                    ensure!(
+                        slice.len() == ml.w_bytes,
+                        "Tamanho inesperado em {wname}: {} != {}",
+                        slice.len(),
+                        ml.w_bytes
+                    );
+                    eng.upload_bytes_range(mv.w_ptr, slice)?;
+                } else {
+                    let raw = bundle.read_raw_bytes(&wname, false)?;
+                    let bytes = match raw.dtype.as_str() {
+                        "BF16" => raw.bytes,
+                        "F32" => raw
+                            .bytes
+                            .chunks_exact(4)
+                            .flat_map(|c| {
+                                f32_to_bf16(f32::from_le_bytes([c[0], c[1], c[2], c[3]])).to_le_bytes()
+                            })
+                            .collect(),
+                        other => bail!("Dtype não suportado em expert {wname}: {other}"),
+                    };
+                    ensure!(
+                        bytes.len() == ml.w_bytes,
+                        "Tamanho inesperado em {wname}: {} != {}",
+                        bytes.len(),
+                        ml.w_bytes
+                    );
+                    eng.upload_bytes_range(mv.w_ptr, &bytes)?;
+                    owned_bufs.push(bytes);
+                }
             }
         }
-        let base = format!("layers.{layer}.ffn.experts.{expert}");
-        let entry = CachedExpert {
-            w1: Self::load_matrix(bundle, eng, &format!("{base}.w1.weight"), self.block_size)?,
-            w2: Self::load_matrix(bundle, eng, &format!("{base}.w2.weight"), self.block_size)?,
-            w3: Self::load_matrix(bundle, eng, &format!("{base}.w3.weight"), self.block_size)?,
-            last_used: self.clock,
-        };
-        self.entries.insert(key, entry);
-        Ok(self.entries.get(&key).unwrap())
+        if !owned_bufs.is_empty() {
+            eng.sync()?;
+        }
+
+        self.owner[victim] = Some(key);
+        self.last_used[victim] = tick;
+        self.map.insert(key, victim);
+        Ok(view)
     }
 }
 
@@ -1239,8 +1423,33 @@ impl DeepseekRuntime {
 // 6. DeepseekTensxModel
 // ============================================================================
 
+const VRAM_HEADROOM_BYTES: usize = 896 * 1024 * 1024;
 const MAX_STREAM_SLAB_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SCALE_SLAB_BYTES: usize = 8 * 1024 * 1024;
+
+#[inline]
+fn align256(n: usize) -> usize {
+    (n + 255) & !255
+}
+
+fn plan_expert_cache_slots(
+    requested_slots: usize,
+    total_experts: usize,
+    slot_bytes: usize,
+    free_after_bytes: usize,
+    headroom_bytes: usize,
+) -> usize {
+    if total_experts == 0 || slot_bytes == 0 {
+        return 0;
+    }
+    let cap = if requested_slots > 0 {
+        requested_slots.min(total_experts)
+    } else {
+        256usize.min(total_experts)
+    };
+    let avail = free_after_bytes.saturating_sub(headroom_bytes);
+    (avail / slot_bytes).min(cap).max(1)
+}
 
 pub struct DeepseekTensxModel {
     pub eng: Arc<CudaEngine>,
@@ -1292,33 +1501,7 @@ impl DeepseekTensxModel {
         eng.bind_current_thread()?;
         let kernels = DeepseekCudaKernels::load(&eng)?;
 
-        let (free_vram, _total_vram) = eng.mem_info()?;
-        let effective_slots = expert_cache_slots
-            .max(cfg.num_experts_per_tok * 2)
-            .min(cfg.num_hidden_layers.saturating_mul(cfg.n_routed_experts.max(1)));
-        let expert_reserve = {
-            let mi = cfg.moe_intermediate_size;
-            let h_est = cfg.hidden_size;
-            let elems = mi.saturating_mul(h_est).saturating_mul(3);
-            let slot_est = match root
-                .quantization_config
-                .as_ref()
-                .and_then(|q| q.expert_dtype.as_deref())
-                .map(|s| s.to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("fp4") | Some("e2m1") => elems / 2 + elems / 32,
-                Some("fp8") | Some("e4m3") => elems + elems / (block_size[0].max(1) * block_size[1].max(1)),
-                _ => elems.saturating_mul(2),
-            };
-            slot_est.saturating_mul(effective_slots)
-        };
-        let mut vram_budget = free_vram.saturating_sub(
-            (640 * 1024 * 1024usize)
-                .saturating_add(MAX_STREAM_SLAB_BYTES)
-                .saturating_add(MAX_SCALE_SLAB_BYTES)
-                .saturating_add(expert_reserve),
-        );
+        let (free_initial, _total_vram) = eng.mem_info()?;
 
         let embed_name = find_tensor_name(&bundle, "embed.weight")
             .ok_or_else(|| anyhow!("embed.weight ausente"))?;
@@ -1334,10 +1517,6 @@ impl DeepseekTensxModel {
         } else {
             None
         };
-
-        let (final_norm, final_norm_is_f32) =
-            read_norm_buf(&bundle, &eng, "norm.weight", verify_sha256)?;
-        let head = LinearWeight::load(&bundle, &eng, "head.weight", block_size, &mut vram_budget, verify_sha256)?;
 
         let engram_layout = EngramLayout::from_config(
             &cfg.engram_layer_ids,
@@ -1365,13 +1544,133 @@ impl DeepseekTensxModel {
             .as_ref()
             .is_some_and(|v| v.num_hidden_layers > 0);
 
-        let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
+        // Aloca TODOS os buffers fixos (norma final, RoPE, KV caches e scratch buffers)
+        // antes de medir VRAM livre para pesos densos e cache LRU de especialistas.
+        let (final_norm, final_norm_is_f32) =
+            read_norm_buf(&bundle, &eng, "norm.weight", verify_sha256)?;
+
+        let win_angles: Vec<f32> = precompute_rope_angles(
+            cfg.qk_rope_head_dim,
+            max_seq,
+            0,
+            cfg.rope_theta,
+            1.0,
+            32.0,
+            1.0,
+        )
+        .into_iter()
+        .flatten()
+        .collect();
+        let (orig_seq, factor, bf, bs) = match &cfg.rope_scaling {
+            Some(rs) => (
+                rs.original_max_position_embeddings,
+                rs.factor,
+                rs.beta_fast,
+                rs.beta_slow,
+            ),
+            None => (0, 1.0, 32.0, 1.0),
+        };
+        let comp_angles: Vec<f32> = precompute_rope_angles(
+            cfg.qk_rope_head_dim,
+            max_seq,
+            orig_seq,
+            cfg.compress_rope_theta,
+            factor,
+            bf,
+            bs,
+        )
+        .into_iter()
+        .flatten()
+        .collect();
+        let window_freqs_dev = eng.upload_f32(&win_angles)?;
+        let compress_freqs_dev = eng.upload_f32(&comp_angles)?;
+
         let mut window_kv_cache = Vec::with_capacity(cfg.num_hidden_layers);
         let mut compress_kv_cache = Vec::with_capacity(cfg.num_hidden_layers);
         let mut index_k_cache = Vec::with_capacity(cfg.num_hidden_layers);
         let mut comp_kv_state = Vec::with_capacity(cfg.num_hidden_layers);
         let mut comp_score_state = Vec::with_capacity(cfg.num_hidden_layers);
-        let mut weight_vram_bytes = final_norm.bytes + head.vram_bytes();
+        for l in 0..cfg.num_hidden_layers {
+            let ratio = cfg.compress_ratios[l];
+            let is_kv_source = kv_sources.contains(&l);
+            window_kv_cache.push(eng.alloc_zeroed(cfg.sliding_window * cfg.head_dim * 2)?);
+            if is_kv_source {
+                let comp_cap = (max_seq / ratio).max(1);
+                compress_kv_cache.push(Some(eng.alloc_zeroed(comp_cap * cfg.head_dim * 2)?));
+                index_k_cache.push(Some(eng.alloc_zeroed(comp_cap * cfg.index_head_dim.max(1) * 2)?));
+                comp_kv_state.push(Some(Vec::new()));
+                comp_score_state.push(Some(Vec::new()));
+            } else {
+                compress_kv_cache.push(None);
+                index_k_cache.push(None);
+                comp_kv_state.push(None);
+                comp_score_state.push(None);
+            }
+        }
+
+        let max_comp_cap = max_seq.max(1);
+        let max_eng_cols = engram_layout
+            .as_ref()
+            .map(|l| l.n_hash_cols() * l.head_dim)
+            .unwrap_or(1)
+            .max(1);
+        let mix_hc = (2 + cfg.hc_mult) * cfg.hc_mult;
+        let idx_q_dim = (cfg.index_n_heads * cfg.index_head_dim).max(1);
+        let idx_h = cfg.index_n_heads.max(1);
+        let idx_d = cfg.index_head_dim.max(1);
+
+        let h_a = eng.alloc(cfg.hc_mult * cfg.hidden_size * 2)?;
+        let h_b = eng.alloc(cfg.hc_mult * cfg.hidden_size * 2)?;
+        let sub_in = eng.alloc(cfg.hidden_size * 2)?;
+        let normed = eng.alloc(cfg.hidden_size * 2)?;
+        let qr = eng.alloc(cfg.q_lora_rank * 2)?;
+        let q = eng.alloc(cfg.num_attention_heads * cfg.head_dim * 2)?;
+        let kv_tok = eng.alloc(cfg.head_dim * 2)?;
+        let kv_combined = eng.alloc((cfg.sliding_window + max_comp_cap) * cfg.head_dim * 2)?;
+        let attn_o = eng.alloc(cfg.num_attention_heads * cfg.head_dim * 2)?;
+        let o_grouped = eng.alloc(cfg.o_groups * cfg.o_lora_rank * 2)?;
+        let proj_out = eng.alloc(cfg.hidden_size * 2)?;
+        let moe_acc = eng.alloc(cfg.hidden_size * 2)?;
+        let gate_logits = eng.alloc(cfg.n_routed_experts * 2)?;
+        let e_gate = eng.alloc(cfg.moe_intermediate_size * 2)?;
+        let e_up = eng.alloc(cfg.moe_intermediate_size * 2)?;
+        let e_mid = eng.alloc(cfg.moe_intermediate_size * 2)?;
+        let e_out = eng.alloc(cfg.hidden_size * 2)?;
+        let eng_in = eng.alloc(max_eng_cols * 2)?;
+        let eng_kv = eng.alloc((cfg.hc_mult + 1) * cfg.hidden_size * 2)?;
+        let comp_latent = eng.alloc(cfg.head_dim * 2)?;
+        let idx_q = eng.alloc(idx_q_dim * 2)?;
+        let idx_w = eng.alloc(idx_h * 2)?;
+        let idx_k_tmp = eng.alloc(idx_d * 2)?;
+        let idx_scores = eng.alloc(max_comp_cap * 4)?;
+        let hc_mixes_dev = eng.alloc(mix_hc * 4)?;
+        let hc_pre_dev = eng.alloc(cfg.hc_mult * 4)?;
+        let hc_post_dev = eng.alloc(cfg.hc_mult * 4)?;
+        let hc_comb_dev = eng.alloc(cfg.hc_mult * cfg.hc_mult * 4)?;
+        let topk_idxs_dev = eng.alloc((cfg.sliding_window + cfg.index_topk.max(1)) * 4)?;
+        let logits_dev = eng.alloc(cfg.vocab_size * 2)?;
+
+        eng.sync()?;
+        let (free_after_fixed, _) = eng.mem_info()?;
+        let slot_layout = DeepseekExpertCache::probe_slot_layout(&bundle, block_size)?;
+        let total_experts = cfg.num_hidden_layers.saturating_mul(cfg.n_routed_experts.max(1));
+        let requested_slots = if expert_cache_slots > 0 {
+            expert_cache_slots.min(total_experts)
+        } else {
+            256usize.min(total_experts)
+        };
+        let avail_pool = free_after_fixed.saturating_sub(
+            VRAM_HEADROOM_BYTES
+                .saturating_add(MAX_STREAM_SLAB_BYTES)
+                .saturating_add(MAX_SCALE_SLAB_BYTES),
+        );
+        let min_slots = (cfg.num_experts_per_tok * 4).max(16).min(requested_slots);
+        let min_expert_reserve = min_slots
+            .saturating_mul(slot_layout.slot_bytes)
+            .min(avail_pool / 3);
+        let mut vram_budget = avail_pool.saturating_sub(min_expert_reserve);
+
+        let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
         let mut max_stream_w = 16usize;
         let mut max_stream_s = 16usize;
         let mut min_stream_w = 16usize;
@@ -1395,7 +1694,6 @@ impl DeepseekTensxModel {
                 min_stream_w = min_stream_w.max((*cols).max(1) * 2);
             }
         };
-        track_pinned(&head);
 
         let group_in = (cfg.num_attention_heads * cfg.head_dim) / cfg.o_groups;
 
@@ -1415,13 +1713,12 @@ impl DeepseekTensxModel {
                         &mut vram_budget,
                         verify_sha256,
                     )?;
-                    weight_vram_bytes += wkv.vram_bytes();
                     track_pinned(&wkv);
                     let (q_weight, q_is_f32) =
                         read_norm_buf(&bundle, &eng, &format!("{p}.engram.q_weight"), verify_sha256)?;
                     let (k_weight, _) =
                         read_norm_buf(&bundle, &eng, &format!("{p}.engram.k_weight"), verify_sha256)?;
-                    weight_vram_bytes += q_weight.bytes + k_weight.bytes;
+                    vram_budget = vram_budget.saturating_sub(q_weight.bytes + k_weight.bytes);
                     Some(EngramLayer {
                         layer_hash_index: hi,
                         embed_w_name: ew_name,
@@ -1444,13 +1741,21 @@ impl DeepseekTensxModel {
             let (attn_norm, attn_norm_is_f32) =
                 read_norm_buf(&bundle, &eng, &format!("{p}.attn_norm.weight"), verify_sha256)?;
             let attn_sink = eng.upload_f32(&read_f32_vec(&bundle, &format!("{p}.attn.attn_sink"), verify_sha256)?)?;
-            let wq_a = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wq_a.weight"), block_size, &mut vram_budget, verify_sha256)?;
             let (q_norm, q_norm_is_f32) =
                 read_norm_buf(&bundle, &eng, &format!("{p}.attn.q_norm.weight"), verify_sha256)?;
-            let wq_b = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wq_b.weight"), block_size, &mut vram_budget, verify_sha256)?;
-            let wkv = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wkv.weight"), block_size, &mut vram_budget, verify_sha256)?;
             let (kv_norm, kv_norm_is_f32) =
                 read_norm_buf(&bundle, &eng, &format!("{p}.attn.kv_norm.weight"), verify_sha256)?;
+            vram_budget = vram_budget.saturating_sub(
+                hc_attn_scale.bytes
+                    + hc_attn_base.bytes
+                    + attn_norm.bytes
+                    + attn_sink.bytes
+                    + q_norm.bytes
+                    + kv_norm.bytes,
+            );
+            let wq_a = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wq_a.weight"), block_size, &mut vram_budget, verify_sha256)?;
+            let wq_b = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wq_b.weight"), block_size, &mut vram_budget, verify_sha256)?;
+            let wkv = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.wkv.weight"), block_size, &mut vram_budget, verify_sha256)?;
 
             // Load wo_a [o_groups * o_lora_rank, group_in] and dequantize to BF16 per group.
             let wo_a_name = find_tensor_name(&bundle, &format!("{p}.attn.wo_a.weight"))
@@ -1510,7 +1815,6 @@ impl DeepseekTensxModel {
                     group_in,
                     &mut vram_budget,
                 )?;
-                weight_vram_bytes += lw.vram_bytes();
                 track_pinned(&lw);
                 wo_a_groups.push(lw);
             }
@@ -1523,7 +1827,7 @@ impl DeepseekTensxModel {
             let compressor = if is_kv_source {
                 let (cnorm, cnorm_f32) =
                     read_norm_buf(&bundle, &eng, &format!("{p}.attn.compressor.norm.weight"), verify_sha256)?;
-                weight_vram_bytes += cnorm.bytes;
+                vram_budget = vram_budget.saturating_sub(cnorm.bytes);
                 let cwkv = HostF32Linear::load(&bundle, &format!("{p}.attn.compressor.wkv.weight"), verify_sha256)?;
                 let cwgate = if ratio > 1 {
                     Some(HostF32Linear::load(&bundle, &format!("{p}.attn.compressor.wgate.weight"), verify_sha256)?)
@@ -1544,13 +1848,12 @@ impl DeepseekTensxModel {
             let indexer = if is_index_source {
                 let iwq_b = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.indexer.wq_b.weight"), block_size, &mut vram_budget, verify_sha256)?;
                 let iw_proj = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.indexer.weights_proj.weight"), block_size, &mut vram_budget, verify_sha256)?;
-                weight_vram_bytes += iwq_b.vram_bytes() + iw_proj.vram_bytes();
                 track_pinned(&iwq_b);
                 track_pinned(&iw_proj);
                 let (iwk, ikn) = if is_kv_source {
                     let wk = LinearWeight::load(&bundle, &eng, &format!("{p}.attn.indexer.wk.weight"), block_size, &mut vram_budget, verify_sha256)?;
                     let kn = read_norm_buf(&bundle, &eng, &format!("{p}.attn.indexer.k_norm.weight"), verify_sha256)?;
-                    weight_vram_bytes += wk.vram_bytes() + kn.0.bytes;
+                    vram_budget = vram_budget.saturating_sub(kn.0.bytes);
                     track_pinned(&wk);
                     (Some(wk), Some(kn))
                 } else {
@@ -1576,6 +1879,9 @@ impl DeepseekTensxModel {
             let hc_ffn_base = eng.upload_f32(&read_f32_vec(&bundle, &format!("{p}.hc_ffn_base"), verify_sha256)?)?;
             let (ffn_norm, ffn_norm_is_f32) =
                 read_norm_buf(&bundle, &eng, &format!("{p}.ffn_norm.weight"), verify_sha256)?;
+            vram_budget = vram_budget.saturating_sub(
+                hc_ffn_scale.bytes + hc_ffn_base.bytes + ffn_norm.bytes,
+            );
 
             let gate_w = LinearWeight::load(&bundle, &eng, &format!("{p}.ffn.gate.weight"), block_size, &mut vram_budget, verify_sha256)?;
             let gate_bias = read_f32_vec(&bundle, &format!("{p}.ffn.gate.bias"), verify_sha256)?;
@@ -1591,31 +1897,7 @@ impl DeepseekTensxModel {
             for lw in [
                 &wq_a, &wq_b, &wkv, &wo_b, &gate_w, &shared_w1, &shared_w2, &shared_w3,
             ] {
-                weight_vram_bytes += lw.vram_bytes();
                 track_pinned(lw);
-            }
-            weight_vram_bytes += hc_attn_scale.bytes
-                + hc_attn_base.bytes
-                + attn_norm.bytes
-                + attn_sink.bytes
-                + q_norm.bytes
-                + kv_norm.bytes
-                + hc_ffn_scale.bytes
-                + hc_ffn_base.bytes
-                + ffn_norm.bytes;
-
-            window_kv_cache.push(eng.alloc_zeroed(cfg.sliding_window * cfg.head_dim * 2)?);
-            if is_kv_source {
-                let comp_cap = (max_seq / ratio).max(1);
-                compress_kv_cache.push(Some(eng.alloc_zeroed(comp_cap * cfg.head_dim * 2)?));
-                index_k_cache.push(Some(eng.alloc_zeroed(comp_cap * cfg.index_head_dim.max(1) * 2)?));
-                comp_kv_state.push(Some(Vec::new()));
-                comp_score_state.push(Some(Vec::new()));
-            } else {
-                compress_kv_cache.push(None);
-                index_k_cache.push(None);
-                comp_kv_state.push(None);
-                comp_score_state.push(None);
             }
 
             layers.push(DeepseekLayer {
@@ -1654,42 +1936,9 @@ impl DeepseekTensxModel {
             });
         }
 
-        // Precompute RoPE angles for both window and compressed layers.
-        let win_angles: Vec<f32> = precompute_rope_angles(
-            cfg.qk_rope_head_dim,
-            max_seq,
-            0,
-            cfg.rope_theta,
-            1.0,
-            32.0,
-            1.0,
-        )
-        .into_iter()
-        .flatten()
-        .collect();
-        let (orig_seq, factor, bf, bs) = match &cfg.rope_scaling {
-            Some(rs) => (
-                rs.original_max_position_embeddings,
-                rs.factor,
-                rs.beta_fast,
-                rs.beta_slow,
-            ),
-            None => (0, 1.0, 32.0, 1.0),
-        };
-        let comp_angles: Vec<f32> = precompute_rope_angles(
-            cfg.qk_rope_head_dim,
-            max_seq,
-            orig_seq,
-            cfg.compress_rope_theta,
-            factor,
-            bf,
-            bs,
-        )
-        .into_iter()
-        .flatten()
-        .collect();
-        let window_freqs_dev = eng.upload_f32(&win_angles)?;
-        let compress_freqs_dev = eng.upload_f32(&comp_angles)?;
+        // head.weight fica por último para priorizar as 40 camadas na GPU.
+        let head = LinearWeight::load(&bundle, &eng, "head.weight", block_size, &mut vram_budget, verify_sha256)?;
+        track_pinned(&head);
 
         let vision_cfg = root.vision_config.clone();
         let has_vision = vision_cfg.as_ref().is_some_and(|v| v.num_hidden_layers > 0)
@@ -1697,24 +1946,51 @@ impl DeepseekTensxModel {
                 || bundle.segment("model.vision.patch_embed.proj.weight").is_some());
         let stream_w_bytes = max_stream_w.min(MAX_STREAM_SLAB_BYTES).max(min_stream_w);
         let stream_s_bytes = max_stream_s.min(MAX_SCALE_SLAB_BYTES).max(min_stream_s);
+        let stream_w = eng.alloc(stream_w_bytes)?;
+        let stream_s = eng.alloc(stream_s_bytes)?;
 
-        let max_comp_cap = max_seq.max(1);
-        let max_eng_cols = engram_layout
-            .as_ref()
-            .map(|l| l.n_hash_cols() * l.head_dim)
-            .unwrap_or(1)
-            .max(1);
-        let mix_hc = (2 + cfg.hc_mult) * cfg.hc_mult;
-        let idx_q_dim = (cfg.index_n_heads * cfg.index_head_dim).max(1);
-        let idx_h = cfg.index_n_heads.max(1);
-        let idx_d = cfg.index_head_dim.max(1);
+        eng.sync()?;
+        let (free_before_experts, _) = eng.mem_info()?;
+        let mut actual_slots = plan_expert_cache_slots(
+            expert_cache_slots,
+            total_experts,
+            slot_layout.slot_bytes,
+            free_before_experts,
+            VRAM_HEADROOM_BYTES,
+        );
+        let expert_cache = loop {
+            match DeepseekExpertCache::new(&eng, slot_layout, actual_slots) {
+                Ok(cache) => break cache,
+                Err(err) if actual_slots > 1 => {
+                    let next = (actual_slots / 2).max(1);
+                    eprintln!(
+                        "[tensx-deepseek] Aviso ao alocar expert_cache ({actual_slots} slots): {err}; reduzindo para {next}"
+                    );
+                    actual_slots = next;
+                }
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!("Falha ao alocar DeepseekExpertCache ({actual_slots} slots)")
+                    });
+                }
+            }
+        };
+
+        eng.sync()?;
+        let (free_final, _) = eng.mem_info()?;
+        let weight_vram_bytes = free_initial.saturating_sub(free_final);
+        eprintln!(
+            "[tensx-deepseek] Carregado: vram={:.1} MiB, stream_slab={:.1} MiB, expert_cache={}/{} slots, vram_livre={:.1} MiB",
+            weight_vram_bytes as f64 / (1024.0 * 1024.0),
+            (stream_w_bytes + stream_s_bytes) as f64 / (1024.0 * 1024.0),
+            actual_slots,
+            requested_slots,
+            free_final as f64 / (1024.0 * 1024.0),
+        );
 
         let runtime = DeepseekRuntime {
             engram_hash,
-            expert_cache: DeepseekExpertCache::new(
-                expert_cache_slots.max(cfg.num_experts_per_tok * 2),
-                block_size,
-            ),
+            expert_cache,
             window_kv_cache,
             compress_kv_cache,
             index_k_cache,
@@ -1724,38 +2000,38 @@ impl DeepseekTensxModel {
             shared_index_layer: None,
             shared_topk_idxs: Vec::new(),
             shared_candidates: None,
-            h_a: eng.alloc(cfg.hc_mult * cfg.hidden_size * 2)?,
-            h_b: eng.alloc(cfg.hc_mult * cfg.hidden_size * 2)?,
-            sub_in: eng.alloc(cfg.hidden_size * 2)?,
-            normed: eng.alloc(cfg.hidden_size * 2)?,
-            qr: eng.alloc(cfg.q_lora_rank * 2)?,
-            q: eng.alloc(cfg.num_attention_heads * cfg.head_dim * 2)?,
-            kv_tok: eng.alloc(cfg.head_dim * 2)?,
-            kv_combined: eng.alloc((cfg.sliding_window + max_comp_cap) * cfg.head_dim * 2)?,
-            attn_o: eng.alloc(cfg.num_attention_heads * cfg.head_dim * 2)?,
-            o_grouped: eng.alloc(cfg.o_groups * cfg.o_lora_rank * 2)?,
-            proj_out: eng.alloc(cfg.hidden_size * 2)?,
-            moe_acc: eng.alloc(cfg.hidden_size * 2)?,
-            gate_logits: eng.alloc(cfg.n_routed_experts * 2)?,
-            e_gate: eng.alloc(cfg.moe_intermediate_size * 2)?,
-            e_up: eng.alloc(cfg.moe_intermediate_size * 2)?,
-            e_mid: eng.alloc(cfg.moe_intermediate_size * 2)?,
-            e_out: eng.alloc(cfg.hidden_size * 2)?,
-            eng_in: eng.alloc(max_eng_cols * 2)?,
-            eng_kv: eng.alloc((cfg.hc_mult + 1) * cfg.hidden_size * 2)?,
-            comp_latent: eng.alloc(cfg.head_dim * 2)?,
-            idx_q: eng.alloc(idx_q_dim * 2)?,
-            idx_w: eng.alloc(idx_h * 2)?,
-            idx_k_tmp: eng.alloc(idx_d * 2)?,
-            idx_scores: eng.alloc(max_comp_cap * 4)?,
-            hc_mixes_dev: eng.alloc(mix_hc * 4)?,
-            hc_pre_dev: eng.alloc(cfg.hc_mult * 4)?,
-            hc_post_dev: eng.alloc(cfg.hc_mult * 4)?,
-            hc_comb_dev: eng.alloc(cfg.hc_mult * cfg.hc_mult * 4)?,
-            topk_idxs_dev: eng.alloc((cfg.sliding_window + cfg.index_topk.max(1)) * 4)?,
-            logits_dev: eng.alloc(cfg.vocab_size * 2)?,
-            stream_w: eng.alloc(stream_w_bytes)?,
-            stream_s: eng.alloc(stream_s_bytes)?,
+            h_a,
+            h_b,
+            sub_in,
+            normed,
+            qr,
+            q,
+            kv_tok,
+            kv_combined,
+            attn_o,
+            o_grouped,
+            proj_out,
+            moe_acc,
+            gate_logits,
+            e_gate,
+            e_up,
+            e_mid,
+            e_out,
+            eng_in,
+            eng_kv,
+            comp_latent,
+            idx_q,
+            idx_w,
+            idx_k_tmp,
+            idx_scores,
+            hc_mixes_dev,
+            hc_pre_dev,
+            hc_post_dev,
+            hc_comb_dev,
+            topk_idxs_dev,
+            logits_dev,
+            stream_w,
+            stream_s,
         };
 
         Ok(Self {
@@ -3997,6 +4273,43 @@ mod tests {
             "expert_cache_misses": misses,
         });
         println!("BENCH_JSON:{bench}");
+    }
+
+    #[test]
+    fn plan_expert_cache_slots_caps_to_free_vram() {
+        // DeepSeek V4.1 Flash FP4 expert: mi=2304, h=5120 -> 17.93 MiB (~18_800_640 B aligned)
+        let slot_bytes = align256(2304 * 2560)
+            + align256(2304 * 160)
+            + align256(5120 * 1152)
+            + align256(5120 * 72)
+            + align256(2304 * 2560)
+            + align256(2304 * 160);
+        let total_experts = 40 * 384;
+        // 3000 MiB free - 896 MiB headroom = 2104 MiB
+        let free_after = 3000 * 1024 * 1024;
+        let slots = plan_expert_cache_slots(
+            1050,
+            total_experts,
+            slot_bytes,
+            free_after,
+            VRAM_HEADROOM_BYTES,
+        );
+        assert_eq!(slots, (free_after - VRAM_HEADROOM_BYTES) / slot_bytes);
+        assert!(slots < 1050);
+        assert!(slots * slot_bytes <= free_after - VRAM_HEADROOM_BYTES);
+
+        assert_eq!(
+            plan_expert_cache_slots(1050, total_experts, slot_bytes, 500 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            1
+        );
+        assert_eq!(
+            plan_expert_cache_slots(1050, 0, slot_bytes, 8 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            0
+        );
+        assert_eq!(
+            plan_expert_cache_slots(0, total_experts, slot_bytes, 8 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            256
+        );
     }
 
     #[test]
