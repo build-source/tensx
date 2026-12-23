@@ -1,5 +1,5 @@
 //! Optional Linux model volumes, prepared before catalog discovery.
-//! Mounts are read-only and never invoke sudo or interactive authentication.
+//! Mounts default to read-write (unless a volume sets read_only: true) and never invoke sudo or interactive authentication.
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -17,6 +17,8 @@ mod linux {
     struct Volume {
         uuid: String,
         models_subdir: PathBuf,
+        #[serde(default)]
+        read_only: bool,
     }
 
     fn valid_uuid(uuid: &str) -> bool {
@@ -156,11 +158,11 @@ mod linux {
             let mut mount = mounted_at(&device);
             if mount.is_none() {
                 let mut command = tokio::process::Command::new("udisksctl");
-                command
-                    .args(["mount", "--block-device"])
-                    .arg(&device)
-                    .args(["--options", "ro", "--no-user-interaction"])
-                    .kill_on_drop(true);
+                command.args(["mount", "--block-device"]).arg(&device);
+                if volume.read_only {
+                    command.args(["--options", "ro"]);
+                }
+                command.arg("--no-user-interaction").kill_on_drop(true);
                 match tokio::time::timeout(std::time::Duration::from_secs(20), command.output())
                     .await
                 {
@@ -199,6 +201,21 @@ mod linux {
             assert!(valid_subdir(Path::new("tensx-development")));
             assert!(!valid_subdir(Path::new("../models")));
             assert!(!valid_subdir(Path::new("/models")));
+        }
+
+        #[test]
+        fn parses_volume_read_only_default_and_override() {
+            let default_cfg: Config = serde_json::from_str(
+                r#"{"volumes":[{"uuid":"4eceb51e-b7d0-4cba-b540-c788f7eb5808","models_subdir":"tensx-development"}]}"#,
+            )
+            .unwrap();
+            assert!(!default_cfg.volumes[0].read_only);
+
+            let ro_cfg: Config = serde_json::from_str(
+                r#"{"volumes":[{"uuid":"4eceb51e-b7d0-4cba-b540-c788f7eb5808","models_subdir":"tensx-development","read_only":true}]}"#,
+            )
+            .unwrap();
+            assert!(ro_cfg.volumes[0].read_only);
         }
 
         #[test]

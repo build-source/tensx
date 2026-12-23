@@ -105,7 +105,7 @@ O TensX pode montar volumes cadastrados automaticamente ao iniciar `tensx serve`
 }
 ```
 
-Consulte o UUID com `lsblk -f`. No Linux, a montagem usa `udisksctl` em modo somente leitura e sem interação de senha. A política do sistema precisa permitir a montagem pelo usuário. Volumes já montados são usados sem alterar suas opções. Os pacotes encontrados são vinculados à pasta de modelos configurada no servidor. Os arquivos originais permanecem no volume.
+Consulte o UUID com `lsblk -f`. No Linux, a montagem usa `udisksctl` sem interação de senha, em modo leitura e escrita por padrão (permitindo excluir modelos diretamente do volume). Para forçar montagem somente leitura, defina `"read_only": true` no item do volume. Volumes já montados são usados sem alterar suas opções. Os pacotes encontrados são vinculados à pasta de modelos configurada no servidor. Os arquivos originais permanecem no volume.
 
 Se o disco estiver desconectado, `udisksctl` estiver indisponível ou a política negar a montagem, o TensX continua iniciando e registra o problema no log. Conecte o disco e reinicie o serviço ou abra o Studio novamente. A montagem automática é opt-in e não se aplica a `--inference-only` com bundle explícito.
 

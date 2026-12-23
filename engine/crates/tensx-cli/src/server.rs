@@ -2698,7 +2698,15 @@ async fn studio_delete_model(
         .await;
     }
 
-    if let Err(e) = safe_delete_model_path(&state.cfg.models_dir, &path) {
+    let delete_models_dir = state.cfg.models_dir.clone();
+    let delete_path = path.clone();
+    let delete_res = tokio::task::spawn_blocking(move || {
+        safe_delete_model_path(&delete_models_dir, &delete_path)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("Falha interna na tarefa de exclusão: {}", e))
+    .and_then(|r| r);
+    if let Err(e) = delete_res {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Falha ao excluir modelo: {}", e) })),

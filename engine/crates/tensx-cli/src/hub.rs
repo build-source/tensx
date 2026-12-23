@@ -714,14 +714,47 @@ pub async fn download_hf_model(
     Ok(final_path)
 }
 
-/// Remove com segurança um pacote `.tensx` (arquivo ou diretório com `model.tensx.json`) estritamente dentro de `models_dir`.
+fn remove_symlink_entry(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        #[cfg(windows)]
+        Err(_) => std::fs::remove_dir(path),
+        #[cfg(not(windows))]
+        Err(err) => Err(err),
+    }
+}
+
+/// Remove com segurança um pacote `.tensx` (arquivo ou diretório com `model.tensx.json`)
+/// cuja entrada esteja estritamente dentro de `models_dir`.
+/// Para symlinks dentro de `models_dir` que apontem para um pacote `.tensx` válido,
+/// remove tanto o pacote de destino quanto o symlink.
 pub fn safe_delete_model_path(models_dir: &Path, target: &Path) -> Result<()> {
     let canon_dir = std::fs::canonicalize(models_dir)
         .with_context(|| format!("Diretório de modelos inválido: {}", models_dir.display()))?;
-    let canon_target = std::fs::canonicalize(target)
+
+    let (Some(parent), Some(file_name)) = (target.parent(), target.file_name()) else {
+        bail!("Operação bloqueada: caminho fora do diretório de modelos");
+    };
+    let Ok(canon_parent) = std::fs::canonicalize(parent) else {
+        bail!("Operação bloqueada: caminho fora do diretório de modelos");
+    };
+    if !canon_parent.starts_with(&canon_dir) {
+        bail!("Operação bloqueada: caminho fora do diretório de modelos");
+    }
+
+    let entry_path = canon_parent.join(file_name);
+    let entry_meta = std::fs::symlink_metadata(&entry_path)
+        .with_context(|| format!("Modelo não encontrado no disco: {}", target.display()))?;
+    let is_symlink = entry_meta.file_type().is_symlink();
+
+    let canon_target = std::fs::canonicalize(&entry_path)
         .with_context(|| format!("Modelo não encontrado no disco: {}", target.display()))?;
 
-    if !canon_target.starts_with(&canon_dir) || canon_target == canon_dir {
+    if !is_symlink {
+        if !canon_target.starts_with(&canon_dir) || canon_target == canon_dir {
+            bail!("Operação bloqueada: caminho fora do diretório de modelos");
+        }
+    } else if canon_dir.starts_with(&canon_target) {
         bail!("Operação bloqueada: caminho fora do diretório de modelos");
     }
 
@@ -736,6 +769,9 @@ pub fn safe_delete_model_path(models_dir: &Path, target: &Path) -> Result<()> {
         std::fs::remove_file(&canon_target)?;
     } else {
         std::fs::remove_dir_all(&canon_target)?;
+    }
+    if is_symlink {
+        remove_symlink_entry(&entry_path)?;
     }
     Ok(())
 }
@@ -797,5 +833,95 @@ mod tests {
         assert!(!good_dir.exists());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_safe_delete_blocks_path_traversal() {
+        let root = std::env::temp_dir().join(format!(
+            "tensx_hub_traversal_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let models_dir = root.join("models");
+        let outside_dir = root.join("outside");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        std::fs::create_dir_all(&outside_dir).unwrap();
+
+        let outside_file = outside_dir.join("outside.tensx");
+        std::fs::write(&outside_file, b"TensX").unwrap();
+
+        assert!(safe_delete_model_path(&models_dir, &outside_file).is_err());
+        assert!(outside_file.exists());
+
+        let traversal_path = models_dir.join("../outside/outside.tensx");
+        assert!(safe_delete_model_path(&models_dir, &traversal_path).is_err());
+        assert!(outside_file.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_safe_delete_symlink_removes_target_and_link() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!(
+            "tensx_hub_symlink_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let models_dir = root.join("models");
+        let external_dir = root.join("external");
+        std::fs::create_dir_all(&models_dir).unwrap();
+        std::fs::create_dir_all(&external_dir).unwrap();
+
+        // 1. Symlink para arquivo .tensx externo
+        let ext_file = external_dir.join("model.tensx");
+        std::fs::write(&ext_file, b"TensX").unwrap();
+        let link_file = models_dir.join("model.tensx");
+        symlink(&ext_file, &link_file).unwrap();
+        assert!(safe_delete_model_path(&models_dir, &link_file).is_ok());
+        assert!(!ext_file.exists());
+        assert!(std::fs::symlink_metadata(&link_file).is_err());
+
+        // 2. Symlink para diretório .tensx sharded externo
+        let ext_pkg = external_dir.join("sharded.tensx");
+        std::fs::create_dir_all(&ext_pkg).unwrap();
+        std::fs::write(ext_pkg.join("model.tensx.json"), b"{}").unwrap();
+        std::fs::write(ext_pkg.join("shard-00001.tensx"), b"data").unwrap();
+        let link_pkg = models_dir.join("sharded.tensx");
+        symlink(&ext_pkg, &link_pkg).unwrap();
+        assert!(safe_delete_model_path(&models_dir, &link_pkg).is_ok());
+        assert!(!ext_pkg.exists());
+        assert!(std::fs::symlink_metadata(&link_pkg).is_err());
+
+        // 3. Symlinks para arquivo/diretório não-.tensx externos devem ser bloqueados
+        let ext_txt = external_dir.join("secret.txt");
+        std::fs::write(&ext_txt, b"keep").unwrap();
+        let link_txt = models_dir.join("secret.tensx");
+        symlink(&ext_txt, &link_txt).unwrap();
+        assert!(safe_delete_model_path(&models_dir, &link_txt).is_err());
+        assert!(ext_txt.exists());
+        assert!(std::fs::symlink_metadata(&link_txt).is_ok());
+
+        let ext_plain_dir = external_dir.join("plain_dir");
+        std::fs::create_dir_all(&ext_plain_dir).unwrap();
+        std::fs::write(ext_plain_dir.join("keep.txt"), b"keep").unwrap();
+        let link_plain_dir = models_dir.join("plain.tensx");
+        symlink(&ext_plain_dir, &link_plain_dir).unwrap();
+        assert!(safe_delete_model_path(&models_dir, &link_plain_dir).is_err());
+        assert!(ext_plain_dir.exists());
+        assert!(std::fs::symlink_metadata(&link_plain_dir).is_ok());
+
+        // 4. Symlink para diretório ancestral de models_dir (mesmo com model.tensx.json) deve ser bloqueado
+        std::fs::write(root.join("model.tensx.json"), b"{}").unwrap();
+        let link_ancestor = models_dir.join("ancestor.tensx");
+        symlink(&root, &link_ancestor).unwrap();
+        assert!(safe_delete_model_path(&models_dir, &link_ancestor).is_err());
+        assert!(root.exists());
+        assert!(models_dir.exists());
+        assert!(std::fs::symlink_metadata(&link_ancestor).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
