@@ -582,6 +582,27 @@ pub struct ExpertLruCache {
     router_reads: u64,
 }
 
+const VRAM_HEADROOM_BYTES: usize = 896 * 1024 * 1024;
+
+fn plan_expert_cache_slots(
+    requested_slots: usize,
+    total_experts: usize,
+    slot_bytes: usize,
+    free_after_bytes: usize,
+    headroom_bytes: usize,
+) -> usize {
+    if total_experts == 0 || slot_bytes == 0 {
+        return 0;
+    }
+    let cap = if requested_slots > 0 {
+        requested_slots.min(total_experts)
+    } else {
+        256usize.min(total_experts)
+    };
+    let avail = free_after_bytes.saturating_sub(headroom_bytes);
+    (avail / slot_bytes).min(cap).max(8)
+}
+
 impl ExpertLruCache {
     pub fn new(bundle: &TensxBundle, eng: &CudaEngine, cfg: &Qwen4TextConfig, capacity: usize) -> Result<Self> {
         let cap = capacity.max(8);
@@ -1576,9 +1597,51 @@ impl Qwen4TensxModel {
             tok_out: eng.alloc(MAX_DECODE_BATCH * 4)?,
         };
 
-        let experts = ExpertLruCache::new(&bundle, &eng, &cfg, expert_cache_slots)?;
         let moe_ws = crate::qwen4_mtp::MoeBatchWorkspace::new(&eng, &cfg)?;
         let moe_decode = MoeDecodeWorkspace::new(&eng, &cfg)?.map(Mutex::new);
+        eng.sync()?;
+        let (free_before_experts, _) = eng.mem_info().unwrap_or((0, 0));
+        let total_experts = (cfg.num_hidden_layers + usize::from(mtp.is_some()))
+            .saturating_mul(cfg.num_experts);
+        let requested_slots = if expert_cache_slots > 0 {
+            expert_cache_slots.min(total_experts)
+        } else {
+            256usize.min(total_experts)
+        };
+        let mut actual_slots = plan_expert_cache_slots(
+            expert_cache_slots,
+            total_experts,
+            EXPERT_SLOT_STRIDE,
+            free_before_experts,
+            VRAM_HEADROOM_BYTES,
+        );
+        let experts = loop {
+            match ExpertLruCache::new(&bundle, &eng, &cfg, actual_slots) {
+                Ok(cache) => break cache,
+                Err(err) if actual_slots > 8 => {
+                    let next = (actual_slots / 2).max(8);
+                    eprintln!(
+                        "[tensx-qwen4] Aviso ao alocar expert_cache ({actual_slots} slots): {err}; reduzindo para {next}"
+                    );
+                    actual_slots = next;
+                }
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        format!("Falha ao alocar ExpertLruCache ({actual_slots} slots)")
+                    });
+                }
+            }
+        };
+        eng.sync()?;
+        let (free_final, total_vram) = eng.mem_info().unwrap_or((0, 0));
+        let used_vram_mb = total_vram.saturating_sub(free_final) as f64 / (1024.0 * 1024.0);
+        eprintln!(
+            "[tensx-qwen4] Carregado: vram={:.1} MiB, expert_cache={}/{} slots, vram_livre={:.1} MiB",
+            used_vram_mb,
+            actual_slots,
+            requested_slots,
+            free_final as f64 / (1024.0 * 1024.0),
+        );
         let router_pinned = if std::env::var("TENSX_MOE_PINNED_ROUTER").as_deref() == Ok("1") {
             Some(Mutex::new(eng.alloc_pinned(cfg.num_experts_per_tok * 8 + 2)?))
         } else {
@@ -2449,5 +2512,35 @@ mod tests {
         let m3b = m2b ^ ((eos as i64) * 7);
         assert_eq!(ids2[0], (m2b.rem_euclid(101) + 0) as usize);
         assert_eq!(ids2[2], (m3b.rem_euclid(107) + 204) as usize);
+    }
+
+    #[test]
+    fn plan_expert_cache_slots_caps_to_free_vram() {
+        let total_experts = 41 * 256;
+        // 3000 MiB livres - 896 MiB de folga = 2104 MiB
+        let free_after = 3000 * 1024 * 1024;
+        let slots = plan_expert_cache_slots(
+            1050,
+            total_experts,
+            EXPERT_SLOT_STRIDE,
+            free_after,
+            VRAM_HEADROOM_BYTES,
+        );
+        assert_eq!(slots, (free_after - VRAM_HEADROOM_BYTES) / EXPERT_SLOT_STRIDE);
+        assert!(slots < 1050);
+        assert!(slots * EXPERT_SLOT_STRIDE <= free_after - VRAM_HEADROOM_BYTES);
+
+        assert_eq!(
+            plan_expert_cache_slots(1050, total_experts, EXPERT_SLOT_STRIDE, 500 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            8
+        );
+        assert_eq!(
+            plan_expert_cache_slots(1050, 0, EXPERT_SLOT_STRIDE, 8 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            0
+        );
+        assert_eq!(
+            plan_expert_cache_slots(0, total_experts, EXPERT_SLOT_STRIDE, 8 * 1024 * 1024 * 1024, VRAM_HEADROOM_BYTES),
+            256
+        );
     }
 }

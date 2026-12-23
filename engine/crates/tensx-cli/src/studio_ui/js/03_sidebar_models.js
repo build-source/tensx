@@ -162,6 +162,70 @@
     });
 
     // ---------- Model Selector ----------
+    let modelLoadSeq = 0;
+    async function preloadSelectedModel(modelName) {
+      if (!modelName || modelName === 'auto') return;
+      const seq = ++modelLoadSeq;
+      selectedModelTagEl.textContent = 'Carregando...';
+      showToast(`Carregando ${modelName} na GPU...`);
+      try {
+        const res = await fetch('/api/studio/models/load', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: modelName }),
+        });
+        let data = {};
+        try { data = await res.json(); } catch {}
+        if (seq !== modelLoadSeq) return;
+        if (!res.ok) {
+          const errMsg = data.error || `HTTP ${res.status}`;
+          showToast(`Falha ao carregar ${modelName}: ${errMsg}`, 6000);
+          renderModelSelector();
+          pollTelemetry();
+          return;
+        }
+        renderModelSelector();
+        pollTelemetry();
+        showToast(`Modelo carregado: ${modelName}`);
+      } catch (e) {
+        if (seq !== modelLoadSeq) return;
+        showToast(`Falha ao carregar ${modelName}: ${e.message || e}`, 6000);
+        renderModelSelector();
+        pollTelemetry();
+      }
+    }
+
+    async function unloadCurrentModel() {
+      ++modelLoadSeq;
+      const btn = document.getElementById('unload-model-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch('/api/studio/models/unload', { method: 'POST' });
+        let data = {};
+        try { data = await res.json(); } catch {}
+        if (!res.ok) {
+          const errMsg = data.error || `HTTP ${res.status}`;
+          showToast(`Falha ao descarregar modelo: ${errMsg}`, 6000);
+          return;
+        }
+        window.tensxModelLoaded = false;
+        showToast(data.unloaded
+          ? `Modelo ${data.previous_model || ''} descarregado da memória.`.trim()
+          : 'Nenhum modelo estava carregado na memória.');
+      } catch (e) {
+        showToast(`Falha ao descarregar modelo: ${e.message || e}`, 6000);
+      } finally {
+        if (btn) btn.disabled = false;
+        pollTelemetry();
+        renderModelSelector();
+      }
+    }
+
+    const unloadModelBtnEl = document.getElementById('unload-model-btn');
+    if (unloadModelBtnEl) {
+      unloadModelBtnEl.addEventListener('click', () => unloadCurrentModel());
+    }
+
     function renderModelSelector() {
       const automatic = selectedModel === 'auto';
       const cur = automatic ? { name: 'Automático' } : (availableModels.find(m => m.name === selectedModel) || { name: selectedModel });
@@ -212,9 +276,13 @@
           </span>
         `;
         opt.addEventListener('click', () => {
+          const prevModel = selectedModel;
           setSelectedModel(m.name, true);
           renderModelSelector();
           modelDropdown.classList.add('hidden');
+          if (m.name !== prevModel || (document.getElementById('vram-text')?.textContent || '--') === '--') {
+            preloadSelectedModel(m.name);
+          }
         });
         modelDropdown.appendChild(opt);
       });
@@ -222,6 +290,20 @@
       const sep = document.createElement('div');
       sep.className = 'my-1 border-t border-outline-variant/50';
       modelDropdown.appendChild(sep);
+      const unloadOpt = document.createElement('button');
+      unloadOpt.type = 'button';
+      unloadOpt.className = 'flex items-center justify-between gap-2 w-full px-3 py-2 rounded-lg text-left text-on-surface-variant hover:bg-error/12 hover:text-error transition-colors';
+      unloadOpt.innerHTML = `
+        <span class="flex items-center gap-2 text-[12.5px] font-medium">
+          <span class="material-symbols-outlined text-[16px]">eject</span>
+          Descarregar modelo da memória
+        </span>
+      `;
+      unloadOpt.addEventListener('click', () => {
+        modelDropdown.classList.add('hidden');
+        unloadCurrentModel();
+      });
+      modelDropdown.appendChild(unloadOpt);
       const manageBtn = document.createElement('button');
       manageBtn.type = 'button';
       manageBtn.className = 'flex items-center justify-between gap-2 w-full px-3 py-2 rounded-lg text-left text-secondary hover:bg-secondary/10 transition-colors';
@@ -602,7 +684,7 @@
             setSelectedModel(m.id, true);
             renderModelSelector();
             closeModelsModal();
-            showToast(`Modelo selecionado: ${m.id}`);
+            preloadSelectedModel(m.id);
           });
           if (m.supported === false) {
             useBtn.disabled = true;

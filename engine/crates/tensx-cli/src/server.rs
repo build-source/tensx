@@ -492,14 +492,25 @@ impl AppState {
                 info.name,
                 info.path.display()
             );
-            let loaded = AnyTensxModel::load(
+            let loaded = match AnyTensxModel::load(
                 &info.path,
                 self.cfg.max_seq,
                 self.cfg.verify,
                 true,
                 self.cfg.expert_cache,
                 self.cfg.prewarm,
-            )?;
+            ) {
+                Ok(m) => m,
+                Err(err) => {
+                    eprintln!(
+                        "[tensx-server] Falha ao carregar modelo '{}': {err:#}",
+                        info.name
+                    );
+                    slot.name.clear();
+                    self.refresh_active_snapshot(slot);
+                    return Err(err);
+                }
+            };
             slot.name = info.name.clone();
             slot.model = Some(loaded);
             self.refresh_active_snapshot(slot);
@@ -2156,6 +2167,7 @@ async fn health_handler(State(state): State<Arc<AppState>>) -> Json<Value> {
         "version": CURRENT_VERSION,
         "gpu_name": gpu_name,
         "active_model": active_name,
+        "loaded": snap.loaded,
         "available_models": available,
         "max_seq": max_seq,
         "spec_k": state.cfg.spec_k,
@@ -2560,6 +2572,114 @@ async fn studio_models_catalog(State(state): State<Arc<AppState>>) -> Response {
         "models": models_out
     }))
     .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct StudioLoadModelReq {
+    model: String,
+}
+
+async fn studio_load_model(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    let req: StudioLoadModelReq = match parse_json_lenient(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    let model_name = req.model.trim().to_string();
+    if model_name.is_empty() || model_name.eq_ignore_ascii_case("auto") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Informe um nome de modelo válido para carregar." })),
+        )
+            .into_response();
+    }
+    if state.metrics.queue_in_flight.load(Ordering::Relaxed) > 0 {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Há uma geração em andamento na GPU. Aguarde ou interrompa antes de trocar o modelo." })),
+        )
+            .into_response();
+    }
+    let guard = match acquire_queue_slot(&state) {
+        Ok(g) => g,
+        Err(resp) => return resp,
+    };
+    let st = Arc::clone(&state);
+    let target = model_name.clone();
+    let res = tokio::task::spawn_blocking(move || -> Result<ActiveModelSnapshot> {
+        let _g = guard;
+        let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = st.ensure_model_loaded(&mut slot, Some(&target))?;
+        Ok(ActiveModelSnapshot::from_slot(&slot, st.cfg.max_seq))
+    })
+    .await;
+    match res {
+        Ok(Ok(snap)) => Json(json!({
+            "ok": true,
+            "active_model": snap.name,
+            "loaded": snap.loaded,
+            "gpu_name": snap.gpu_name,
+            "vram_free_mb": (snap.metrics.vram_free_bytes as f64 / (1024.0 * 1024.0)).round(),
+            "vram_total_mb": (snap.metrics.vram_total_bytes as f64 / (1024.0 * 1024.0)).round(),
+        }))
+        .into_response(),
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao carregar modelo: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+async fn studio_unload_model(State(state): State<Arc<AppState>>) -> Response {
+    if state.metrics.queue_in_flight.load(Ordering::Relaxed) > 0 {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Há uma geração em andamento na GPU. Interrompa ou aguarde antes de descarregar o modelo." })),
+        )
+            .into_response();
+    }
+    let guard = match acquire_queue_slot(&state) {
+        Ok(g) => g,
+        Err(resp) => return resp,
+    };
+    let st = Arc::clone(&state);
+    let res = tokio::task::spawn_blocking(move || -> (bool, String) {
+        let _g = guard;
+        let mut slot = st.active.lock().unwrap_or_else(|e| e.into_inner());
+        let prev_name = slot.name.clone();
+        let was_loaded = slot.model.is_some();
+        slot.model = None;
+        slot.name.clear();
+        st.refresh_active_snapshot(&slot);
+        if was_loaded {
+            eprintln!(
+                "[tensx-server] Modelo '{}' descarregado da VRAM/RAM pelo usuário.",
+                prev_name
+            );
+        }
+        (was_loaded, prev_name)
+    })
+    .await;
+    match res {
+        Ok((was_loaded, prev_name)) => Json(json!({
+            "ok": true,
+            "unloaded": was_loaded,
+            "previous_model": prev_name,
+            "active_model": "",
+            "loaded": false,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Falha interna ao descarregar modelo: {e}") })),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -7201,6 +7321,8 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/web/search", post(studio_web_search))
         .route("/api/studio/stats", get(studio_stats))
         .route("/api/studio/models/catalog", get(studio_models_catalog))
+        .route("/api/studio/models/load", post(studio_load_model))
+        .route("/api/studio/models/unload", post(studio_unload_model))
         .route("/api/studio/models/hf/search", get(studio_hf_search))
         .route("/api/studio/models/hf/inspect", get(studio_hf_inspect))
         .route("/api/studio/models/hf/install", post(studio_hf_install))

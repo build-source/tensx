@@ -7,8 +7,9 @@ use crate::moe_reference::kimi_route;
 use crate::sampling::{sample_from_bf16_logits, SamplingParams, SplitMix64};
 use crate::{strip_terminal_eos, GenerationResult, PrefillProgress};
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use rayon::prelude::*;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,7 +19,7 @@ use tensx_cuda::{CuDevicePtr, CudaEngine, DeviceBuf, PinnedBuf};
 use tensx_format::{TensxBundle, Wxe1FrameIndex};
 use tokenizers::Tokenizer;
 
-const PREFILL_CHUNK: usize = 64;
+const PREFILL_CHUNK: usize = 256;
 const VRAM_HEADROOM_BYTES: usize = 896 * 1024 * 1024;
 const MAX_STAGE_SLAB_BYTES: usize = 64 * 1024 * 1024;
 const DEFAULT_MEDIA_PLACEHOLDER_TOKEN_ID: u32 = 163605;
@@ -905,6 +906,9 @@ struct ExpertCacheState {
     owner: Vec<Option<(usize, usize)>>,
     last_used: Vec<u64>,
     scale_flags: Vec<(bool, bool, bool)>,
+    staging: Vec<PinnedBuf>,
+    staging_inflight: Vec<Option<usize>>,
+    dma_ev_cursor: usize,
     clock: u64,
     hits: u64,
     misses: u64,
@@ -919,7 +923,6 @@ struct KimiExpertCache {
     off_up_s: usize,
     off_down_p: usize,
     off_down_s: usize,
-    #[allow(dead_code)]
     slots: usize,
     state: Mutex<ExpertCacheState>,
 }
@@ -930,8 +933,7 @@ impl KimiExpertCache {
         hidden: usize,
         moe_inter: usize,
         max_scale_bytes: usize,
-        #[allow(dead_code)]
-    slots: usize,
+        slots: usize,
     ) -> Result<Self> {
         let slots = slots.max(1);
         let gp_bytes = moe_inter * (hidden / 2);
@@ -960,6 +962,19 @@ impl KimiExpertCache {
             .checked_mul(slots)
             .ok_or_else(|| anyhow!("Overflow no tamanho do cache LRU de especialistas"))?;
         let arena = eng.alloc(total)?;
+        let n_stage = 16usize.min(slots).max(1);
+        let mut staging = Vec::with_capacity(n_stage);
+        for i in 0..n_stage {
+            match eng.alloc_pinned(slot_bytes) {
+                Ok(buf) => staging.push(buf),
+                Err(err) if i > 0 => {
+                    eprintln!("[tensx-kimi] Aviso ao alocar staging pinned #{i}: {err}; usando {i} slots");
+                    break;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let n_stage_actual = staging.len();
 
         Ok(Self {
             arena,
@@ -976,11 +991,18 @@ impl KimiExpertCache {
                 owner: vec![None; slots],
                 last_used: vec![0; slots],
                 scale_flags: vec![(false, false, false); slots],
+                staging,
+                staging_inflight: vec![None; n_stage_actual],
+                dma_ev_cursor: 0,
                 clock: 0,
                 hits: 0,
                 misses: 0,
             }),
         })
+    }
+
+    fn staging_slots(&self) -> usize {
+        self.state.lock().unwrap().staging.len()
     }
 
     fn slot_view(&self, slot: usize, flags: (bool, bool, bool)) -> ExpertSlotView {
@@ -998,74 +1020,133 @@ impl KimiExpertCache {
         }
     }
 
-    fn upload_tensor(
-        eng: &CudaEngine,
-        bundle: &TensxBundle,
-        name: &str,
-        dst: CuDevicePtr,
-    ) -> Result<()> {
-        let seg = bundle
-            .segment(name)
-            .with_context(|| format!("Tensor de especialista ausente: {name}"))?;
-        if seg.codec == "raw" {
-            let slice = bundle.raw_tensor_view(name)?;
-            eng.upload_bytes_range(dst, slice)
-        } else {
-            let owned = bundle.read_raw_bytes(name, false)?.bytes;
-            eng.upload_bytes_range(dst, &owned)?;
-            // Garante término da cópia antes de dropar `owned`.
-            eng.sync()
-        }
-    }
-
-    fn get_or_load(
+    /// Executa especialistas agrupados por `expert_id`:
+    /// Fase 1 roda imediatamente todos os hits da VRAM.
+    /// Fase 2 processa misses em ondas com `pread` paralelo direto para `PinnedBuf` staging
+    /// + `dma_stream` dedicado (zero alocação de heap extra, zero `eng.sync()` por especialista).
+    fn execute_grouped_moe<F>(
         &self,
         eng: &CudaEngine,
         bundle: &TensxBundle,
         layer: usize,
-        expert_idx: usize,
-        desc: &ExpertDesc,
-    ) -> Result<ExpertSlotView> {
+        expert_groups: &[(usize, Vec<(usize, f32)>)],
+        descs: &[ExpertDesc],
+        mut run_expert: F,
+    ) -> Result<()>
+    where
+        F: FnMut(ExpertSlotView, &[(usize, f32)]) -> Result<()>,
+    {
+        if expert_groups.is_empty() {
+            return Ok(());
+        }
         let mut st = self.state.lock().unwrap();
-        st.clock = st.clock.wrapping_add(1);
-        let tick = st.clock;
 
-        if let Some(&slot) = st.map.get(&(layer, expert_idx)) {
-            st.last_used[slot] = tick;
-            st.hits += 1;
-            let flags = st.scale_flags[slot];
-            return Ok(self.slot_view(slot, flags));
+        // Fase 1: hits na VRAM
+        let mut misses: Vec<(usize, &[(usize, f32)])> = Vec::new();
+        for (eid, tokens) in expert_groups {
+            if let Some(&slot) = st.map.get(&(layer, *eid)) {
+                st.clock = st.clock.wrapping_add(1);
+                st.last_used[slot] = st.clock;
+                st.hits += 1;
+                let flags = st.scale_flags[slot];
+                run_expert(self.slot_view(slot, flags), tokens)?;
+            } else {
+                misses.push((*eid, tokens.as_slice()));
+            }
+        }
+        if misses.is_empty() {
+            return Ok(());
         }
 
-        st.misses += 1;
-        let victim = if let Some(empty) = st.owner.iter().position(Option::is_none) {
-            empty
-        } else {
-            st.last_used
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, &ts)| ts)
-                .map(|(i, _)| i)
-                .unwrap_or(0)
-        };
-        if let Some(old_key) = st.owner[victim].take() {
-            st.map.remove(&old_key);
+        // Fase 2: misses em ondas via pread paralelo direto para staging pinned + dma_stream
+        let wave_cap = st.staging.len().min(self.slots).max(1);
+        for wave in misses.chunks(wave_cap) {
+            let w = wave.len();
+            // Garante que os buffers de staging desta onda já terminaram o DMA anterior
+            for k in 0..w {
+                if let Some(ev) = st.staging_inflight[k].take() {
+                    eng.wait_dma_event_host(ev)?;
+                }
+            }
+
+            // Divide cada staging buffer em 6 fatias disjuntas e faz pread/decode em paralelo (QD=16+)
+            let mut tasks: Vec<(&str, &mut [u8])> = Vec::with_capacity(w * 6);
+            let off_gs = self.off_gate_s;
+            let off_up = self.off_up_p;
+            let off_us = self.off_up_s;
+            let off_dp = self.off_down_p;
+            let off_ds = self.off_down_s;
+            let slot_bytes = self.slot_bytes;
+            for (k, pb) in st.staging[..w].iter_mut().enumerate() {
+                let desc = &descs[wave[k].0];
+                let full = &mut pb.as_mut_slice()[..slot_bytes];
+                let (s_gp, rest) = full.split_at_mut(off_gs);
+                let (s_gs, rest) = rest.split_at_mut(off_up - off_gs);
+                let (s_up, rest) = rest.split_at_mut(off_us - off_up);
+                let (s_us, rest) = rest.split_at_mut(off_dp - off_us);
+                let (s_dp, s_ds) = rest.split_at_mut(off_ds - off_dp);
+                tasks.push((&desc.gate_packed, s_gp));
+                tasks.push((&desc.gate_scale, s_gs));
+                tasks.push((&desc.up_packed, s_up));
+                tasks.push((&desc.up_scale, s_us));
+                tasks.push((&desc.down_packed, s_dp));
+                tasks.push((&desc.down_scale, s_ds));
+            }
+            tasks
+                .into_par_iter()
+                .try_for_each(|(name, dst)| -> Result<()> {
+                    bundle.read_tensor_into(name, dst)?;
+                    Ok(())
+                })?;
+
+            // Um único wait para que o dma_stream espere kernels anteriores usando slots vítimas
+            eng.dma_wait_compute()?;
+
+            let mut used_in_wave = vec![false; self.slots];
+            let mut scheduled: Vec<(ExpertSlotView, &[(usize, f32)], usize)> = Vec::with_capacity(w);
+            for (k, &(eid, tokens)) in wave.iter().enumerate() {
+                st.misses += 1;
+                let victim = st
+                    .owner
+                    .iter()
+                    .enumerate()
+                    .position(|(i, o)| o.is_none() && !used_in_wave[i])
+                    .or_else(|| {
+                        st.last_used
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| !used_in_wave[*i])
+                            .min_by_key(|(_, &ts)| ts)
+                            .map(|(i, _)| i)
+                    })
+                    .unwrap_or(0);
+                used_in_wave[victim] = true;
+                if let Some(old_key) = st.owner[victim].take() {
+                    st.map.remove(&old_key);
+                }
+
+                let desc = &descs[eid];
+                let flags = (desc.gate_scale_f32, desc.up_scale_f32, desc.down_scale_f32);
+                let dst_ptr = self.arena.ptr + (victim * slot_bytes) as u64;
+                let ev_idx = st.dma_ev_cursor % 256;
+                st.dma_ev_cursor = st.dma_ev_cursor.wrapping_add(1);
+                eng.copy_htod_on_dma(dst_ptr, st.staging[k].ptr, slot_bytes, ev_idx)?;
+                st.staging_inflight[k] = Some(ev_idx);
+
+                st.clock = st.clock.wrapping_add(1);
+                st.owner[victim] = Some((layer, eid));
+                st.last_used[victim] = st.clock;
+                st.scale_flags[victim] = flags;
+                st.map.insert((layer, eid), victim);
+                scheduled.push((self.slot_view(victim, flags), tokens, ev_idx));
+            }
+
+            for (view, tokens, ev_idx) in scheduled {
+                eng.compute_wait_dma(ev_idx)?;
+                run_expert(view, tokens)?;
+            }
         }
-
-        let flags = (desc.gate_scale_f32, desc.up_scale_f32, desc.down_scale_f32);
-        let view = self.slot_view(victim, flags);
-        Self::upload_tensor(eng, bundle, &desc.gate_packed, view.gate_p)?;
-        Self::upload_tensor(eng, bundle, &desc.gate_scale, view.gate_s)?;
-        Self::upload_tensor(eng, bundle, &desc.up_packed, view.up_p)?;
-        Self::upload_tensor(eng, bundle, &desc.up_scale, view.up_s)?;
-        Self::upload_tensor(eng, bundle, &desc.down_packed, view.down_p)?;
-        Self::upload_tensor(eng, bundle, &desc.down_scale, view.down_s)?;
-
-        st.owner[victim] = Some((layer, expert_idx));
-        st.last_used[victim] = tick;
-        st.scale_flags[victim] = flags;
-        st.map.insert((layer, expert_idx), victim);
-        Ok(view)
+        Ok(())
     }
 
     fn stats(&self) -> (u64, u64) {
@@ -1573,6 +1654,14 @@ impl KimiTensxModel {
         }
 
         // lm_head fica por último para priorizar as camadas centrais na GPU.
+        eng.sync()?;
+        let (free_before_head, _) = eng.mem_info()?;
+        let live_head_budget = free_before_head.saturating_sub(
+            VRAM_HEADROOM_BYTES
+                .saturating_add(MAX_STAGE_SLAB_BYTES)
+                .saturating_add(min_expert_reserve),
+        );
+        vram_budget = vram_budget.min(live_head_budget);
         let head_bytes = read_bf16_bytes(&bundle, head_name, verify_sha256)?;
         let lm_head = KimiDenseWeight::from_bf16_bytes(
             &eng,
@@ -1644,12 +1733,14 @@ impl KimiTensxModel {
 
         eng.sync()?;
         let (free_final, _) = eng.mem_info()?;
+        let stage_slots = expert_cache.as_ref().map_or(0, KimiExpertCache::staging_slots);
         eprintln!(
-            "[tensx-kimi] Carregado: vram={:.1} MiB, stage_slab={:.1} MiB, expert_cache={}/{} slots, vram_livre={:.1} MiB",
+            "[tensx-kimi] Carregado: vram={:.1} MiB, stage_slab={:.1} MiB, expert_cache={}/{} slots, staging={}, vram_livre={:.1} MiB",
             weight_vram_bytes as f64 / (1024.0 * 1024.0),
             stage_bytes as f64 / (1024.0 * 1024.0),
             actual_slots,
             requested_slots,
+            stage_slots,
             free_final as f64 / (1024.0 * 1024.0),
         );
 
@@ -1755,7 +1846,13 @@ impl KimiTensxModel {
 
     /// Executa um chunk de `t` (`1 <= t <= PREFILL_CHUNK`) tokens a partir de `start_pos`
     /// e preenche `self.scratch.logits` com os logits do último token do chunk.
-    fn forward_chunk(&self, kv: &mut KimiKvCache, t: usize, start_pos: usize) -> Result<()> {
+    fn forward_chunk(
+        &self,
+        kv: &mut KimiKvCache,
+        t: usize,
+        start_pos: usize,
+        compute_logits: bool,
+    ) -> Result<()> {
         ensure!(t >= 1 && t <= PREFILL_CHUNK, "Chunk inválido: {t}");
         ensure!(start_pos + t <= kv.max_seq, "Sequência excede max_seq ({})", kv.max_seq);
 
@@ -1991,9 +2088,7 @@ impl KimiTensxModel {
                             t,
                         )?;
                     } else {
-                        let zeros = vec![0u8; t * h * 2];
-                        self.eng.upload_bytes_range(self.scratch.mlp_out.ptr, &zeros)?;
-                        self.eng.sync()?;
+                        self.eng.zero_buf(&self.scratch.mlp_out)?;
                     }
 
                     let n_exp = self.cfg.n_routed_experts;
@@ -2011,6 +2106,8 @@ impl KimiTensxModel {
                         .ok_or_else(|| anyhow!("Cache LRU de especialistas ausente"))?;
                     let mi = self.cfg.moe_intermediate_size;
 
+                    // Agrupa tokens por especialista para eliminar despejos repetidos no prefill
+                    let mut grouped: BTreeMap<usize, Vec<(usize, f32)>> = BTreeMap::new();
                     for ti in 0..t {
                         let logits_f32: Vec<f32> = r_u16[ti * n_exp..(ti + 1) * n_exp]
                             .iter()
@@ -2025,62 +2122,77 @@ impl KimiTensxModel {
                             self.cfg.norm_topk_prob,
                             self.cfg.routed_scaling_factor,
                         )?;
-                        let x_tok = self.scratch.normed.ptr + (ti * h * 2) as u64;
-                        let out_tok = self.scratch.mlp_out.ptr + (ti * h * 2) as u64;
                         for ew in routing {
-                            let slot = cache.get_or_load(
-                                &self.eng,
-                                &self.bundle,
-                                l,
-                                ew.index,
-                                &moe.experts[ew.index],
-                            )?;
-                            self.kernels.int4_matvec_bf16(
-                                &self.eng,
-                                slot.gate_p,
-                                slot.gate_s,
-                                x_tok,
-                                self.scratch.moe_gate.ptr,
-                                mi,
-                                h,
-                                slot.gate_f32,
-                            )?;
-                            self.kernels.int4_matvec_bf16(
-                                &self.eng,
-                                slot.up_p,
-                                slot.up_s,
-                                x_tok,
-                                self.scratch.moe_up.ptr,
-                                mi,
-                                h,
-                                slot.up_f32,
-                            )?;
-                            self.kernels.swiglu_bf16(
-                                &self.eng,
-                                self.scratch.moe_gate.ptr,
-                                self.scratch.moe_up.ptr,
-                                self.scratch.moe_mid.ptr,
-                                mi,
-                            )?;
-                            self.kernels.int4_matvec_bf16(
-                                &self.eng,
-                                slot.down_p,
-                                slot.down_s,
-                                self.scratch.moe_mid.ptr,
-                                self.scratch.moe_out.ptr,
-                                h,
-                                mi,
-                                slot.down_f32,
-                            )?;
-                            self.kernels.weighted_add_bf16(
-                                &self.eng,
-                                out_tok,
-                                self.scratch.moe_out.ptr,
-                                ew.weight,
-                                h,
-                            )?;
+                            grouped.entry(ew.index).or_default().push((ti, ew.weight));
                         }
                     }
+                    let expert_groups: Vec<(usize, Vec<(usize, f32)>)> =
+                        grouped.into_iter().collect();
+                    let normed_base = self.scratch.normed.ptr;
+                    let mlp_out_base = self.scratch.mlp_out.ptr;
+                    let moe_gate_ptr = self.scratch.moe_gate.ptr;
+                    let moe_up_ptr = self.scratch.moe_up.ptr;
+                    let moe_mid_ptr = self.scratch.moe_mid.ptr;
+                    let moe_out_ptr = self.scratch.moe_out.ptr;
+
+                    cache.execute_grouped_moe(
+                        &self.eng,
+                        &self.bundle,
+                        l,
+                        &expert_groups,
+                        &moe.experts,
+                        |slot, tokens| {
+                            for &(ti, weight) in tokens {
+                                let x_tok = normed_base + (ti * h * 2) as u64;
+                                let out_tok = mlp_out_base + (ti * h * 2) as u64;
+                                self.kernels.int4_matvec_bf16(
+                                    &self.eng,
+                                    slot.gate_p,
+                                    slot.gate_s,
+                                    x_tok,
+                                    moe_gate_ptr,
+                                    mi,
+                                    h,
+                                    slot.gate_f32,
+                                )?;
+                                self.kernels.int4_matvec_bf16(
+                                    &self.eng,
+                                    slot.up_p,
+                                    slot.up_s,
+                                    x_tok,
+                                    moe_up_ptr,
+                                    mi,
+                                    h,
+                                    slot.up_f32,
+                                )?;
+                                self.kernels.swiglu_bf16(
+                                    &self.eng,
+                                    moe_gate_ptr,
+                                    moe_up_ptr,
+                                    moe_mid_ptr,
+                                    mi,
+                                )?;
+                                self.kernels.int4_matvec_bf16(
+                                    &self.eng,
+                                    slot.down_p,
+                                    slot.down_s,
+                                    moe_mid_ptr,
+                                    moe_out_ptr,
+                                    h,
+                                    mi,
+                                    slot.down_f32,
+                                )?;
+                                self.kernels.weighted_add_bf16(
+                                    &self.eng,
+                                    out_tok,
+                                    moe_out_ptr,
+                                    weight,
+                                    h,
+                                )?;
+                            }
+                            Ok(())
+                        },
+                    )?;
                 }
             }
 
@@ -2092,20 +2204,22 @@ impl KimiTensxModel {
             )?;
         }
 
-        // Norm final + lm_head apenas para o último token do chunk.
-        let last_hidden = self.scratch.hidden.ptr + ((t - 1) * h * 2) as u64;
-        self.kernels.rmsnorm_bf16(
-            &self.eng,
-            last_hidden,
-            self.final_norm.0.ptr,
-            self.scratch.normed.ptr,
-            1,
-            h,
-            eps,
-            self.final_norm.1,
-        )?;
-        self.lm_head
-            .gemm(&self.eng, stage, self.scratch.normed.ptr, self.scratch.logits.ptr, 1)?;
+        if compute_logits {
+            // Norm final + lm_head apenas para o último token do prompt/decode.
+            let last_hidden = self.scratch.hidden.ptr + ((t - 1) * h * 2) as u64;
+            self.kernels.rmsnorm_bf16(
+                &self.eng,
+                last_hidden,
+                self.final_norm.0.ptr,
+                self.scratch.normed.ptr,
+                1,
+                h,
+                eps,
+                self.final_norm.1,
+            )?;
+            self.lm_head
+                .gemm(&self.eng, stage, self.scratch.normed.ptr, self.scratch.logits.ptr, 1)?;
+        }
         kv.position = start_pos + t;
         Ok(())
     }
@@ -2140,7 +2254,7 @@ impl KimiTensxModel {
             }
             let end = (offset + PREFILL_CHUNK).min(prompt_ids.len());
             self.upload_embeddings_chunk(&prompt_ids[offset..end], visual_embeds, &mut vis_cursor)?;
-            self.forward_chunk(kv, end - offset, offset)?;
+            self.forward_chunk(kv, end - offset, offset, end == prompt_ids.len())?;
             offset = end;
             if let Some(p) = prefill_progress {
                 p.done.store(offset, Ordering::Relaxed);
@@ -2190,7 +2304,7 @@ impl KimiTensxModel {
                 let t_tok = Instant::now();
                 let pos = kv.position;
                 self.upload_embeddings_chunk(&[last_tok], None, &mut vis_cursor)?;
-                self.forward_chunk(&mut kv, 1, pos)?;
+                self.forward_chunk(&mut kv, 1, pos, true)?;
                 self.eng.sync()?;
                 token_latencies_ms.push(t_tok.elapsed().as_secs_f64() * 1000.0);
             }
@@ -2270,7 +2384,7 @@ impl KimiTensxModel {
         let mut vc = 0usize;
         self.upload_embeddings_chunk(&[token], None, &mut vc)?;
         let pos = kv.position;
-        self.forward_chunk(&mut kv, 1, pos)?;
+        self.forward_chunk(&mut kv, 1, pos, true)?;
         self.eng.sync()?;
         let u = self
             .eng

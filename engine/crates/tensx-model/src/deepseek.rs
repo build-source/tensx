@@ -16,8 +16,9 @@ use crate::moe_reference::deepseek_route;
 use crate::sampling::{sample_from_bf16_logits, SplitMix64};
 use crate::{strip_terminal_eos, GenerationResult, PrefillProgress, SamplingParams};
 use anyhow::{anyhow, bail, ensure, Context, Result};
+use rayon::prelude::*;
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1015,11 +1016,13 @@ struct ExpertSlotView {
 struct DeepseekExpertCache {
     arena: DeviceBuf,
     layout: ExpertSlotLayout,
-    #[allow(dead_code)]
     slots: usize,
     map: HashMap<(usize, usize), usize>,
     owner: Vec<Option<(usize, usize)>>,
     last_used: Vec<u64>,
+    staging: Vec<PinnedBuf>,
+    staging_inflight: Vec<Option<usize>>,
+    dma_ev_cursor: usize,
     clock: u64,
     pub(crate) hits: u64,
     pub(crate) misses: u64,
@@ -1126,6 +1129,19 @@ impl DeepseekExpertCache {
             .checked_mul(slots)
             .ok_or_else(|| anyhow!("Overflow no tamanho do cache LRU de especialistas DeepSeek"))?;
         let arena = eng.alloc(total)?;
+        let n_stage = 12usize.min(slots).max(1);
+        let mut staging = Vec::with_capacity(n_stage);
+        for i in 0..n_stage {
+            match eng.alloc_pinned(layout.slot_bytes) {
+                Ok(buf) => staging.push(buf),
+                Err(err) if i > 0 => {
+                    eprintln!("[tensx-deepseek] Aviso ao alocar staging pinned #{i}: {err}; usando {i} slots");
+                    break;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let n_stage_actual = staging.len();
         Ok(Self {
             arena,
             layout,
@@ -1133,10 +1149,17 @@ impl DeepseekExpertCache {
             map: HashMap::with_capacity(slots),
             owner: vec![None; slots],
             last_used: vec![0; slots],
+            staging,
+            staging_inflight: vec![None; n_stage_actual],
+            dma_ev_cursor: 0,
             clock: 0,
             hits: 0,
             misses: 0,
         })
+    }
+
+    fn staging_slots(&self) -> usize {
+        self.staging.len()
     }
 
     fn slot_view(&self, slot: usize) -> ExpertSlotView {
@@ -1157,128 +1180,191 @@ impl DeepseekExpertCache {
         }
     }
 
-    fn upload_tensor_checked(
-        bundle: &TensxBundle,
-        eng: &CudaEngine,
-        name: &str,
-        dst: CuDevicePtr,
-        expected_len: usize,
-        owned_bufs: &mut Vec<Vec<u8>>,
-    ) -> Result<()> {
-        let seg = bundle
-            .segment(name)
-            .with_context(|| format!("Tensor de especialista DeepSeek ausente: {name}"))?;
-        if seg.codec == "raw" {
-            let slice = bundle.raw_tensor_view(name)?;
-            ensure!(
-                slice.len() == expected_len,
-                "Tamanho inesperado em {name}: {} != {expected_len}",
-                slice.len()
-            );
-            eng.upload_bytes_range(dst, slice)
-        } else {
-            let owned = bundle.read_raw_bytes(name, false)?.bytes;
-            ensure!(
-                owned.len() == expected_len,
-                "Tamanho inesperado em {name}: {} != {expected_len}",
-                owned.len()
-            );
-            eng.upload_bytes_range(dst, &owned)?;
-            owned_bufs.push(owned);
-            Ok(())
-        }
-    }
-
-    fn get_or_load(
+    /// Executa especialistas agrupados por `expert_id`:
+    /// Fase 1 roda imediatamente todos os hits da VRAM.
+    /// Fase 2 processa misses em ondas com `pread` paralelo direto para `PinnedBuf` staging
+    /// + `dma_stream` dedicado (zero alocação de heap extra, zero `eng.sync()` por especialista).
+    fn execute_grouped_moe<F>(
         &mut self,
         bundle: &TensxBundle,
         eng: &CudaEngine,
         layer: usize,
-        expert: usize,
-    ) -> Result<ExpertSlotView> {
-        self.clock = self.clock.wrapping_add(1);
-        let tick = self.clock;
-        let key = (layer, expert);
-        if let Some(&slot) = self.map.get(&key) {
-            self.last_used[slot] = tick;
-            self.hits += 1;
-            return Ok(self.slot_view(slot));
+        expert_groups: &[(usize, Vec<(usize, f32)>)],
+        mut run_expert: F,
+    ) -> Result<()>
+    where
+        F: FnMut(ExpertSlotView, &[(usize, f32)]) -> Result<()>,
+    {
+        if expert_groups.is_empty() {
+            return Ok(());
         }
-        self.misses += 1;
-        let victim = if let Some(empty) = self.owner.iter().position(Option::is_none) {
-            empty
-        } else {
-            self.last_used
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, &ts)| ts)
-                .map(|(i, _)| i)
-                .unwrap_or(0)
-        };
-        if let Some(old_key) = self.owner[victim].take() {
-            self.map.remove(&old_key);
-        }
-
-        let base = format!("layers.{layer}.ffn.experts.{expert}");
-        let view = self.slot_view(victim);
-        let matrices = [
-            ("w1.weight", self.layout.w1, view.w1),
-            ("w2.weight", self.layout.w2, view.w2),
-            ("w3.weight", self.layout.w3, view.w3),
-        ];
-        // Mantém buffers descomprimidos/convertidos vivos até o eng.sync() final.
-        let mut owned_bufs: Vec<Vec<u8>> = Vec::new();
-        for (suffix, ml, mv) in matrices {
-            let wname = find_tensor_name(bundle, &format!("{base}.{suffix}"))
-                .with_context(|| format!("Peso expert ausente: {base}.{suffix}"))?;
-            if ml.s_bytes > 0 {
-                let sname = find_scale_name(bundle, &wname)
-                    .with_context(|| format!("Scale expert ausente para {wname}"))?;
-                Self::upload_tensor_checked(bundle, eng, &wname, mv.w_ptr, ml.w_bytes, &mut owned_bufs)?;
-                Self::upload_tensor_checked(bundle, eng, &sname, mv.s_ptr, ml.s_bytes, &mut owned_bufs)?;
+        // Fase 1: hits na VRAM
+        let mut misses: Vec<(usize, &[(usize, f32)])> = Vec::new();
+        for (eid, tokens) in expert_groups {
+            if let Some(&slot) = self.map.get(&(layer, *eid)) {
+                self.clock = self.clock.wrapping_add(1);
+                self.last_used[slot] = self.clock;
+                self.hits += 1;
+                run_expert(self.slot_view(slot), tokens)?;
             } else {
-                let seg = bundle.segment(&wname).unwrap();
-                if seg.codec == "raw" && seg.dtype.as_deref() == Some("BF16") {
-                    let slice = bundle.raw_tensor_view(&wname)?;
-                    ensure!(
-                        slice.len() == ml.w_bytes,
-                        "Tamanho inesperado em {wname}: {} != {}",
-                        slice.len(),
-                        ml.w_bytes
-                    );
-                    eng.upload_bytes_range(mv.w_ptr, slice)?;
-                } else {
-                    let raw = bundle.read_raw_bytes(&wname, false)?;
-                    let bytes = match raw.dtype.as_str() {
-                        "BF16" => raw.bytes,
-                        "F32" => raw
-                            .bytes
-                            .chunks_exact(4)
-                            .flat_map(|c| {
-                                f32_to_bf16(f32::from_le_bytes([c[0], c[1], c[2], c[3]])).to_le_bytes()
-                            })
-                            .collect(),
-                        other => bail!("Dtype não suportado em expert {wname}: {other}"),
-                    };
-                    ensure!(
-                        bytes.len() == ml.w_bytes,
-                        "Tamanho inesperado em {wname}: {} != {}",
-                        bytes.len(),
-                        ml.w_bytes
-                    );
-                    eng.upload_bytes_range(mv.w_ptr, &bytes)?;
-                    owned_bufs.push(bytes);
-                }
+                misses.push((*eid, tokens.as_slice()));
             }
         }
-        if !owned_bufs.is_empty() {
-            eng.sync()?;
+        if misses.is_empty() {
+            return Ok(());
         }
 
-        self.owner[victim] = Some(key);
-        self.last_used[victim] = tick;
-        self.map.insert(key, victim);
-        Ok(view)
+        // Fase 2: misses em ondas via pread paralelo direto para staging pinned + dma_stream
+        let wave_cap = self.staging.len().min(self.slots).max(1);
+        let slot_bytes = self.layout.slot_bytes;
+        let layout = self.layout;
+        for wave in misses.chunks(wave_cap) {
+            let w = wave.len();
+            for k in 0..w {
+                if let Some(ev) = self.staging_inflight[k].take() {
+                    eng.wait_dma_event_host(ev)?;
+                }
+            }
+
+            // Divide cada staging buffer em fatias disjuntas para w1/w2/w3 (+ scales quando houver)
+            enum LoadTask<'a> {
+                Direct { name: String, dst: &'a mut [u8], expected: usize },
+                Bf16Weight { name: String, dst: &'a mut [u8], expected: usize },
+            }
+            let mut tasks: Vec<LoadTask<'_>> = Vec::with_capacity(w * 6);
+            for (k, pb) in self.staging[..w].iter_mut().enumerate() {
+                let eid = wave[k].0;
+                let base = format!("layers.{layer}.ffn.experts.{eid}");
+                let full = &mut pb.as_mut_slice()[..slot_bytes];
+
+                // w1
+                let (w1_w_area, rest) = full.split_at_mut(align256(layout.w1.w_bytes));
+                let rest = if layout.w1.s_bytes > 0 {
+                    let (w1_s_area, r) = rest.split_at_mut(align256(layout.w1.s_bytes));
+                    let wname = find_tensor_name(bundle, &format!("{base}.w1.weight"))
+                        .with_context(|| format!("Peso expert ausente: {base}.w1.weight"))?;
+                    let sname = find_scale_name(bundle, &wname)
+                        .with_context(|| format!("Scale expert ausente para {wname}"))?;
+                    tasks.push(LoadTask::Direct { name: wname, dst: &mut w1_w_area[..layout.w1.w_bytes], expected: layout.w1.w_bytes });
+                    tasks.push(LoadTask::Direct { name: sname, dst: &mut w1_s_area[..layout.w1.s_bytes], expected: layout.w1.s_bytes });
+                    r
+                } else {
+                    let wname = find_tensor_name(bundle, &format!("{base}.w1.weight"))
+                        .with_context(|| format!("Peso expert ausente: {base}.w1.weight"))?;
+                    tasks.push(LoadTask::Bf16Weight { name: wname, dst: &mut w1_w_area[..layout.w1.w_bytes], expected: layout.w1.w_bytes });
+                    rest
+                };
+
+                // w2
+                let (w2_w_area, rest) = rest.split_at_mut(align256(layout.w2.w_bytes));
+                let rest = if layout.w2.s_bytes > 0 {
+                    let (w2_s_area, r) = rest.split_at_mut(align256(layout.w2.s_bytes));
+                    let wname = find_tensor_name(bundle, &format!("{base}.w2.weight"))
+                        .with_context(|| format!("Peso expert ausente: {base}.w2.weight"))?;
+                    let sname = find_scale_name(bundle, &wname)
+                        .with_context(|| format!("Scale expert ausente para {wname}"))?;
+                    tasks.push(LoadTask::Direct { name: wname, dst: &mut w2_w_area[..layout.w2.w_bytes], expected: layout.w2.w_bytes });
+                    tasks.push(LoadTask::Direct { name: sname, dst: &mut w2_s_area[..layout.w2.s_bytes], expected: layout.w2.s_bytes });
+                    r
+                } else {
+                    let wname = find_tensor_name(bundle, &format!("{base}.w2.weight"))
+                        .with_context(|| format!("Peso expert ausente: {base}.w2.weight"))?;
+                    tasks.push(LoadTask::Bf16Weight { name: wname, dst: &mut w2_w_area[..layout.w2.w_bytes], expected: layout.w2.w_bytes });
+                    rest
+                };
+
+                // w3
+                let (w3_w_area, w3_s_area) = rest.split_at_mut(align256(layout.w3.w_bytes));
+                if layout.w3.s_bytes > 0 {
+                    let wname = find_tensor_name(bundle, &format!("{base}.w3.weight"))
+                        .with_context(|| format!("Peso expert ausente: {base}.w3.weight"))?;
+                    let sname = find_scale_name(bundle, &wname)
+                        .with_context(|| format!("Scale expert ausente para {wname}"))?;
+                    tasks.push(LoadTask::Direct { name: wname, dst: &mut w3_w_area[..layout.w3.w_bytes], expected: layout.w3.w_bytes });
+                    tasks.push(LoadTask::Direct { name: sname, dst: &mut w3_s_area[..layout.w3.s_bytes], expected: layout.w3.s_bytes });
+                } else {
+                    let wname = find_tensor_name(bundle, &format!("{base}.w3.weight"))
+                        .with_context(|| format!("Peso expert ausente: {base}.w3.weight"))?;
+                    tasks.push(LoadTask::Bf16Weight { name: wname, dst: &mut w3_w_area[..layout.w3.w_bytes], expected: layout.w3.w_bytes });
+                }
+            }
+
+            tasks.into_par_iter().try_for_each(|task| -> Result<()> {
+                match task {
+                    LoadTask::Direct { name, dst, expected } => {
+                        let n = bundle.read_tensor_into(&name, dst)?;
+                        ensure!(n == expected, "Tamanho inesperado em {name}: {n} != {expected}");
+                    }
+                    LoadTask::Bf16Weight { name, dst, expected } => {
+                        let seg = bundle.segment(&name).unwrap();
+                        if seg.codec == "raw" && seg.dtype.as_deref() == Some("BF16") {
+                            let n = bundle.read_raw_into(&name, dst)?;
+                            ensure!(n == expected, "Tamanho inesperado em {name}: {n} != {expected}");
+                        } else {
+                            let raw = bundle.read_raw_bytes(&name, false)?;
+                            let bytes = match raw.dtype.as_str() {
+                                "BF16" => raw.bytes,
+                                "F32" => raw
+                                    .bytes
+                                    .chunks_exact(4)
+                                    .flat_map(|c| {
+                                        f32_to_bf16(f32::from_le_bytes([c[0], c[1], c[2], c[3]])).to_le_bytes()
+                                    })
+                                    .collect(),
+                                other => bail!("Dtype não suportado em expert {name}: {other}"),
+                            };
+                            ensure!(bytes.len() == expected, "Tamanho inesperado em {name}: {} != {expected}", bytes.len());
+                            dst.copy_from_slice(&bytes);
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+
+            eng.dma_wait_compute()?;
+
+            let mut used_in_wave = vec![false; self.slots];
+            let mut scheduled: Vec<(ExpertSlotView, &[(usize, f32)], usize)> = Vec::with_capacity(w);
+            for (k, &(eid, tokens)) in wave.iter().enumerate() {
+                self.misses += 1;
+                let victim = self
+                    .owner
+                    .iter()
+                    .enumerate()
+                    .position(|(i, o)| o.is_none() && !used_in_wave[i])
+                    .or_else(|| {
+                        self.last_used
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| !used_in_wave[*i])
+                            .min_by_key(|(_, &ts)| ts)
+                            .map(|(i, _)| i)
+                    })
+                    .unwrap_or(0);
+                used_in_wave[victim] = true;
+                if let Some(old_key) = self.owner[victim].take() {
+                    self.map.remove(&old_key);
+                }
+
+                let dst_ptr = self.arena.ptr + (victim * slot_bytes) as u64;
+                let ev_idx = self.dma_ev_cursor % 256;
+                self.dma_ev_cursor = self.dma_ev_cursor.wrapping_add(1);
+                eng.copy_htod_on_dma(dst_ptr, self.staging[k].ptr, slot_bytes, ev_idx)?;
+                self.staging_inflight[k] = Some(ev_idx);
+
+                self.clock = self.clock.wrapping_add(1);
+                self.owner[victim] = Some((layer, eid));
+                self.last_used[victim] = self.clock;
+                self.map.insert((layer, eid), victim);
+                scheduled.push((self.slot_view(victim), tokens, ev_idx));
+            }
+
+            for (view, tokens, ev_idx) in scheduled {
+                eng.compute_wait_dma(ev_idx)?;
+                run_expert(view, tokens)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1365,6 +1451,10 @@ struct DeepseekRuntime {
     // Scratch buffers
     h_a: DeviceBuf,
     h_b: DeviceBuf,
+    chunk_normed: DeviceBuf,
+    chunk_moe_acc: DeviceBuf,
+    chunk_hc_post: DeviceBuf,
+    chunk_hc_comb: DeviceBuf,
     sub_in: DeviceBuf,
     normed: DeviceBuf,
     qr: DeviceBuf,
@@ -1374,7 +1464,6 @@ struct DeepseekRuntime {
     attn_o: DeviceBuf,
     o_grouped: DeviceBuf,
     proj_out: DeviceBuf,
-    moe_acc: DeviceBuf,
     gate_logits: DeviceBuf,
     e_gate: DeviceBuf,
     e_up: DeviceBuf,
@@ -1423,6 +1512,7 @@ impl DeepseekRuntime {
 // 6. DeepseekTensxModel
 // ============================================================================
 
+const PREFILL_CHUNK: usize = 256;
 const VRAM_HEADROOM_BYTES: usize = 896 * 1024 * 1024;
 const MAX_STREAM_SLAB_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SCALE_SLAB_BYTES: usize = 8 * 1024 * 1024;
@@ -1619,8 +1709,13 @@ impl DeepseekTensxModel {
         let idx_h = cfg.index_n_heads.max(1);
         let idx_d = cfg.index_head_dim.max(1);
 
-        let h_a = eng.alloc(cfg.hc_mult * cfg.hidden_size * 2)?;
-        let h_b = eng.alloc(cfg.hc_mult * cfg.hidden_size * 2)?;
+        let c = PREFILL_CHUNK;
+        let h_a = eng.alloc(c * cfg.hc_mult * cfg.hidden_size * 2)?;
+        let h_b = eng.alloc(c * cfg.hc_mult * cfg.hidden_size * 2)?;
+        let chunk_normed = eng.alloc(c * cfg.hidden_size * 2)?;
+        let chunk_moe_acc = eng.alloc(c * cfg.hidden_size * 2)?;
+        let chunk_hc_post = eng.alloc(c * cfg.hc_mult * 4)?;
+        let chunk_hc_comb = eng.alloc(c * cfg.hc_mult * cfg.hc_mult * 4)?;
         let sub_in = eng.alloc(cfg.hidden_size * 2)?;
         let normed = eng.alloc(cfg.hidden_size * 2)?;
         let qr = eng.alloc(cfg.q_lora_rank * 2)?;
@@ -1630,7 +1725,6 @@ impl DeepseekTensxModel {
         let attn_o = eng.alloc(cfg.num_attention_heads * cfg.head_dim * 2)?;
         let o_grouped = eng.alloc(cfg.o_groups * cfg.o_lora_rank * 2)?;
         let proj_out = eng.alloc(cfg.hidden_size * 2)?;
-        let moe_acc = eng.alloc(cfg.hidden_size * 2)?;
         let gate_logits = eng.alloc(cfg.n_routed_experts * 2)?;
         let e_gate = eng.alloc(cfg.moe_intermediate_size * 2)?;
         let e_up = eng.alloc(cfg.moe_intermediate_size * 2)?;
@@ -1937,6 +2031,15 @@ impl DeepseekTensxModel {
         }
 
         // head.weight fica por último para priorizar as 40 camadas na GPU.
+        eng.sync()?;
+        let (free_before_head, _) = eng.mem_info()?;
+        let live_head_budget = free_before_head.saturating_sub(
+            VRAM_HEADROOM_BYTES
+                .saturating_add(MAX_STREAM_SLAB_BYTES)
+                .saturating_add(MAX_SCALE_SLAB_BYTES)
+                .saturating_add(min_expert_reserve),
+        );
+        vram_budget = vram_budget.min(live_head_budget);
         let head = LinearWeight::load(&bundle, &eng, "head.weight", block_size, &mut vram_budget, verify_sha256)?;
         track_pinned(&head);
 
@@ -1980,11 +2083,12 @@ impl DeepseekTensxModel {
         let (free_final, _) = eng.mem_info()?;
         let weight_vram_bytes = free_initial.saturating_sub(free_final);
         eprintln!(
-            "[tensx-deepseek] Carregado: vram={:.1} MiB, stream_slab={:.1} MiB, expert_cache={}/{} slots, vram_livre={:.1} MiB",
+            "[tensx-deepseek] Carregado: vram={:.1} MiB, stream_slab={:.1} MiB, expert_cache={}/{} slots, staging={}, vram_livre={:.1} MiB",
             weight_vram_bytes as f64 / (1024.0 * 1024.0),
             (stream_w_bytes + stream_s_bytes) as f64 / (1024.0 * 1024.0),
             actual_slots,
             requested_slots,
+            expert_cache.staging_slots(),
             free_final as f64 / (1024.0 * 1024.0),
         );
 
@@ -2002,6 +2106,10 @@ impl DeepseekTensxModel {
             shared_candidates: None,
             h_a,
             h_b,
+            chunk_normed,
+            chunk_moe_acc,
+            chunk_hc_post,
+            chunk_hc_comb,
             sub_in,
             normed,
             qr,
@@ -2011,7 +2119,6 @@ impl DeepseekTensxModel {
             attn_o,
             o_grouped,
             proj_out,
-            moe_acc,
             gate_logits,
             e_gate,
             e_up,
@@ -2201,236 +2308,252 @@ impl DeepseekTensxModel {
         embed_override: Option<&[u16]>,
         is_vision: bool,
     ) -> Result<Vec<u16>> {
+        self.forward_chunk_inner(
+            rt,
+            &[token_id],
+            pos,
+            &[embed_override],
+            &[is_vision],
+            true,
+        )
+    }
+
+    fn forward_chunk_inner(
+        &self,
+        rt: &mut DeepseekRuntime,
+        token_ids: &[u32],
+        start_pos: usize,
+        embed_overrides: &[Option<&[u16]>],
+        is_visions: &[bool],
+        compute_logits: bool,
+    ) -> Result<Vec<u16>> {
         let cfg = &self.cfg;
         let dim = cfg.hidden_size;
         let hc = cfg.hc_mult;
         let hd = cfg.head_dim;
         let rd = cfg.qk_rope_head_dim;
         let win = cfg.sliding_window;
+        let t = token_ids.len();
+        ensure!(
+            t >= 1 && t <= PREFILL_CHUNK && embed_overrides.len() == t && is_visions.len() == t,
+            "Chunk DeepSeek inválido: t={t}"
+        );
 
-        let engram_hashes = match rt.engram_hash.as_mut() {
-            Some(eh) => Some(eh.step(&[token_id], pos, Some(&[!is_vision]))?),
-            None => None,
-        };
+        let mut engram_hashes_per_tok: Vec<Option<Vec<i64>>> = Vec::with_capacity(t);
+        let mut h_init = Vec::with_capacity(t * hc * dim);
+        for ti in 0..t {
+            let tid = token_ids[ti];
+            let pos = start_pos + ti;
+            let is_vis = is_visions[ti];
+            let hashes = match rt.engram_hash.as_mut() {
+                Some(eh) => Some(eh.step(&[tid], pos, Some(&[!is_vis]))?),
+                None => None,
+            };
+            engram_hashes_per_tok.push(hashes);
 
-        let emb_row = match embed_override {
-            Some(v) => v.to_vec(),
-            None => self.read_embed_row_bf16(token_id)?,
-        };
-        let mut h_init = Vec::with_capacity(hc * dim);
-        for _ in 0..hc {
-            h_init.extend_from_slice(&emb_row);
+            let emb_row = match embed_overrides[ti] {
+                Some(v) => v.to_vec(),
+                None => self.read_embed_row_bf16(tid)?,
+            };
+            for _ in 0..hc {
+                h_init.extend_from_slice(&emb_row);
+            }
         }
         self.eng.upload_u16_async(&rt.h_a, &h_init)?;
 
-        let mut pre_mix = vec![0.0f32; hc];
-        pre_mix[0] = 1.0;
+        let mut pre_mixes: Vec<Vec<f32>> = (0..t)
+            .map(|_| {
+                let mut m = vec![0.0f32; hc];
+                m[0] = 1.0;
+                m
+            })
+            .collect();
+        let mut shared_topk_per_tok: Vec<Vec<i32>> = (0..t)
+            .map(|_| rt.shared_topk_idxs.clone())
+            .collect();
+        let mut shared_cand_per_tok: Vec<Option<Vec<bool>>> = (0..t)
+            .map(|_| rt.shared_candidates.clone())
+            .collect();
         let mut use_a = true;
+        let hc_stride_bytes = (hc * dim * 2) as u64;
 
         for (li, layer) in self.layers.iter().enumerate() {
-            let (h_cur_ptr, h_nxt_ptr) = if use_a {
+            // Sub-fase A: Atenção + Engram + Attn HC (estritamente causal por token)
+            let (h_cur_base, h_nxt_base) = if use_a {
                 (rt.h_a.ptr, rt.h_b.ptr)
             } else {
                 (rt.h_b.ptr, rt.h_a.ptr)
             };
 
-            // 1. Engram injection
-            if let (Some(eng_l), Some(eh), Some(hashes)) = (
-                layer.engram.as_ref(),
-                rt.engram_hash.as_ref(),
-                engram_hashes.as_deref(),
-            ) {
-                let n_cols = eh.layout.n_hash_cols();
-                let start = eng_l.layer_hash_index * n_cols;
-                let h_slice = &hashes[start..start + n_cols];
-                let looked_up = eh.lookup_bf16(
-                    &self.bundle,
-                    &eng_l.embed_w_name,
-                    &eng_l.embed_s_name,
-                    h_slice,
-                    eh.layout.head_dim,
-                )?;
-                self.eng.upload_u16_async(&rt.eng_in, &looked_up)?;
-                eng_l.wkv.matvec(
-                    &self.eng,
-                    &self.kernels,
-                    rt.eng_in.ptr,
-                    rt.eng_kv.ptr,
-                    &rt.stream_w,
-                    &rt.stream_s,
-                )?;
-                let val_ptr = rt.eng_kv.ptr + (hc * dim * 2) as u64;
-                self.kernels.engram_inject(
-                    &self.eng,
-                    h_cur_ptr,
-                    rt.eng_kv.ptr,
-                    val_ptr,
-                    eng_l.q_weight.ptr,
-                    eng_l.k_weight.ptr,
-                    1,
-                    hc as i32,
-                    dim as i32,
-                    cfg.rms_norm_eps,
-                    !is_vision,
-                    eng_l.w_is_bf16,
-                )?;
-            }
-
-            // 2. Attention Hyper-Connections
-            let attn_pre = self.compute_hc_mixes_gpu(
-                rt,
-                h_cur_ptr,
-                &layer.hc_attn_fn,
-                layer.hc_attn_scale.ptr,
-                layer.hc_attn_base.ptr,
-            )?;
-            let pre_bytes: Vec<u8> = pre_mix.iter().flat_map(|v| v.to_le_bytes()).collect();
-            self.upload_bytes_sync(rt.hc_pre_dev.ptr, &pre_bytes)?;
-            self.kernels.hc_pre(
-                &self.eng,
-                h_cur_ptr,
-                rt.hc_pre_dev.ptr,
-                rt.sub_in.ptr,
-                1,
-                hc as i32,
-                dim as i32,
-            )?;
-            self.kernels.rmsnorm(
-                &self.eng,
-                rt.sub_in.ptr,
-                layer.attn_norm.ptr,
-                rt.normed.ptr,
-                1,
-                dim as i32,
-                cfg.rms_norm_eps,
-                layer.attn_norm_is_f32,
-            )?;
-
-            // 3. Attention projections
             let freqs_ptr = if layer.compress_ratio > 0 {
                 self.compress_freqs_dev.ptr
             } else {
                 self.window_freqs_dev.ptr
             };
-            layer.wq_a.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.qr.ptr, &rt.stream_w, &rt.stream_s)?;
-            self.kernels.rmsnorm(
-                &self.eng,
-                rt.qr.ptr,
-                layer.q_norm.ptr,
-                rt.qr.ptr,
-                1,
-                cfg.q_lora_rank as i32,
-                cfg.rms_norm_eps,
-                layer.q_norm_is_f32,
-            )?;
-            layer.wq_b.matvec(&self.eng, &self.kernels, rt.qr.ptr, rt.q.ptr, &rt.stream_w, &rt.stream_s)?;
-            self.kernels.rope_adjacent(
-                &self.eng,
-                rt.q.ptr,
-                freqs_ptr,
-                1,
-                cfg.num_attention_heads as i32,
-                hd as i32,
-                rd as i32,
-                pos as i32,
-                false,
-            )?;
 
-            // Window KV
-            layer.wkv.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.kv_tok.ptr, &rt.stream_w, &rt.stream_s)?;
-            self.kernels.rmsnorm(
-                &self.eng,
-                rt.kv_tok.ptr,
-                layer.kv_norm.ptr,
-                rt.kv_tok.ptr,
-                1,
-                hd as i32,
-                cfg.rms_norm_eps,
-                layer.kv_norm_is_f32,
-            )?;
-            self.kernels.rope_adjacent(
-                &self.eng,
-                rt.kv_tok.ptr,
-                freqs_ptr,
-                1,
-                1,
-                hd as i32,
-                rd as i32,
-                pos as i32,
-                false,
-            )?;
-            self.kernels
-                .act_quant_fp8_inplace(&self.eng, rt.kv_tok.ptr, 1, hd as i32, 32)?;
-            let slot_off = (pos % win) * hd * 2;
-            self.eng
-                .copy_dtod_async(rt.window_kv_cache[li].ptr + slot_off as u64, rt.kv_tok.ptr, hd * 2)?;
+            for ti in 0..t {
+                let pos = start_pos + ti;
+                let is_vision = is_visions[ti];
+                let h_cur_ptr = h_cur_base + (ti as u64) * hc_stride_bytes;
+                let h_nxt_ptr = h_nxt_base + (ti as u64) * hc_stride_bytes;
 
-            let win_count = (pos + 1).min(win);
-            let mut topk_idxs: Vec<i32> = if pos + 1 <= win {
-                (0..win_count as i32).collect()
-            } else {
-                let oldest = (pos % win + 1) % win;
-                (0..win).map(|i| ((oldest + i) % win) as i32).collect()
-            };
-            self.eng.copy_dtod_async(
-                rt.kv_combined.ptr,
-                rt.window_kv_cache[li].ptr,
-                win * hd * 2,
-            )?;
-            let mut total_kv_len = win;
+                // 1. Engram injection
+                if let (Some(eng_l), Some(eh), Some(hashes)) = (
+                    layer.engram.as_ref(),
+                    rt.engram_hash.as_ref(),
+                    engram_hashes_per_tok[ti].as_deref(),
+                ) {
+                    let n_cols = eh.layout.n_hash_cols();
+                    let start = eng_l.layer_hash_index * n_cols;
+                    let h_slice = &hashes[start..start + n_cols];
+                    let looked_up = eh.lookup_bf16(
+                        &self.bundle,
+                        &eng_l.embed_w_name,
+                        &eng_l.embed_s_name,
+                        h_slice,
+                        eh.layout.head_dim,
+                    )?;
+                    self.eng.upload_u16_async(&rt.eng_in, &looked_up)?;
+                    eng_l.wkv.matvec(
+                        &self.eng,
+                        &self.kernels,
+                        rt.eng_in.ptr,
+                        rt.eng_kv.ptr,
+                        &rt.stream_w,
+                        &rt.stream_s,
+                    )?;
+                    let val_ptr = rt.eng_kv.ptr + (hc * dim * 2) as u64;
+                    self.kernels.engram_inject(
+                        &self.eng,
+                        h_cur_ptr,
+                        rt.eng_kv.ptr,
+                        val_ptr,
+                        eng_l.q_weight.ptr,
+                        eng_l.k_weight.ptr,
+                        1,
+                        hc as i32,
+                        dim as i32,
+                        cfg.rms_norm_eps,
+                        !is_vision,
+                        eng_l.w_is_bf16,
+                    )?;
+                }
 
-            // Optional compressed KV + Indexer
-            if layer.compress_ratio > 0 {
-                let ratio = layer.compress_ratio;
-                let mut latent_emitted = false;
-                if layer.is_kv_source {
-                    let comp = layer.compressor.as_ref().unwrap();
-                    self.eng.sync()?;
-                    let normed_bytes = self.eng.download_bytes_range(rt.normed.ptr, dim * 2)?;
-                    let x_f32: Vec<f32> = normed_bytes
-                        .chunks_exact(2)
-                        .map(|c| bf16_to_f32(u16::from_le_bytes([c[0], c[1]])))
-                        .collect();
-                    let mut kv_c = vec![0.0f32; hd];
-                    comp.wkv.matvec(&x_f32, &mut kv_c);
-                    if ratio == 1 {
-                        let kv_bf16: Vec<u16> = kv_c.iter().map(|&v| f32_to_bf16(v)).collect();
-                        self.eng.upload_u16_async(&rt.comp_latent, &kv_bf16)?;
-                        self.kernels.rmsnorm(
-                            &self.eng,
-                            rt.comp_latent.ptr,
-                            comp.norm.ptr,
-                            rt.comp_latent.ptr,
-                            1,
-                            hd as i32,
-                            cfg.rms_norm_eps,
-                            comp.norm_is_f32,
-                        )?;
-                        latent_emitted = true;
-                    } else {
-                        let mut score_c = vec![0.0f32; hd];
-                        comp.wgate.as_ref().unwrap().matvec(&x_f32, &mut score_c);
-                        let ks = rt.comp_kv_state[li].as_mut().unwrap();
-                        let ss = rt.comp_score_state[li].as_mut().unwrap();
-                        ks.push(kv_c);
-                        ss.push(score_c);
-                        if (pos + 1) % ratio == 0 {
-                            let mut pooled = vec![0.0f32; hd];
-                            for d in 0..hd {
-                                let max_s = ss.iter().map(|r| r[d]).fold(f32::NEG_INFINITY, f32::max);
-                                let mut denom = 0.0f32;
-                                let mut acc = 0.0f32;
-                                for (kr, sr) in ks.iter().zip(ss.iter()) {
-                                    let w = (sr[d] - max_s).exp();
-                                    denom += w;
-                                    acc += w * kr[d];
-                                }
-                                pooled[d] = acc / denom;
-                            }
-                            ks.clear();
-                            ss.clear();
-                            let p_bf16: Vec<u16> = pooled.iter().map(|&v| f32_to_bf16(v)).collect();
-                            self.eng.upload_u16_async(&rt.comp_latent, &p_bf16)?;
+                // 2. Attention Hyper-Connections
+                let attn_pre = self.compute_hc_mixes_gpu(
+                    rt,
+                    h_cur_ptr,
+                    &layer.hc_attn_fn,
+                    layer.hc_attn_scale.ptr,
+                    layer.hc_attn_base.ptr,
+                )?;
+                let pre_bytes: Vec<u8> = pre_mixes[ti].iter().flat_map(|v| v.to_le_bytes()).collect();
+                self.upload_bytes_sync(rt.hc_pre_dev.ptr, &pre_bytes)?;
+                self.kernels.hc_pre(
+                    &self.eng,
+                    h_cur_ptr,
+                    rt.hc_pre_dev.ptr,
+                    rt.sub_in.ptr,
+                    1,
+                    hc as i32,
+                    dim as i32,
+                )?;
+                self.kernels.rmsnorm(
+                    &self.eng,
+                    rt.sub_in.ptr,
+                    layer.attn_norm.ptr,
+                    rt.normed.ptr,
+                    1,
+                    dim as i32,
+                    cfg.rms_norm_eps,
+                    layer.attn_norm_is_f32,
+                )?;
+
+                // 3. Attention projections
+                layer.wq_a.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.qr.ptr, &rt.stream_w, &rt.stream_s)?;
+                self.kernels.rmsnorm(
+                    &self.eng,
+                    rt.qr.ptr,
+                    layer.q_norm.ptr,
+                    rt.qr.ptr,
+                    1,
+                    cfg.q_lora_rank as i32,
+                    cfg.rms_norm_eps,
+                    layer.q_norm_is_f32,
+                )?;
+                layer.wq_b.matvec(&self.eng, &self.kernels, rt.qr.ptr, rt.q.ptr, &rt.stream_w, &rt.stream_s)?;
+                self.kernels.rope_adjacent(
+                    &self.eng,
+                    rt.q.ptr,
+                    freqs_ptr,
+                    1,
+                    cfg.num_attention_heads as i32,
+                    hd as i32,
+                    rd as i32,
+                    pos as i32,
+                    false,
+                )?;
+
+                // Window KV
+                layer.wkv.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.kv_tok.ptr, &rt.stream_w, &rt.stream_s)?;
+                self.kernels.rmsnorm(
+                    &self.eng,
+                    rt.kv_tok.ptr,
+                    layer.kv_norm.ptr,
+                    rt.kv_tok.ptr,
+                    1,
+                    hd as i32,
+                    cfg.rms_norm_eps,
+                    layer.kv_norm_is_f32,
+                )?;
+                self.kernels.rope_adjacent(
+                    &self.eng,
+                    rt.kv_tok.ptr,
+                    freqs_ptr,
+                    1,
+                    1,
+                    hd as i32,
+                    rd as i32,
+                    pos as i32,
+                    false,
+                )?;
+                self.kernels
+                    .act_quant_fp8_inplace(&self.eng, rt.kv_tok.ptr, 1, hd as i32, 32)?;
+                let slot_off = (pos % win) * hd * 2;
+                self.eng
+                    .copy_dtod_async(rt.window_kv_cache[li].ptr + slot_off as u64, rt.kv_tok.ptr, hd * 2)?;
+
+                let win_count = (pos + 1).min(win);
+                let mut topk_idxs: Vec<i32> = if pos + 1 <= win {
+                    (0..win_count as i32).collect()
+                } else {
+                    let oldest = (pos % win + 1) % win;
+                    (0..win).map(|i| ((oldest + i) % win) as i32).collect()
+                };
+                self.eng.copy_dtod_async(
+                    rt.kv_combined.ptr,
+                    rt.window_kv_cache[li].ptr,
+                    win * hd * 2,
+                )?;
+                let mut total_kv_len = win;
+
+                // Optional compressed KV + Indexer
+                if layer.compress_ratio > 0 {
+                    let ratio = layer.compress_ratio;
+                    let mut latent_emitted = false;
+                    if layer.is_kv_source {
+                        let comp = layer.compressor.as_ref().unwrap();
+                        self.eng.sync()?;
+                        let normed_bytes = self.eng.download_bytes_range(rt.normed.ptr, dim * 2)?;
+                        let x_f32: Vec<f32> = normed_bytes
+                            .chunks_exact(2)
+                            .map(|c| bf16_to_f32(u16::from_le_bytes([c[0], c[1]])))
+                            .collect();
+                        let mut kv_c = vec![0.0f32; hd];
+                        comp.wkv.matvec(&x_f32, &mut kv_c);
+                        if ratio == 1 {
+                            let kv_bf16: Vec<u16> = kv_c.iter().map(|&v| f32_to_bf16(v)).collect();
+                            self.eng.upload_u16_async(&rt.comp_latent, &kv_bf16)?;
                             self.kernels.rmsnorm(
                                 &self.eng,
                                 rt.comp_latent.ptr,
@@ -2442,293 +2565,393 @@ impl DeepseekTensxModel {
                                 comp.norm_is_f32,
                             )?;
                             latent_emitted = true;
+                        } else {
+                            let mut score_c = vec![0.0f32; hd];
+                            comp.wgate.as_ref().unwrap().matvec(&x_f32, &mut score_c);
+                            let ks = rt.comp_kv_state[li].as_mut().unwrap();
+                            let ss = rt.comp_score_state[li].as_mut().unwrap();
+                            ks.push(kv_c);
+                            ss.push(score_c);
+                            if (pos + 1) % ratio == 0 {
+                                let mut pooled = vec![0.0f32; hd];
+                                for d in 0..hd {
+                                    let max_s = ss.iter().map(|r| r[d]).fold(f32::NEG_INFINITY, f32::max);
+                                    let mut denom = 0.0f32;
+                                    let mut acc = 0.0f32;
+                                    for (kr, sr) in ks.iter().zip(ss.iter()) {
+                                        let w = (sr[d] - max_s).exp();
+                                        denom += w;
+                                        acc += w * kr[d];
+                                    }
+                                    pooled[d] = acc / denom;
+                                }
+                                ks.clear();
+                                ss.clear();
+                                let p_bf16: Vec<u16> = pooled.iter().map(|&v| f32_to_bf16(v)).collect();
+                                self.eng.upload_u16_async(&rt.comp_latent, &p_bf16)?;
+                                self.kernels.rmsnorm(
+                                    &self.eng,
+                                    rt.comp_latent.ptr,
+                                    comp.norm.ptr,
+                                    rt.comp_latent.ptr,
+                                    1,
+                                    hd as i32,
+                                    cfg.rms_norm_eps,
+                                    comp.norm_is_f32,
+                                )?;
+                                latent_emitted = true;
+                            }
+                        }
+                        rt.shared_compress_layer = Some(li);
+                    }
+
+                    let compress_len = (pos + 1) / ratio;
+                    if layer.is_index_source {
+                        let idxr = layer.indexer.as_ref().unwrap();
+                        if idxr.owns_k && latent_emitted {
+                            let wk = idxr.wk.as_ref().unwrap();
+                            let (kn, kn_f32) = idxr.k_norm.as_ref().unwrap();
+                            wk.matvec(&self.eng, &self.kernels, rt.comp_latent.ptr, rt.idx_k_tmp.ptr, &rt.stream_w, &rt.stream_s)?;
+                            self.kernels.rmsnorm(
+                                &self.eng,
+                                rt.idx_k_tmp.ptr,
+                                kn.ptr,
+                                rt.idx_k_tmp.ptr,
+                                1,
+                                cfg.index_head_dim as i32,
+                                cfg.rms_norm_eps,
+                                *kn_f32,
+                            )?;
+                            let k_pos = pos + 1 - ratio;
+                            self.kernels.rope_adjacent(
+                                &self.eng,
+                                rt.idx_k_tmp.ptr,
+                                freqs_ptr,
+                                1,
+                                1,
+                                cfg.index_head_dim as i32,
+                                rd as i32,
+                                k_pos as i32,
+                                false,
+                            )?;
+                            self.kernels.fp4_act_quant_inplace(
+                                &self.eng,
+                                rt.idx_k_tmp.ptr,
+                                1,
+                                cfg.index_head_dim as i32,
+                                32,
+                                false,
+                            )?;
+                            let ik_off = (pos / ratio) * cfg.index_head_dim * 2;
+                            self.eng.copy_dtod_async(
+                                rt.index_k_cache[li].as_ref().unwrap().ptr + ik_off as u64,
+                                rt.idx_k_tmp.ptr,
+                                cfg.index_head_dim * 2,
+                            )?;
+                        }
+                        if idxr.owns_k {
+                            rt.shared_index_layer = Some(li);
+                        }
+                        if compress_len == 0 {
+                            shared_topk_per_tok[ti].clear();
+                        } else {
+                            let idx_h = cfg.index_n_heads;
+                            let idx_d = cfg.index_head_dim;
+                            idxr.wq_b.matvec(&self.eng, &self.kernels, rt.qr.ptr, rt.idx_q.ptr, &rt.stream_w, &rt.stream_s)?;
+                            self.kernels.rope_adjacent(
+                                &self.eng,
+                                rt.idx_q.ptr,
+                                freqs_ptr,
+                                1,
+                                idx_h as i32,
+                                idx_d as i32,
+                                rd as i32,
+                                pos as i32,
+                                false,
+                            )?;
+                            self.kernels.fp4_act_quant_inplace(
+                                &self.eng,
+                                rt.idx_q.ptr,
+                                1,
+                                (idx_h * idx_d) as i32,
+                                32,
+                                false,
+                            )?;
+                            idxr.weights_proj.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.idx_w.ptr, &rt.stream_w, &rt.stream_s)?;
+                            let src_il = rt.shared_index_layer.unwrap();
+                            let ik_ptr = rt.index_k_cache[src_il].as_ref().unwrap().ptr;
+                            let sc = ((idx_d * idx_h) as f32).sqrt().recip();
+                            self.kernels.indexer_score(
+                                &self.eng,
+                                rt.idx_q.ptr,
+                                ik_ptr,
+                                rt.idx_w.ptr,
+                                rt.idx_scores.ptr,
+                                idx_h as i32,
+                                idx_d as i32,
+                                compress_len as i32,
+                                sc,
+                            )?;
+                            self.eng.sync()?;
+                            let scores = self.eng.download_f32(&rt.idx_scores, compress_len)?;
+                            let cand_opt = if idxr.is_candidate_source {
+                                let mask = candidate_blocks(
+                                    &scores,
+                                    compress_len,
+                                    cfg.candidate_block_size,
+                                    cfg.candidate_topk_blocks,
+                                )?;
+                                shared_cand_per_tok[ti] = Some(mask.clone());
+                                Some(mask)
+                            } else if idxr.uses_candidates {
+                                shared_cand_per_tok[ti].clone()
+                            } else {
+                                None
+                            };
+                            let topk = cfg.index_topk.min(compress_len);
+                            let idxs = index_topk(&scores, compress_len, topk, cand_opt.as_deref())?;
+                            shared_topk_per_tok[ti] = idxs.into_iter().map(|i| i as i32).collect();
                         }
                     }
-                    rt.shared_compress_layer = Some(li);
-                }
 
-                let compress_len = (pos + 1) / ratio;
-                if layer.is_index_source {
-                    let idxr = layer.indexer.as_ref().unwrap();
-                    if idxr.owns_k && latent_emitted {
-                        let wk = idxr.wk.as_ref().unwrap();
-                        let (kn, kn_f32) = idxr.k_norm.as_ref().unwrap();
-                        wk.matvec(&self.eng, &self.kernels, rt.comp_latent.ptr, rt.idx_k_tmp.ptr, &rt.stream_w, &rt.stream_s)?;
-                        self.kernels.rmsnorm(
-                            &self.eng,
-                            rt.idx_k_tmp.ptr,
-                            kn.ptr,
-                            rt.idx_k_tmp.ptr,
-                            1,
-                            cfg.index_head_dim as i32,
-                            cfg.rms_norm_eps,
-                            *kn_f32,
-                        )?;
-                        let k_pos = pos + 1 - ratio;
+                    if latent_emitted {
+                        let l_pos = pos + 1 - ratio;
                         self.kernels.rope_adjacent(
                             &self.eng,
-                            rt.idx_k_tmp.ptr,
+                            rt.comp_latent.ptr,
                             freqs_ptr,
                             1,
                             1,
-                            cfg.index_head_dim as i32,
+                            hd as i32,
                             rd as i32,
-                            k_pos as i32,
+                            l_pos as i32,
                             false,
                         )?;
                         self.kernels.fp4_act_quant_inplace(
                             &self.eng,
-                            rt.idx_k_tmp.ptr,
+                            rt.comp_latent.ptr,
                             1,
-                            cfg.index_head_dim as i32,
-                            32,
-                            false,
+                            hd as i32,
+                            16,
+                            true,
                         )?;
-                        let ik_off = (pos / ratio) * cfg.index_head_dim * 2;
+                        let c_off = (pos / ratio) * hd * 2;
                         self.eng.copy_dtod_async(
-                            rt.index_k_cache[li].as_ref().unwrap().ptr + ik_off as u64,
-                            rt.idx_k_tmp.ptr,
-                            cfg.index_head_dim * 2,
+                            rt.compress_kv_cache[li].as_ref().unwrap().ptr + c_off as u64,
+                            rt.comp_latent.ptr,
+                            hd * 2,
                         )?;
                     }
-                    if idxr.owns_k {
-                        rt.shared_index_layer = Some(li);
-                    }
-                    if compress_len == 0 {
-                        rt.shared_topk_idxs.clear();
-                    } else {
-                        let idx_h = cfg.index_n_heads;
-                        let idx_d = cfg.index_head_dim;
-                        idxr.wq_b.matvec(&self.eng, &self.kernels, rt.qr.ptr, rt.idx_q.ptr, &rt.stream_w, &rt.stream_s)?;
-                        self.kernels.rope_adjacent(
-                            &self.eng,
-                            rt.idx_q.ptr,
-                            freqs_ptr,
-                            1,
-                            idx_h as i32,
-                            idx_d as i32,
-                            rd as i32,
-                            pos as i32,
-                            false,
+
+                    if compress_len > 0 {
+                        let src_cl = rt.shared_compress_layer.unwrap();
+                        let ck_ptr = rt.compress_kv_cache[src_cl].as_ref().unwrap().ptr;
+                        self.eng.copy_dtod_async(
+                            rt.kv_combined.ptr + (win * hd * 2) as u64,
+                            ck_ptr,
+                            compress_len * hd * 2,
                         )?;
-                        self.kernels.fp4_act_quant_inplace(
-                            &self.eng,
-                            rt.idx_q.ptr,
-                            1,
-                            (idx_h * idx_d) as i32,
-                            32,
-                            false,
-                        )?;
-                        idxr.weights_proj.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.idx_w.ptr, &rt.stream_w, &rt.stream_s)?;
-                        let src_il = rt.shared_index_layer.unwrap();
-                        let ik_ptr = rt.index_k_cache[src_il].as_ref().unwrap().ptr;
-                        let sc = ((idx_d * idx_h) as f32).sqrt().recip();
-                        self.kernels.indexer_score(
-                            &self.eng,
-                            rt.idx_q.ptr,
-                            ik_ptr,
-                            rt.idx_w.ptr,
-                            rt.idx_scores.ptr,
-                            idx_h as i32,
-                            idx_d as i32,
-                            compress_len as i32,
-                            sc,
-                        )?;
-                        self.eng.sync()?;
-                        let scores = self.eng.download_f32(&rt.idx_scores, compress_len)?;
-                        let cand_opt = if idxr.is_candidate_source {
-                            let mask = candidate_blocks(
-                                &scores,
-                                compress_len,
-                                cfg.candidate_block_size,
-                                cfg.candidate_topk_blocks,
-                            )?;
-                            rt.shared_candidates = Some(mask.clone());
-                            Some(mask)
-                        } else if idxr.uses_candidates {
-                            rt.shared_candidates.clone()
-                        } else {
-                            None
-                        };
-                        let topk = cfg.index_topk.min(compress_len);
-                        let idxs = index_topk(&scores, compress_len, topk, cand_opt.as_deref())?;
-                        rt.shared_topk_idxs = idxs.into_iter().map(|i| i as i32).collect();
+                        total_kv_len += compress_len;
+                        for &ci in &shared_topk_per_tok[ti] {
+                            topk_idxs.push(win as i32 + ci);
+                        }
                     }
                 }
 
-                if latent_emitted {
-                    let l_pos = pos + 1 - ratio;
-                    self.kernels.rope_adjacent(
-                        &self.eng,
-                        rt.comp_latent.ptr,
-                        freqs_ptr,
-                        1,
-                        1,
-                        hd as i32,
-                        rd as i32,
-                        l_pos as i32,
-                        false,
-                    )?;
-                    self.kernels.fp4_act_quant_inplace(
-                        &self.eng,
-                        rt.comp_latent.ptr,
-                        1,
-                        hd as i32,
-                        16,
-                        true,
-                    )?;
-                    let c_off = (pos / ratio) * hd * 2;
-                    self.eng.copy_dtod_async(
-                        rt.compress_kv_cache[li].as_ref().unwrap().ptr + c_off as u64,
-                        rt.comp_latent.ptr,
-                        hd * 2,
-                    )?;
-                }
-
-                if compress_len > 0 {
-                    let src_cl = rt.shared_compress_layer.unwrap();
-                    let ck_ptr = rt.compress_kv_cache[src_cl].as_ref().unwrap().ptr;
-                    self.eng.copy_dtod_async(
-                        rt.kv_combined.ptr + (win * hd * 2) as u64,
-                        ck_ptr,
-                        compress_len * hd * 2,
-                    )?;
-                    total_kv_len += compress_len;
-                    for &ci in &rt.shared_topk_idxs {
-                        topk_idxs.push(win as i32 + ci);
-                    }
-                }
-            }
-
-            // Sparse attention + inverse RoPE + act_quant + grouped wo_a + wo_b
-            self.eng.upload_i32_async(&rt.topk_idxs_dev, &topk_idxs)?;
-            let attn_scale = (hd as f32).sqrt().recip();
-            self.kernels.sparse_attn(
-                &self.eng,
-                rt.q.ptr,
-                rt.kv_combined.ptr,
-                layer.attn_sink.ptr,
-                rt.topk_idxs_dev.ptr,
-                rt.attn_o.ptr,
-                1,
-                cfg.num_attention_heads as i32,
-                hd as i32,
-                topk_idxs.len() as i32,
-                total_kv_len as i32,
-                attn_scale,
-            )?;
-            self.kernels.rope_adjacent(
-                &self.eng,
-                rt.attn_o.ptr,
-                freqs_ptr,
-                1,
-                cfg.num_attention_heads as i32,
-                hd as i32,
-                rd as i32,
-                pos as i32,
-                true,
-            )?;
-            self.kernels.act_quant_fp8_inplace(
-                &self.eng,
-                rt.attn_o.ptr,
-                1,
-                (cfg.num_attention_heads * hd) as i32,
-                32,
-            )?;
-            let group_in = (cfg.num_attention_heads * hd) / cfg.o_groups;
-            for g in 0..cfg.o_groups {
-                layer.wo_a_groups[g].matvec(
+                // Sparse attention + inverse RoPE + act_quant + grouped wo_a + wo_b
+                self.eng.upload_i32_async(&rt.topk_idxs_dev, &topk_idxs)?;
+                let attn_scale = (hd as f32).sqrt().recip();
+                self.kernels.sparse_attn(
                     &self.eng,
-                    &self.kernels,
-                    rt.attn_o.ptr + (g * group_in * 2) as u64,
-                    rt.o_grouped.ptr + (g * cfg.o_lora_rank * 2) as u64,
-                    &rt.stream_w,
-                    &rt.stream_s,
+                    rt.q.ptr,
+                    rt.kv_combined.ptr,
+                    layer.attn_sink.ptr,
+                    rt.topk_idxs_dev.ptr,
+                    rt.attn_o.ptr,
+                    1,
+                    cfg.num_attention_heads as i32,
+                    hd as i32,
+                    topk_idxs.len() as i32,
+                    total_kv_len as i32,
+                    attn_scale,
                 )?;
-            }
-            layer.wo_b.matvec(&self.eng, &self.kernels, rt.o_grouped.ptr, rt.proj_out.ptr, &rt.stream_w, &rt.stream_s)?;
+                self.kernels.rope_adjacent(
+                    &self.eng,
+                    rt.attn_o.ptr,
+                    freqs_ptr,
+                    1,
+                    cfg.num_attention_heads as i32,
+                    hd as i32,
+                    rd as i32,
+                    pos as i32,
+                    true,
+                )?;
+                self.kernels.act_quant_fp8_inplace(
+                    &self.eng,
+                    rt.attn_o.ptr,
+                    1,
+                    (cfg.num_attention_heads * hd) as i32,
+                    32,
+                )?;
+                let group_in = (cfg.num_attention_heads * hd) / cfg.o_groups;
+                for g in 0..cfg.o_groups {
+                    layer.wo_a_groups[g].matvec(
+                        &self.eng,
+                        &self.kernels,
+                        rt.attn_o.ptr + (g * group_in * 2) as u64,
+                        rt.o_grouped.ptr + (g * cfg.o_lora_rank * 2) as u64,
+                        &rt.stream_w,
+                        &rt.stream_s,
+                    )?;
+                }
+                layer.wo_b.matvec(&self.eng, &self.kernels, rt.o_grouped.ptr, rt.proj_out.ptr, &rt.stream_w, &rt.stream_s)?;
 
-            // HC post for attention
-            self.kernels.hc_post(
-                &self.eng,
-                rt.proj_out.ptr,
-                h_cur_ptr,
-                rt.hc_post_dev.ptr,
-                rt.hc_comb_dev.ptr,
-                h_nxt_ptr,
-                1,
-                hc as i32,
-                dim as i32,
-            )?;
+                // HC post for attention
+                self.kernels.hc_post(
+                    &self.eng,
+                    rt.proj_out.ptr,
+                    h_cur_ptr,
+                    rt.hc_post_dev.ptr,
+                    rt.hc_comb_dev.ptr,
+                    h_nxt_ptr,
+                    1,
+                    hc as i32,
+                    dim as i32,
+                )?;
+                pre_mixes[ti] = attn_pre;
+            }
             use_a = !use_a;
 
-            let (h_cur_ptr, h_nxt_ptr) = if use_a {
+            // Sub-fase B: FFN Hyper-Connections + Roteamento para todos os t tokens
+            let (h_cur_base, h_nxt_base) = if use_a {
                 (rt.h_a.ptr, rt.h_b.ptr)
             } else {
                 (rt.h_b.ptr, rt.h_a.ptr)
             };
+            let mut grouped: BTreeMap<usize, Vec<(usize, f32)>> = BTreeMap::new();
+            for ti in 0..t {
+                let is_vision = is_visions[ti];
+                let h_cur_ptr = h_cur_base + (ti as u64) * hc_stride_bytes;
+                let ffn_pre = self.compute_hc_mixes_gpu(
+                    rt,
+                    h_cur_ptr,
+                    &layer.hc_ffn_fn,
+                    layer.hc_ffn_scale.ptr,
+                    layer.hc_ffn_base.ptr,
+                )?;
+                // Guarda hc_post e hc_comb por token para a Sub-fase D
+                self.eng.copy_dtod_async(
+                    rt.chunk_hc_post.ptr + (ti * hc * 4) as u64,
+                    rt.hc_post_dev.ptr,
+                    hc * 4,
+                )?;
+                self.eng.copy_dtod_async(
+                    rt.chunk_hc_comb.ptr + (ti * hc * hc * 4) as u64,
+                    rt.hc_comb_dev.ptr,
+                    hc * hc * 4,
+                )?;
+                let ap_bytes: Vec<u8> = pre_mixes[ti].iter().flat_map(|v| v.to_le_bytes()).collect();
+                self.upload_bytes_sync(rt.hc_pre_dev.ptr, &ap_bytes)?;
+                self.kernels.hc_pre(
+                    &self.eng,
+                    h_cur_ptr,
+                    rt.hc_pre_dev.ptr,
+                    rt.sub_in.ptr,
+                    1,
+                    hc as i32,
+                    dim as i32,
+                )?;
+                let normed_tok = rt.chunk_normed.ptr + (ti * dim * 2) as u64;
+                self.kernels.rmsnorm(
+                    &self.eng,
+                    rt.sub_in.ptr,
+                    layer.ffn_norm.ptr,
+                    normed_tok,
+                    1,
+                    dim as i32,
+                    cfg.rms_norm_eps,
+                    layer.ffn_norm_is_f32,
+                )?;
+                layer.gate_w.matvec(
+                    &self.eng,
+                    &self.kernels,
+                    normed_tok,
+                    rt.gate_logits.ptr,
+                    &rt.stream_w,
+                    &rt.stream_s,
+                )?;
+                self.eng.sync()?;
+                let logits_f32: Vec<f32> = self
+                    .eng
+                    .download_u16(&rt.gate_logits, cfg.n_routed_experts)?
+                    .into_iter()
+                    .map(bf16_to_f32)
+                    .collect();
+                let chosen = deepseek_route(
+                    &logits_f32,
+                    &layer.gate_bias,
+                    layer.gate_bias_vl.as_deref(),
+                    is_vision && layer.gate_bias_vl.is_some(),
+                    cfg.num_experts_per_tok,
+                    cfg.norm_topk_prob,
+                    cfg.routed_scaling_factor,
+                    cfg.gate_temp,
+                )?;
+                for ew in chosen {
+                    grouped.entry(ew.index).or_default().push((ti, ew.weight));
+                }
+                pre_mixes[ti] = ffn_pre;
+            }
 
-            // 4. FFN / MoE Hyper-Connections
-            let ffn_pre = self.compute_hc_mixes_gpu(
-                rt,
-                h_cur_ptr,
-                &layer.hc_ffn_fn,
-                layer.hc_ffn_scale.ptr,
-                layer.hc_ffn_base.ptr,
-            )?;
-            let ap_bytes: Vec<u8> = attn_pre.iter().flat_map(|v| v.to_le_bytes()).collect();
-            self.upload_bytes_sync(rt.hc_pre_dev.ptr, &ap_bytes)?;
-            self.kernels.hc_pre(
+            // Sub-fase C: MoE AGRUPADO por especialista entre todos os t tokens do chunk
+            self.eng.zero_buf(&rt.chunk_moe_acc)?;
+            let expert_groups: Vec<(usize, Vec<(usize, f32)>)> = grouped.into_iter().collect();
+            let normed_base = rt.chunk_normed.ptr;
+            let moe_acc_base = rt.chunk_moe_acc.ptr;
+            let e_gate_ptr = rt.e_gate.ptr;
+            let e_up_ptr = rt.e_up.ptr;
+            let e_mid_ptr = rt.e_mid.ptr;
+            let e_out_ptr = rt.e_out.ptr;
+            rt.expert_cache.execute_grouped_moe(
+                &self.bundle,
                 &self.eng,
-                h_cur_ptr,
-                rt.hc_pre_dev.ptr,
-                rt.sub_in.ptr,
-                1,
-                hc as i32,
-                dim as i32,
-            )?;
-            self.kernels.rmsnorm(
-                &self.eng,
-                rt.sub_in.ptr,
-                layer.ffn_norm.ptr,
-                rt.normed.ptr,
-                1,
-                dim as i32,
-                cfg.rms_norm_eps,
-                layer.ffn_norm_is_f32,
+                li,
+                &expert_groups,
+                |expert, tokens| {
+                    for &(ti, weight) in tokens {
+                        let x_tok = normed_base + (ti * dim * 2) as u64;
+                        let acc_tok = moe_acc_base + (ti * dim * 2) as u64;
+                        expert.w1.matvec(&self.eng, &self.kernels, x_tok, e_gate_ptr)?;
+                        expert.w3.matvec(&self.eng, &self.kernels, x_tok, e_up_ptr)?;
+                        self.kernels.swiglu_clamped(
+                            &self.eng,
+                            e_gate_ptr,
+                            e_up_ptr,
+                            e_mid_ptr,
+                            cfg.moe_intermediate_size as i32,
+                            cfg.swiglu_limit,
+                        )?;
+                        expert.w2.matvec(&self.eng, &self.kernels, e_mid_ptr, e_out_ptr)?;
+                        self.kernels.weighted_add(
+                            &self.eng,
+                            acc_tok,
+                            e_out_ptr,
+                            weight,
+                            dim as i32,
+                        )?;
+                    }
+                    Ok(())
+                },
             )?;
 
-            // 5. MoE routing + LRU FP4 experts + shared expert
-            layer.gate_w.matvec(
-                &self.eng,
-                &self.kernels,
-                rt.normed.ptr,
-                rt.gate_logits.ptr,
-                &rt.stream_w,
-                &rt.stream_s,
-            )?;
-            self.eng.sync()?;
-            let logits_f32: Vec<f32> = self
-                .eng
-                .download_u16(&rt.gate_logits, cfg.n_routed_experts)?
-                .into_iter()
-                .map(bf16_to_f32)
-                .collect();
-            let chosen = deepseek_route(
-                &logits_f32,
-                &layer.gate_bias,
-                layer.gate_bias_vl.as_deref(),
-                is_vision && layer.gate_bias_vl.is_some(),
-                cfg.num_experts_per_tok,
-                cfg.norm_topk_prob,
-                cfg.routed_scaling_factor,
-                cfg.gate_temp,
-            )?;
-            self.eng.zero_buf(&rt.moe_acc)?;
-            for ew in chosen {
-                let expert = rt.expert_cache.get_or_load(&self.bundle, &self.eng, li, ew.index)?;
-                expert.w1.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.e_gate.ptr)?;
-                expert.w3.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.e_up.ptr)?;
+            // Sub-fase D: especialista compartilhado + HC post para FFN
+            for ti in 0..t {
+                let normed_tok = rt.chunk_normed.ptr + (ti * dim * 2) as u64;
+                let moe_acc_tok = rt.chunk_moe_acc.ptr + (ti * dim * 2) as u64;
+                let h_cur_ptr = h_cur_base + (ti as u64) * hc_stride_bytes;
+                let h_nxt_ptr = h_nxt_base + (ti as u64) * hc_stride_bytes;
+                layer.shared_w1.matvec(&self.eng, &self.kernels, normed_tok, rt.e_gate.ptr, &rt.stream_w, &rt.stream_s)?;
+                layer.shared_w3.matvec(&self.eng, &self.kernels, normed_tok, rt.e_up.ptr, &rt.stream_w, &rt.stream_s)?;
                 self.kernels.swiglu_clamped(
                     &self.eng,
                     rt.e_gate.ptr,
@@ -2737,47 +2960,35 @@ impl DeepseekTensxModel {
                     cfg.moe_intermediate_size as i32,
                     cfg.swiglu_limit,
                 )?;
-                expert.w2.matvec(&self.eng, &self.kernels, rt.e_mid.ptr, rt.e_out.ptr)?;
-                self.kernels.weighted_add(
+                layer.shared_w2.matvec(&self.eng, &self.kernels, rt.e_mid.ptr, rt.e_out.ptr, &rt.stream_w, &rt.stream_s)?;
+                self.kernels
+                    .residual_add(&self.eng, moe_acc_tok, rt.e_out.ptr, dim as i32)?;
+                self.kernels.hc_post(
                     &self.eng,
-                    rt.moe_acc.ptr,
-                    rt.e_out.ptr,
-                    ew.weight,
+                    moe_acc_tok,
+                    h_cur_ptr,
+                    rt.chunk_hc_post.ptr + (ti * hc * 4) as u64,
+                    rt.chunk_hc_comb.ptr + (ti * hc * hc * 4) as u64,
+                    h_nxt_ptr,
+                    1,
+                    hc as i32,
                     dim as i32,
                 )?;
             }
-            layer.shared_w1.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.e_gate.ptr, &rt.stream_w, &rt.stream_s)?;
-            layer.shared_w3.matvec(&self.eng, &self.kernels, rt.normed.ptr, rt.e_up.ptr, &rt.stream_w, &rt.stream_s)?;
-            self.kernels.swiglu_clamped(
-                &self.eng,
-                rt.e_gate.ptr,
-                rt.e_up.ptr,
-                rt.e_mid.ptr,
-                cfg.moe_intermediate_size as i32,
-                cfg.swiglu_limit,
-            )?;
-            layer.shared_w2.matvec(&self.eng, &self.kernels, rt.e_mid.ptr, rt.e_out.ptr, &rt.stream_w, &rt.stream_s)?;
-            self.kernels
-                .residual_add(&self.eng, rt.moe_acc.ptr, rt.e_out.ptr, dim as i32)?;
-
-            // HC post for FFN
-            self.kernels.hc_post(
-                &self.eng,
-                rt.moe_acc.ptr,
-                h_cur_ptr,
-                rt.hc_post_dev.ptr,
-                rt.hc_comb_dev.ptr,
-                h_nxt_ptr,
-                1,
-                hc as i32,
-                dim as i32,
-            )?;
             use_a = !use_a;
-            pre_mix = ffn_pre;
         }
 
-        let h_final_ptr = if use_a { rt.h_a.ptr } else { rt.h_b.ptr };
-        let fp_bytes: Vec<u8> = pre_mix.iter().flat_map(|v| v.to_le_bytes()).collect();
+        // Persiste estado de indexer/candidatos do último token do chunk
+        rt.shared_topk_idxs = shared_topk_per_tok.pop().unwrap_or_default();
+        rt.shared_candidates = shared_cand_per_tok.pop().unwrap_or(None);
+
+        if !compute_logits {
+            return Ok(Vec::new());
+        }
+
+        let last_ti = t - 1;
+        let h_final_ptr = (if use_a { rt.h_a.ptr } else { rt.h_b.ptr }) + (last_ti as u64) * hc_stride_bytes;
+        let fp_bytes: Vec<u8> = pre_mixes[last_ti].iter().flat_map(|v| v.to_le_bytes()).collect();
         self.upload_bytes_sync(rt.hc_pre_dev.ptr, &fp_bytes)?;
         self.kernels.hc_pre(
             &self.eng,
@@ -2845,7 +3056,8 @@ impl DeepseekTensxModel {
         let t_prefill = Instant::now();
         let mut vis_cursor = 0usize;
         let mut last_logits = Vec::new();
-        for (pos, &tid) in prompt_ids.iter().enumerate() {
+        let mut offset = 0usize;
+        while offset < prompt_ids.len() {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return Ok(GenerationResult {
                     generated_ids: Vec::new(),
@@ -2856,24 +3068,41 @@ impl DeepseekTensxModel {
                     spec_accepted: 0,
                 });
             }
-            let (ov, is_vis) = if tid == self.image_token_id {
-                if let Some(ve) = visual_embeds {
-                    if vis_cursor < ve.len() {
-                        let slice = ve[vis_cursor].as_slice();
-                        vis_cursor += 1;
-                        (Some(slice), true)
+            let end = (offset + PREFILL_CHUNK).min(prompt_ids.len());
+            let chunk_ids = &prompt_ids[offset..end];
+            let mut ovs: Vec<Option<&[u16]>> = Vec::with_capacity(chunk_ids.len());
+            let mut is_viss: Vec<bool> = Vec::with_capacity(chunk_ids.len());
+            for &tid in chunk_ids {
+                let (ov, is_vis) = if tid == self.image_token_id {
+                    if let Some(ve) = visual_embeds {
+                        if vis_cursor < ve.len() {
+                            let slice = ve[vis_cursor].as_slice();
+                            vis_cursor += 1;
+                            (Some(slice), true)
+                        } else {
+                            (None, true)
+                        }
                     } else {
                         (None, true)
                     }
                 } else {
-                    (None, true)
-                }
-            } else {
-                (None, false)
-            };
-            last_logits = self.forward_token(&mut rt, tid, pos, ov, is_vis)?;
+                    (None, false)
+                };
+                ovs.push(ov);
+                is_viss.push(is_vis);
+            }
+            let compute_logits = end == prompt_ids.len();
+            last_logits = self.forward_chunk_inner(
+                &mut rt,
+                chunk_ids,
+                offset,
+                &ovs,
+                &is_viss,
+                compute_logits,
+            )?;
+            offset = end;
             if let Some(pp) = prefill_progress {
-                pp.done.store(pos + 1, Ordering::Relaxed);
+                pp.done.store(offset, Ordering::Relaxed);
             }
         }
         let prefill_seconds = t_prefill.elapsed().as_secs_f64();
@@ -4050,6 +4279,257 @@ mod tests {
                     gpu_f32[ag_gpu], cpu_logits[ag_gpu], gpu_f32[ag_cpu], cpu_logits[ag_cpu]
                 );
             }
+        }
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn synthetic_deepseek_chunked_prefill_matches_single_token() {
+        if CudaEngine::new(0).is_err() {
+            eprintln!("skipping CUDA test: no NVIDIA GPU / CUDA runtime available");
+            return;
+        }
+        let hidden = 64usize;
+        let head_dim = 32usize;
+        let rope_dim = 16usize;
+        let q_lora = 32usize;
+        let o_lora = 32usize;
+        let o_groups = 2usize;
+        let n_heads = 2usize;
+        let moe_inter = 32usize;
+        let n_experts = 4usize;
+        let top_k = 2usize;
+        let vocab = 64usize;
+        let win = 4usize;
+        let hc_mult = 2usize;
+        let mix_hc = (2 + hc_mult) * hc_mult;
+        let idx_h = 2usize;
+        let idx_d = 32usize;
+        let idx_topk = 2usize;
+        let cand_bs = 2usize;
+        let cand_topk = 1usize;
+
+        let mut tok_vocab = serde_json::Map::new();
+        for i in 0..vocab {
+            tok_vocab.insert(format!("t{i}"), serde_json::json!(i));
+        }
+        let tok_json = serde_json::json!({
+            "version": "1.0",
+            "model": { "type": "WordLevel", "vocab": tok_vocab, "unk_token": "t2" },
+            "pre_tokenizer": { "type": "Whitespace" }
+        });
+
+        let mut seed = 246813579u64;
+        fn next_f(seed: &mut u64, scale: f32) -> f32 {
+            *seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let u = ((*seed >> 40) as f32) / ((1u32 << 24) as f32);
+            (u * 2.0 - 1.0) * scale
+        }
+        let make_fp8 = |seed: &mut u64, rows: usize, cols: usize, scale: f32| -> (Vec<u8>, Vec<u8>) {
+            let mut d = Vec::with_capacity(rows * cols);
+            let s = vec![127u8; rows.div_ceil(32) * cols.div_ceil(32)];
+            for _ in 0..rows * cols {
+                d.push(ref_f32_to_e4m3fn(next_f(seed, scale)));
+            }
+            (d, s)
+        };
+        let make_fp4 = |seed: &mut u64, rows: usize, cols: usize, scale: f32| -> (Vec<u8>, Vec<u8>) {
+            let mut packed = vec![0u8; rows * (cols / 2)];
+            let s = vec![127u8; rows * (cols / 32)];
+            for r in 0..rows {
+                for c in 0..cols {
+                    let nib = ref_f32_to_e2m1(next_f(seed, scale));
+                    packed[r * (cols / 2) + c / 2] |= nib << (4 * (c % 2));
+                }
+            }
+            (packed, s)
+        };
+        let make_bf16 = |seed: &mut u64, rows: usize, cols: usize, scale: f32| -> Vec<u8> {
+            let mut b = Vec::with_capacity(rows * cols * 2);
+            for _ in 0..rows * cols {
+                let w = f32_to_bf16(next_f(seed, scale));
+                b.extend_from_slice(&w.to_le_bytes());
+            }
+            b
+        };
+        let make_f32 = |seed: &mut u64, len: usize, scale: f32| -> Vec<u8> {
+            (0..len).flat_map(|_| next_f(seed, scale).to_le_bytes()).collect()
+        };
+        let f32_bytes = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() };
+
+        let mut tensors: Vec<(String, &'static str, Vec<usize>, Vec<u8>)> = Vec::new();
+        tensors.push(("embed.weight".into(), "BF16", vec![vocab, hidden], make_bf16(&mut seed, vocab, hidden, 0.25)));
+        tensors.push(("head.weight".into(), "BF16", vec![vocab, hidden], make_bf16(&mut seed, vocab, hidden, 0.25)));
+        tensors.push(("norm.weight".into(), "F32", vec![hidden], f32_bytes(&vec![1.0f32; hidden])));
+
+        for l in 0..2usize {
+            let p = format!("layers.{l}");
+            tensors.push((format!("{p}.hc_attn_fn"), "F32", vec![mix_hc, hc_mult * hidden], make_f32(&mut seed, mix_hc * hc_mult * hidden, 0.1)));
+            tensors.push((format!("{p}.hc_attn_scale"), "F32", vec![3], f32_bytes(&[0.2f32, 0.2, 0.2])));
+            tensors.push((format!("{p}.hc_attn_base"), "F32", vec![mix_hc], make_f32(&mut seed, mix_hc, 0.1)));
+            tensors.push((format!("{p}.hc_ffn_fn"), "F32", vec![mix_hc, hc_mult * hidden], make_f32(&mut seed, mix_hc * hc_mult * hidden, 0.1)));
+            tensors.push((format!("{p}.hc_ffn_scale"), "F32", vec![3], f32_bytes(&[0.2f32, 0.2, 0.2])));
+            tensors.push((format!("{p}.hc_ffn_base"), "F32", vec![mix_hc], make_f32(&mut seed, mix_hc, 0.1)));
+
+            tensors.push((format!("{p}.attn_norm.weight"), "F32", vec![hidden], f32_bytes(&vec![1.0f32; hidden])));
+            tensors.push((format!("{p}.ffn_norm.weight"), "F32", vec![hidden], f32_bytes(&vec![1.0f32; hidden])));
+            tensors.push((format!("{p}.attn.q_norm.weight"), "F32", vec![q_lora], f32_bytes(&vec![1.0f32; q_lora])));
+            tensors.push((format!("{p}.attn.kv_norm.weight"), "F32", vec![head_dim], f32_bytes(&vec![1.0f32; head_dim])));
+            tensors.push((format!("{p}.attn.attn_sink"), "F32", vec![n_heads], f32_bytes(&vec![0.0f32; n_heads])));
+
+            let (wqa_w, wqa_s) = make_fp8(&mut seed, q_lora, hidden, 0.25);
+            tensors.push((format!("{p}.attn.wq_a.weight"), "F8_E4M3", vec![q_lora, hidden], wqa_w));
+            tensors.push((format!("{p}.attn.wq_a.scale"), "U8", vec![q_lora / 32, hidden / 32], wqa_s));
+            let (wqb_w, wqb_s) = make_fp8(&mut seed, n_heads * head_dim, q_lora, 0.25);
+            tensors.push((format!("{p}.attn.wq_b.weight"), "F8_E4M3", vec![n_heads * head_dim, q_lora], wqb_w));
+            tensors.push((format!("{p}.attn.wq_b.scale"), "U8", vec![(n_heads * head_dim) / 32, q_lora / 32], wqb_s));
+            let (wkv_w, wkv_s) = make_fp8(&mut seed, head_dim, hidden, 0.25);
+            tensors.push((format!("{p}.attn.wkv.weight"), "F8_E4M3", vec![head_dim, hidden], wkv_w));
+            tensors.push((format!("{p}.attn.wkv.scale"), "U8", vec![head_dim / 32, hidden / 32], wkv_s));
+            tensors.push((format!("{p}.attn.wo_a.weight"), "BF16", vec![o_groups * o_lora, (n_heads * head_dim) / o_groups], make_bf16(&mut seed, o_groups * o_lora, (n_heads * head_dim) / o_groups, 0.25)));
+            let (wob_w, wob_s) = make_fp8(&mut seed, hidden, o_groups * o_lora, 0.25);
+            tensors.push((format!("{p}.attn.wo_b.weight"), "F8_E4M3", vec![hidden, o_groups * o_lora], wob_w));
+            tensors.push((format!("{p}.attn.wo_b.scale"), "U8", vec![hidden / 32, (o_groups * o_lora) / 32], wob_s));
+
+            tensors.push((format!("{p}.attn.indexer.wq_b.weight"), "BF16", vec![idx_h * idx_d, q_lora], make_bf16(&mut seed, idx_h * idx_d, q_lora, 0.2)));
+            tensors.push((format!("{p}.attn.indexer.weights_proj.weight"), "BF16", vec![idx_h, hidden], make_bf16(&mut seed, idx_h, hidden, 0.2)));
+            if l == 0 {
+                tensors.push((format!("{p}.attn.compressor.norm.weight"), "F32", vec![head_dim], f32_bytes(&vec![1.0f32; head_dim])));
+                tensors.push((format!("{p}.attn.compressor.wkv.weight"), "BF16", vec![head_dim, hidden], make_bf16(&mut seed, head_dim, hidden, 0.2)));
+                tensors.push((format!("{p}.attn.compressor.wgate.weight"), "BF16", vec![head_dim, hidden], make_bf16(&mut seed, head_dim, hidden, 0.2)));
+                tensors.push((format!("{p}.attn.indexer.wk.weight"), "BF16", vec![idx_d, head_dim], make_bf16(&mut seed, idx_d, head_dim, 0.2)));
+                tensors.push((format!("{p}.attn.indexer.k_norm.weight"), "F32", vec![idx_d], f32_bytes(&vec![1.0f32; idx_d])));
+            }
+
+            tensors.push((format!("{p}.ffn.gate.weight"), "BF16", vec![n_experts, hidden], make_bf16(&mut seed, n_experts, hidden, 0.2)));
+            tensors.push((format!("{p}.ffn.gate.bias"), "F32", vec![n_experts], make_f32(&mut seed, n_experts, 0.05)));
+            let (sw1_w, sw1_s) = make_fp8(&mut seed, moe_inter, hidden, 0.2);
+            let (sw2_w, sw2_s) = make_fp8(&mut seed, hidden, moe_inter, 0.2);
+            let (sw3_w, sw3_s) = make_fp8(&mut seed, moe_inter, hidden, 0.2);
+            tensors.push((format!("{p}.ffn.shared_experts.w1.weight"), "F8_E4M3", vec![moe_inter, hidden], sw1_w));
+            tensors.push((format!("{p}.ffn.shared_experts.w1.scale"), "U8", vec![moe_inter / 32, hidden / 32], sw1_s));
+            tensors.push((format!("{p}.ffn.shared_experts.w2.weight"), "F8_E4M3", vec![hidden, moe_inter], sw2_w));
+            tensors.push((format!("{p}.ffn.shared_experts.w2.scale"), "U8", vec![hidden / 32, moe_inter / 32], sw2_s));
+            tensors.push((format!("{p}.ffn.shared_experts.w3.weight"), "F8_E4M3", vec![moe_inter, hidden], sw3_w));
+            tensors.push((format!("{p}.ffn.shared_experts.w3.scale"), "U8", vec![moe_inter / 32, hidden / 32], sw3_s));
+
+            for e in 0..n_experts {
+                let (e1_p, e1_s) = make_fp4(&mut seed, moe_inter, hidden, 0.5);
+                let (e2_p, e2_s) = make_fp4(&mut seed, hidden, moe_inter, 0.5);
+                let (e3_p, e3_s) = make_fp4(&mut seed, moe_inter, hidden, 0.5);
+                tensors.push((format!("{p}.ffn.experts.{e}.w1.weight"), "F4_E2M1", vec![moe_inter, hidden / 2], e1_p));
+                tensors.push((format!("{p}.ffn.experts.{e}.w1.scale"), "U8", vec![moe_inter, hidden / 32], e1_s));
+                tensors.push((format!("{p}.ffn.experts.{e}.w2.weight"), "F4_E2M1", vec![hidden, moe_inter / 2], e2_p));
+                tensors.push((format!("{p}.ffn.experts.{e}.w2.scale"), "U8", vec![hidden, moe_inter / 32], e2_s));
+                tensors.push((format!("{p}.ffn.experts.{e}.w3.weight"), "F4_E2M1", vec![moe_inter, hidden / 2], e3_p));
+                tensors.push((format!("{p}.ffn.experts.{e}.w3.scale"), "U8", vec![moe_inter, hidden / 32], e3_s));
+            }
+        }
+
+        let tmp = std::env::temp_dir().join(format!("tensx_ds_chunk_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let src = tmp.join("hf");
+        let dst = tmp.join("bundle.tensx");
+        std::fs::create_dir_all(&src).unwrap();
+
+        let cfg_val = serde_json::json!({
+            "model_type": "deepseek_v41",
+            "bos_token_id": 0,
+            "eos_token_id": 1,
+            "pad_token_id": 2,
+            "image_token_id": 63,
+            "quantization_config": {
+                "quant_method": "fp8",
+                "weight_block_size": [32, 32],
+                "scale_fmt": "ue8m0",
+                "expert_dtype": "fp4"
+            },
+            "text_config": {
+                "vocab_size": vocab,
+                "hidden_size": hidden,
+                "moe_intermediate_size": moe_inter,
+                "num_hidden_layers": 2,
+                "num_attention_heads": n_heads,
+                "head_dim": head_dim,
+                "qk_rope_head_dim": rope_dim,
+                "q_lora_rank": q_lora,
+                "o_lora_rank": o_lora,
+                "o_groups": o_groups,
+                "swiglu_limit": 10.0,
+                "rms_norm_eps": 1e-20,
+                "rope_theta": 10000.0,
+                "n_routed_experts": n_experts,
+                "n_shared_experts": 1,
+                "num_experts_per_tok": top_k,
+                "norm_topk_prob": true,
+                "routed_scaling_factor": 1.5,
+                "sliding_window": win,
+                "compress_ratios": [2, 2],
+                "compress_rope_theta": 160000.0,
+                "kv_source_layer_ids": [0],
+                "index_source_layer_ids": [0, 1],
+                "index_n_heads": idx_h,
+                "index_head_dim": idx_d,
+                "index_topk": idx_topk,
+                "candidate_source_layer_id": 0,
+                "candidate_topk_blocks": cand_topk,
+                "candidate_block_size": cand_bs,
+                "hc_mult": hc_mult,
+                "hc_sinkhorn_iters": 20,
+                "hc_eps": 1e-6
+            }
+        });
+        std::fs::write(src.join("config.json"), serde_json::to_vec(&cfg_val).unwrap()).unwrap();
+        std::fs::write(src.join("tokenizer.json"), serde_json::to_vec(&tok_json).unwrap()).unwrap();
+        let ref_tensors: Vec<(&str, &str, Vec<usize>, Vec<u8>)> = tensors
+            .iter()
+            .map(|(n, d, s, b)| (n.as_str(), *d, s.clone(), b.clone()))
+            .collect();
+        write_safetensors(&src.join("model.safetensors"), &ref_tensors).unwrap();
+        tensx_format::compiler::compile_model(&src, &dst, Some("synthetic-ds-chunk"), None, None).unwrap();
+
+        let model = DeepseekTensxModel::load(&dst, 32, 4, false).unwrap();
+        let prompt = [0u32, 3, 6, 9];
+        let mut rt = model.runtime.lock().unwrap();
+
+        // 1. Sequencial (1 token por vez)
+        rt.reset_kv();
+        let mut seq_logits = Vec::new();
+        for (pos, &tid) in prompt.iter().enumerate() {
+            seq_logits = model.forward_token(&mut rt, tid, pos, None, false).unwrap();
+        }
+        let seq_topk = rt.shared_topk_idxs.clone();
+        let seq_cand = rt.shared_candidates.clone();
+        let seq_next = model.forward_token(&mut rt, 12, prompt.len(), None, false).unwrap();
+
+        // 2. Chunked (t = 4)
+        rt.reset_kv();
+        let overrides = vec![None; prompt.len()];
+        let is_vis = vec![false; prompt.len()];
+        let chunk_logits = model
+            .forward_chunk_inner(&mut rt, &prompt, 0, &overrides, &is_vis, true)
+            .unwrap();
+        let chunk_topk = rt.shared_topk_idxs.clone();
+        let chunk_cand = rt.shared_candidates.clone();
+        let chunk_next = model.forward_token(&mut rt, 12, prompt.len(), None, false).unwrap();
+
+        assert_eq!(chunk_topk, seq_topk, "shared_topk_idxs mismatch after chunked prefill");
+        assert_eq!(chunk_cand, seq_cand, "shared_candidates mismatch after chunked prefill");
+
+        for (label, a, b) in [
+            ("chunk_last", &chunk_logits, &seq_logits),
+            ("next_after_chunk", &chunk_next, &seq_next),
+        ] {
+            let af: Vec<f32> = a.iter().copied().map(bf16_to_f32).collect();
+            let bf: Vec<f32> = b.iter().copied().map(bf16_to_f32).collect();
+            let max_diff = af.iter().zip(&bf).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+            let ag_a = af.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1)).unwrap().0;
+            let ag_b = bf.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1)).unwrap().0;
+            assert!(max_diff <= 0.05, "{label}: max_diff={max_diff}");
+            assert_eq!(ag_a, ag_b, "{label}: argmax mismatch ({ag_a} vs {ag_b})");
         }
         drop(rt);
         let _ = std::fs::remove_dir_all(&tmp);

@@ -78,6 +78,7 @@ struct ShardDesc {
 
 pub struct TensxShard {
     pub path: PathBuf,
+    pub file: File,
     pub mmap: Mmap,
     pub manifest: Manifest,
 }
@@ -188,6 +189,7 @@ fn open_shard(path: &Path) -> Result<TensxShard> {
 
     Ok(TensxShard {
         path: path.to_path_buf(),
+        file,
         mmap,
         manifest,
     })
@@ -490,6 +492,153 @@ impl TensxBundle {
         let len = usize::try_from(seg.stored_size.context("Tamanho ausente")?)?;
         let end = start.checked_add(len).context("Intervalo de tensor inválido")?;
         shard.mmap.get(start..end).context("Tensor fora do pacote")
+    }
+
+    /// Lê um tensor bruto (`raw`) diretamente para `dst` via `pread` em Unix,
+    /// evitando page-faults e contenção de `mmap_lock` em leituras paralelas NVMe.
+    pub fn read_raw_into(&self, name: &str, dst: &mut [u8]) -> Result<usize> {
+        let &(si, ei) = self
+            .tensors
+            .get(name)
+            .ok_or_else(|| anyhow!("Tensor '{}' ausente no pacote", name))?;
+        let shard = &self.shards[si];
+        let seg = shard.manifest.segments.get(ei).context("Segmento inválido")?;
+        if seg.codec != "raw" {
+            bail!("Tensor '{}' não está em formato raw", name);
+        }
+        let start = usize::try_from(seg.offset.context("Offset ausente")?)?;
+        let len = usize::try_from(seg.stored_size.context("Tamanho ausente")?)?;
+        let end = start.checked_add(len).context("Intervalo de tensor inválido")?;
+        if end > shard.mmap.len() {
+            bail!("Tensor '{}' fora dos limites do pacote", name);
+        }
+        if len > dst.len() {
+            bail!(
+                "Buffer insuficiente para '{}': {} > {}",
+                name,
+                len,
+                dst.len()
+            );
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            shard
+                .file
+                .read_exact_at(&mut dst[..len], start as u64)
+                .with_context(|| format!("Erro em read_exact_at('{}')", name))?;
+        }
+        #[cfg(not(unix))]
+        {
+            dst[..len].copy_from_slice(&shard.mmap[start..end]);
+        }
+        Ok(len)
+    }
+
+    /// Lê um tensor (`raw` via `pread` direto ou `exponent3` decodificado via `pread`) para `dst`.
+    pub fn read_tensor_into(&self, name: &str, dst: &mut [u8]) -> Result<usize> {
+        let &(si, ei) = self
+            .tensors
+            .get(name)
+            .ok_or_else(|| anyhow!("Tensor '{}' ausente no pacote", name))?;
+        let shard = &self.shards[si];
+        let seg = shard.manifest.segments.get(ei).context("Segmento inválido")?;
+        if seg.codec == "raw" {
+            return self.read_raw_into(name, dst);
+        }
+        if seg.codec != "exponent3" {
+            bail!(
+                "Codec não suportado em read_tensor_into('{}'): {}",
+                name,
+                seg.codec
+            );
+        }
+        let orig_len = usize::try_from(seg.original_size)?;
+        if orig_len > dst.len() {
+            bail!(
+                "Buffer insuficiente para '{}': {} > {}",
+                name,
+                orig_len,
+                dst.len()
+            );
+        }
+        let base_off = usize::try_from(seg.offset.context("Offset ausente")?)?;
+        let stored_len = usize::try_from(seg.stored_size.context("stored_size ausente")?)?;
+        let end = base_off
+            .checked_add(stored_len)
+            .context("Intervalo de tensor inválido")?;
+        if end > shard.mmap.len() {
+            bail!("Tensor '{}' fora dos limites do pacote", name);
+        }
+        #[cfg(unix)]
+        let region_owned = {
+            use std::os::unix::fs::FileExt;
+            let mut tmp = vec![0u8; stored_len];
+            shard
+                .file
+                .read_exact_at(&mut tmp, base_off as u64)
+                .with_context(|| format!("Erro em read_exact_at('{}')", name))?;
+            tmp
+        };
+        #[cfg(unix)]
+        let region: &[u8] = &region_owned;
+        #[cfg(not(unix))]
+        let region: &[u8] = &shard.mmap[base_off..end];
+        let mut out_pos = 0usize;
+        let mut cursor = 0usize;
+        while cursor < region.len() {
+            if cursor + 4 > region.len() {
+                bail!("Quadro truncado em {}", name);
+            }
+            let frame_size =
+                u32::from_le_bytes(region[cursor..cursor + 4].try_into().unwrap()) as usize;
+            cursor += 4;
+            if frame_size < 23 || cursor + frame_size > region.len() {
+                bail!("Tamanho de quadro inválido ({}) em {}", frame_size, name);
+            }
+            let frame = &region[cursor..cursor + frame_size];
+            cursor += frame_size;
+            if &frame[0..4] != b"WXE1" || frame[4] != 3 || frame[5] != 7 {
+                bail!("Cabeçalho WXE1 incompatível em {}", name);
+            }
+            let n = u64::from_le_bytes(frame[8..16].try_into().unwrap()) as usize;
+            let table: [u8; 7] = frame[16..23].try_into().unwrap();
+            let code_bytes = (n * 3 + 7) / 8;
+            let common = &frame[23..23 + n];
+            let packed = &frame[23 + n..23 + n + code_bytes];
+            let escapes = &frame[23 + n + code_bytes..];
+
+            let mut esc_idx = 0usize;
+            let mut pos = 0usize;
+            while pos < n {
+                let g = pos / 8;
+                let pb = g * 3;
+                let in_group = (n - pos).min(8);
+                let rbytes = (in_group * 3 + 7) / 8;
+                let mut v = 0u32;
+                for b in 0..rbytes {
+                    v |= (packed[pb + b] as u32) << (8 * b);
+                }
+                for i in 0..in_group {
+                    let code = ((v >> (3 * i)) & 7) as usize;
+                    let ex = if code == 7 {
+                        let val = escapes[esc_idx];
+                        esc_idx += 1;
+                        val as u16
+                    } else {
+                        table[code] as u16
+                    };
+                    let c = common[pos + i] as u16;
+                    let word = ((c & 128) << 8) | (ex << 7) | (c & 127);
+                    let le = word.to_le_bytes();
+                    dst[out_pos] = le[0];
+                    dst[out_pos + 1] = le[1];
+                    out_pos += 2;
+                }
+                pos += in_group;
+            }
+        }
+        Ok(out_pos)
     }
 
     /// Extrai um tensor bruto (`raw`), ou decodifica para BF16 bruto se estiver em `exponent3`.
@@ -817,4 +966,70 @@ pub struct Wxe1FrameIndex {
     pub table: [u8; 7],
     pub total_elems: usize,
     pub frames: Vec<Wxe1FrameLoc>,
+}
+
+#[cfg(test)]
+mod read_into_tests {
+    use super::*;
+
+    #[test]
+    fn read_raw_into_and_read_tensor_into_match_read_raw_bytes() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("tensx_read_into_{}_{stamp}", std::process::id()));
+        let src = root.join("src");
+        let dst = root.join("model.tensx");
+        std::fs::create_dir_all(&src).unwrap();
+
+        let raw_data: Vec<u8> = (0..512u32).map(|i| (i * 17 + 3) as u8).collect();
+        // BF16 weights with repeated exponents so compiler uses exponent3
+        let bf16_data: Vec<u8> = (0..512u32)
+            .flat_map(|i| {
+                let sign = ((i % 2) as u16) << 15;
+                let exp = (126u16 + (i % 3) as u16) << 7;
+                let mant = (i * 13 % 128) as u16;
+                (sign | exp | mant).to_le_bytes()
+            })
+            .collect();
+
+        let mut header = serde_json::Map::new();
+        let mut payload = Vec::new();
+        for (name, dtype, shape, bytes) in [
+            ("raw_u8", "U8", vec![512], raw_data.as_slice()),
+            ("w_bf16", "BF16", vec![16, 32], bf16_data.as_slice()),
+        ] {
+            let start = payload.len();
+            payload.extend_from_slice(bytes);
+            let end = payload.len();
+            header.insert(
+                name.to_string(),
+                serde_json::json!({"dtype": dtype, "shape": shape, "data_offsets": [start, end]}),
+            );
+        }
+        let hdr = serde_json::to_vec(&serde_json::Value::Object(header)).unwrap();
+        let mut st = Vec::with_capacity(8 + hdr.len() + payload.len());
+        st.extend_from_slice(&(hdr.len() as u64).to_le_bytes());
+        st.extend_from_slice(&hdr);
+        st.extend_from_slice(&payload);
+
+        std::fs::write(src.join("config.json"), b"{}").unwrap();
+        std::fs::write(src.join("model.safetensors"), &st).unwrap();
+        crate::compiler::compile_model(&src, &dst, Some("read-into"), None, None).unwrap();
+
+        let bundle = TensxBundle::open(&dst).unwrap();
+        let mut raw_buf = vec![0u8; raw_data.len() + 16];
+        let n_raw = bundle.read_raw_into("raw_u8", &mut raw_buf).unwrap();
+        assert_eq!(n_raw, raw_data.len());
+        assert_eq!(&raw_buf[..n_raw], raw_data.as_slice());
+
+        let expected_bf16 = bundle.read_raw_bytes("w_bf16", true).unwrap().bytes;
+        let mut bf16_buf = vec![0u8; expected_bf16.len() + 16];
+        let n_bf16 = bundle.read_tensor_into("w_bf16", &mut bf16_buf).unwrap();
+        assert_eq!(n_bf16, expected_bf16.len());
+        assert_eq!(&bf16_buf[..n_bf16], expected_bf16.as_slice());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

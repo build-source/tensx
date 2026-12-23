@@ -260,6 +260,16 @@
           const pct = totGib > 0 ? Math.min(100, Math.round((usedGib / totGib) * 100)) : 0;
           document.getElementById('vram-text').textContent = totGib > 0 ? `${usedGib.toFixed(1)} / ${totGib.toFixed(1)} GiB` : '--';
           document.getElementById('vram-bar').style.width = `${pct}%`;
+          const isLoaded = h.loaded === true || (h.vram_total_mb || 0) > 0;
+          window.tensxModelLoaded = isLoaded;
+          const unloadBtn = document.getElementById('unload-model-btn');
+          const unloadLbl = document.getElementById('unload-model-label');
+          if (unloadBtn) unloadBtn.disabled = !isLoaded;
+          if (unloadLbl) {
+            unloadLbl.textContent = isLoaded && h.active_model
+              ? `Descarregar ${h.active_model}`
+              : (isLoaded ? 'Descarregar da memória' : 'Sem modelo na memória');
+          }
           document.getElementById('engine-tag').textContent = `Rust + CUDA · MTP k=${h.spec_k ?? 1}`;
           document.getElementById('uptime-tag').textContent = fmtUptime(h.uptime_seconds);
           if (h.version) {

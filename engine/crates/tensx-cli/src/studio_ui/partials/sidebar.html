@@ -199,6 +199,10 @@
             <div id="vram-bar" class="h-full rounded-full bg-gradient-to-r from-primary-container to-secondary transition-all duration-300" style="width:0%"></div>
           </div>
         </div>
+        <button id="unload-model-btn" type="button" class="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface-container-high/80 hover:bg-error/15 border border-outline-variant/60 hover:border-error/45 text-on-surface-variant hover:text-error text-[11px] font-medium transition-all disabled:opacity-45 disabled:pointer-events-none" title="Descarrega o modelo atual da VRAM e RAM">
+          <span class="material-symbols-outlined text-[14px]">eject</span>
+          <span id="unload-model-label" class="truncate">Descarregar da memória</span>
+        </button>
         <div class="flex items-center justify-between pt-1 border-t border-outline-variant/40 font-mono text-[11px]">
           <span id="engine-tag" class="text-tertiary truncate">Rust + CUDA · MTP k=1</span>
           <span id="uptime-tag" class="text-outline shrink-0"></span>
