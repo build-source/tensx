@@ -11,6 +11,10 @@ pub mod kimi;
 pub mod kimi_reference;
 pub mod kimi_vision;
 pub mod ministral;
+pub mod ministral_vision;
+pub mod mistral5;
+pub mod mistral5_reference;
+pub mod mistral5_vision;
 pub mod moe_reference;
 pub mod native_weights;
 pub mod qwen4;
@@ -26,8 +30,8 @@ use anyhow::{anyhow, bail, Context, Result};
 /// Lê a identidade declarada pelo pacote. Tipos desconhecidos são preservados para inspeção.
 pub fn detect_model_type<P: AsRef<Path>>(bundle_path: P) -> Result<String> {
     let bundle = TensxBundle::open(bundle_path)?;
-    let config: serde_json::Value = serde_json::from_slice(&bundle.read_resource("config.json")?)
-        .context("config.json inválido")?;
+    let config: serde_json::Value = serde_json::from_slice(&bundle.read_config_resource()?)
+        .context("config.json/params.json inválido")?;
     Ok(tensx_architectures::model_type(&config)?.to_owned())
 }
 
@@ -36,9 +40,9 @@ pub fn require_supported_model_type<P: AsRef<Path>>(
     bundle_path: P,
 ) -> Result<&'static tensx_architectures::Architecture> {
     let bundle = TensxBundle::open(bundle_path)?;
-    let bytes = bundle.read_resource("config.json")?;
+    let bytes = bundle.read_config_resource()?;
     let config: serde_json::Value =
-        serde_json::from_slice(&bytes).context("config.json inválido")?;
+        serde_json::from_slice(&bytes).context("config.json/params.json inválido")?;
     let arch = tensx_architectures::require(tensx_architectures::model_type(&config)?)?;
     validation::validate_package(&bundle)?;
     Ok(arch)
@@ -48,7 +52,7 @@ use serde::Deserialize;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokenizers::Tokenizer;
 use tensx_cuda::{CuDevicePtr, CudaEngine, CudaGraphExec, DeviceBuf, PinnedBuf, Wxe1GpuTensor, Wxe1GpuView};
@@ -380,7 +384,10 @@ pub struct Qwen3TensxModel {
     /// Cabeça `lm_head` em VRAM (WXE1). Em modelos tied (0.6B/4B) também serve `embed_tokens`.
     pub tied_head: Wxe1GpuTensor,
     /// Em modelos untied (`tie_word_embeddings=false`, ex.: Qwen3-8B), `embed_tokens` fica em RAM via mmap (0 VRAM!).
-    embed_cpu: Option<(TensxBundle, Wxe1FrameIndex)>,
+    embed_cpu: Option<(Arc<TensxBundle>, Wxe1FrameIndex)>,
+    bundle_for_vision: Option<Arc<TensxBundle>>,
+    ministral_vision_cfg: Option<ministral_vision::MinistralVisionConfig>,
+    ministral_vision: OnceLock<ministral_vision::MinistralVisionEncoder>,
     pub final_norm: DeviceBuf,
     pub layers: Vec<Qwen3Layer>,
     /// Slab reutilizável em VRAM para camadas em Pinned RAM (streaming híbrido automático em GPUs menores).
@@ -428,7 +435,7 @@ impl Qwen3TensxModel {
         )
     }
 
-    /// Executor textual experimental para Ministral 3 BF16.
+    /// Executor nativo para Ministral 3 BF16 (texto + visão Pixtral em streaming).
     pub fn load_ministral<P: AsRef<Path>>(
         bundle_path: P,
         max_seq: usize,
@@ -452,7 +459,7 @@ impl Qwen3TensxModel {
         mistral: bool,
     ) -> Result<Self> {
         let t0 = Instant::now();
-        let bundle = TensxBundle::open(bundle_path)?;
+        let bundle = Arc::new(TensxBundle::open(bundle_path)?);
         let template = if mistral { bundle.read_resource("chat_template.jinja").ok() } else { None };
         let mistral_reasoning_system = if mistral {
             template.as_deref()
@@ -464,14 +471,19 @@ impl Qwen3TensxModel {
             template.as_deref().and_then(ministral::DefaultSystemTemplate::parse)
         } else { None };
         let cfg_bytes = bundle.read_resource("config.json")?;
-        let (cfg, rope) = if mistral {
+        let (cfg, rope, ministral_vision_cfg) = if mistral {
             let (cfg, rope) = ministral::parse_config(&cfg_bytes)?;
             ministral::validate_bundle(&bundle, &cfg)?;
-            (cfg, Some(rope))
+            let vcfg = if bundle.segment("vision_tower.patch_conv.weight").is_some() {
+                ministral_vision::MinistralVisionConfig::from_config_bytes(&cfg_bytes)?
+            } else {
+                None
+            };
+            (cfg, Some(rope), vcfg)
         } else {
             let cfg: Qwen3Config = serde_json::from_slice(&cfg_bytes)
                 .context("Erro ao ler config.json embutido no pacote .tensx")?;
-            (cfg, None)
+            (cfg, None, None)
         };
         let prefix = if mistral {
             "language_model.model"
@@ -726,6 +738,7 @@ impl Qwen3TensxModel {
         }
         eng.sync()?;
 
+        let bundle_for_vision = ministral_vision_cfg.as_ref().map(|_| Arc::clone(&bundle));
         let embed_cpu = untied_embed_idx.map(|idx| (bundle, idx));
         let mut model = Self {
             eng,
@@ -736,6 +749,9 @@ impl Qwen3TensxModel {
             tokenizer,
             tied_head,
             embed_cpu,
+            bundle_for_vision,
+            ministral_vision_cfg,
+            ministral_vision: OnceLock::new(),
             final_norm,
             layers,
             stage_slab,
@@ -1078,9 +1094,54 @@ impl Qwen3TensxModel {
         Ok(())
     }
 
+    pub fn has_vision(&self) -> bool {
+        self.ministral_vision_cfg.is_some()
+    }
+
+    pub fn image_token_id(&self) -> Option<u32> {
+        self.ministral_vision_cfg.as_ref().map(|c| c.image_token_index)
+    }
+
+    fn get_or_load_vision(&self) -> Result<&ministral_vision::MinistralVisionEncoder> {
+        if let Some(enc) = self.ministral_vision.get() {
+            return Ok(enc);
+        }
+        let cfg = self
+            .ministral_vision_cfg
+            .as_ref()
+            .ok_or_else(|| anyhow!("Este modelo não possui codificador visual Pixtral"))?;
+        let bundle = self
+            .bundle_for_vision
+            .as_ref()
+            .ok_or_else(|| anyhow!("Bundle indisponível para carregar codificador visual"))?;
+        let enc = ministral_vision::MinistralVisionEncoder::load(bundle, cfg.clone())?;
+        let _ = self.ministral_vision.set(enc);
+        Ok(self.ministral_vision.get().unwrap())
+    }
+
+    pub fn encode_image_bytes_with_grid(&self, img_bytes: &[u8]) -> Result<(Vec<Vec<u16>>, usize, usize)> {
+        let enc = self.get_or_load_vision()?;
+        enc.encode_image_bytes_with_grid(&self.eng, img_bytes)
+    }
+
+    pub fn encode_image_bytes(&self, img_bytes: &[u8]) -> Result<Vec<Vec<u16>>> {
+        let (embeds, _, _) = self.encode_image_bytes_with_grid(img_bytes)?;
+        Ok(embeds)
+    }
+
     /// Executa forward em lote para `batch_ids` iniciando na posição `start_pos` do cache KV.
     /// Retorna os argmax exatos em BF16 para cada posição `0..batch_ids.len()` (usado em prefill e verificação especulativa).
     pub fn forward_batch_argmax(&self, batch_ids: &[u32], start_pos: usize, all_positions: bool) -> Result<Vec<u32>> {
+        self.forward_batch_argmax_with_embeds(batch_ids, None, start_pos, all_positions)
+    }
+
+    pub fn forward_batch_argmax_with_embeds(
+        &self,
+        batch_ids: &[u32],
+        embeds_override: Option<&[Option<&[u16]>]>,
+        start_pos: usize,
+        all_positions: bool,
+    ) -> Result<Vec<u32>> {
         let t = batch_ids.len();
         if t == 0 || start_pos + t >= self.kv.max_seq {
             bail!("Lote fora do limite max_seq: start={} len={} max={}", start_pos, t, self.kv.max_seq);
@@ -1106,7 +1167,54 @@ impl Qwen3TensxModel {
         let mlp_mid = self.eng.alloc(t * cfg.intermediate_size * 2)?;
         let mlp_out = self.eng.alloc(t * cfg.hidden_size * 2)?;
 
-        if !self.upload_cpu_embed_batch(batch_ids, &hidden)? {
+        let has_override = embeds_override.is_some_and(|s| s.iter().any(|x| x.is_some()));
+        if has_override {
+            let ovs = embeds_override.unwrap();
+            let h = cfg.hidden_size;
+            if let Some((bundle, idx)) = &self.embed_cpu {
+                let mut all = Vec::with_capacity(t * h);
+                for (ti, &tid) in batch_ids.iter().enumerate() {
+                    if let Some(ov) = ovs.get(ti).and_then(|x| *x) {
+                        if ov.len() != h {
+                            bail!("Embedding visual com dimensão inválida: esperado {h}, obtido {}", ov.len());
+                        }
+                        all.extend_from_slice(ov);
+                    } else {
+                        let row = bundle.decode_wxe1_slice_bf16(idx, (tid as usize) * h, h)?;
+                        all.extend_from_slice(&row);
+                    }
+                }
+                self.eng.upload_u16_async(&hidden, &all)?;
+            } else {
+                self.tied_head.embed_gather(&self.eng, ids_dev.ptr, hidden.ptr, t)?;
+                let mut ti = 0usize;
+                while ti < t {
+                    if ovs.get(ti).and_then(|x| *x).is_some() {
+                        let start = ti;
+                        let mut packed = Vec::new();
+                        while ti < t {
+                            if let Some(ov) = ovs.get(ti).and_then(|x| *x) {
+                                if ov.len() != h {
+                                    bail!("Embedding visual com dimensão inválida: esperado {h}, obtido {}", ov.len());
+                                }
+                                packed.extend_from_slice(ov);
+                                ti += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        let bytes = unsafe {
+                            std::slice::from_raw_parts(packed.as_ptr() as *const u8, packed.len() * 2)
+                        };
+                        self.eng
+                            .upload_bytes_range(hidden.ptr + (start * h * 2) as u64, bytes)?;
+                        self.eng.sync()?;
+                    } else {
+                        ti += 1;
+                    }
+                }
+            }
+        } else if !self.upload_cpu_embed_batch(batch_ids, &hidden)? {
             self.tied_head.embed_gather(&self.eng, ids_dev.ptr, hidden.ptr, t)?;
         }
 
@@ -1305,16 +1413,22 @@ impl Qwen3TensxModel {
         Ok(tok0)
     }
 
-    /// Prefill em chunks com cancelamento instantâneo e progresso atômico entre lotes de 256 tokens.
-    pub fn prefill_cancelable_with_progress(
+    /// Prefill em chunks com suporte a embeddings visuais, cancelamento instantâneo e progresso atômico.
+    pub fn prefill_cancelable_with_progress_embeds(
         &self,
         prompt_ids: &[u32],
+        visual_embeds: Option<&[Vec<u16>]>,
         cancel: Option<&AtomicBool>,
         prefill_progress: Option<&PrefillProgress>,
     ) -> Result<Option<u32>> {
         let t = prompt_ids.len();
         if t == 0 {
             bail!("Prompt vazio");
+        }
+        let img_tok = self.image_token_id();
+        let active_vis = visual_embeds.filter(|v| !v.is_empty());
+        if active_vis.is_some() && img_tok.is_none() {
+            bail!("Embeddings visuais fornecidos para modelo sem token de imagem configurado");
         }
         if let Some(pp) = prefill_progress {
             pp.total.store(t, Ordering::Relaxed);
@@ -1323,16 +1437,48 @@ impl Qwen3TensxModel {
         }
         const CHUNK: usize = 256;
         let mut off = 0usize;
+        let mut vis_cursor = 0usize;
         let mut tok0 = 0u32;
         while off < t {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
                 return Ok(None);
             }
             let end = (off + CHUNK).min(t);
-            tok0 = self.forward_batch_argmax(&prompt_ids[off..end], off, false)?[0];
+            if let (Some(vembeds), Some(itok)) = (active_vis, img_tok) {
+                let chunk = &prompt_ids[off..end];
+                let mut overrides: Vec<Option<&[u16]>> = Vec::with_capacity(chunk.len());
+                let mut any_ov = false;
+                for &tid in chunk {
+                    if tid == itok {
+                        if vis_cursor >= vembeds.len() {
+                            bail!(
+                                "Mais tokens [IMG] no prompt do que embeddings visuais codificados ({})",
+                                vembeds.len()
+                            );
+                        }
+                        overrides.push(Some(vembeds[vis_cursor].as_slice()));
+                        vis_cursor += 1;
+                        any_ov = true;
+                    } else {
+                        overrides.push(None);
+                    }
+                }
+                let ov_arg = if any_ov { Some(overrides.as_slice()) } else { None };
+                tok0 = self.forward_batch_argmax_with_embeds(chunk, ov_arg, off, false)?[0];
+            } else {
+                tok0 = self.forward_batch_argmax(&prompt_ids[off..end], off, false)?[0];
+            }
             off = end;
             if let Some(pp) = prefill_progress {
                 pp.done.store(off, Ordering::Relaxed);
+            }
+        }
+        if let Some(vembeds) = active_vis {
+            if vis_cursor != vembeds.len() {
+                bail!(
+                    "Embeddings visuais não consumidos integralmente: consumidos {vis_cursor}, total {}",
+                    vembeds.len()
+                );
             }
         }
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -1343,6 +1489,16 @@ impl Qwen3TensxModel {
         self.eng.upload_i32_async(&self.dec.seq_len_dev, &[(t + 1) as i32])?;
         self.eng.sync()?;
         Ok(Some(tok0))
+    }
+
+    /// Prefill em chunks com cancelamento instantâneo e progresso atômico entre lotes de 256 tokens.
+    pub fn prefill_cancelable_with_progress(
+        &self,
+        prompt_ids: &[u32],
+        cancel: Option<&AtomicBool>,
+        prefill_progress: Option<&PrefillProgress>,
+    ) -> Result<Option<u32>> {
+        self.prefill_cancelable_with_progress_embeds(prompt_ids, None, cancel, prefill_progress)
     }
 
     /// Prefill em chunks com cancelamento instantâneo entre lotes de 256 tokens.
@@ -1525,10 +1681,11 @@ impl Qwen3TensxModel {
         self.generate_speculative_greedy(prompt_ids, max_new_tokens, stop_on_eos, 0, on_token)
     }
 
-    /// Gera `max_new_tokens` tokens com suporte a progresso atômico de prefill, cancelamento instantâneo e parada antecipada (`on_token -> bool`).
+    /// Gera `max_new_tokens` tokens com suporte a visão (Ministral Pixtral), progresso atômico de prefill, cancelamento instantâneo e parada antecipada (`on_token -> bool`).
     pub fn generate_controlled_with_progress<F>(
         &self,
         prompt_ids: &[u32],
+        visual_embeds: Option<&[Vec<u16>]>,
         max_new_tokens: usize,
         stop_on_eos: bool,
         draft_k: usize,
@@ -1561,8 +1718,9 @@ impl Qwen3TensxModel {
                 spec_accepted: 0,
             });
         }
-        if sampling.is_greedy() && cancel.is_none() && prefill_progress.is_none() {
-            // Fast path legado para benchmarks sem cancelamento nem progresso
+        let has_visual = visual_embeds.is_some_and(|v| !v.is_empty());
+        if sampling.is_greedy() && cancel.is_none() && prefill_progress.is_none() && !has_visual {
+            // Fast path legado para benchmarks sem cancelamento, progresso ou visão
             return self.generate_speculative_greedy(prompt_ids, max_new_tokens, stop_on_eos, draft_k, |tid| {
                 let _ = on_token(tid);
             });
@@ -1570,7 +1728,12 @@ impl Qwen3TensxModel {
 
         let eos = self.cfg.eos_ids();
         let t_pre = Instant::now();
-        let Some(first_greedy) = self.prefill_cancelable_with_progress(prompt_ids, cancel, prefill_progress)? else {
+        let Some(first_greedy) = self.prefill_cancelable_with_progress_embeds(
+            prompt_ids,
+            visual_embeds,
+            cancel,
+            prefill_progress,
+        )? else {
             return Ok(GenerationResult {
                 generated_ids: Vec::new(),
                 prefill_seconds: t_pre.elapsed().as_secs_f64(),
@@ -1692,6 +1855,7 @@ impl Qwen3TensxModel {
     {
         self.generate_controlled_with_progress(
             prompt_ids,
+            None,
             max_new_tokens,
             stop_on_eos,
             draft_k,
@@ -1750,10 +1914,11 @@ pub struct ModelMetrics {
 }
 
 /// Motor unificado que despacha automaticamente entre `Qwen3`, `Qwen4-35B-A3B` (`qwen4_moe`),
-/// `Ministral 3` (`mistral3`), `Kimi K2.5/K2.6` (`kimi_k25`) e `DeepSeek V4.1` (`deepseek_v41`).
+/// `Ministral 3` (`mistral3`), `Mistral 5` (`mistral_large5`), `Kimi K2.5/K2.6` (`kimi_k25`) e `DeepSeek V4.1` (`deepseek_v41`).
 pub enum AnyTensxModel {
     Qwen3(Qwen3TensxModel),
     Qwen4(qwen4::Qwen4TensxModel),
+    Mistral5(mistral5::Mistral5TensxModel),
     Kimi(kimi::KimiTensxModel),
     Deepseek(deepseek::DeepseekTensxModel),
 }
@@ -1777,6 +1942,14 @@ impl AnyTensxModel {
                     use_cuda_graph,
                 )?))
             }
+            tensx_architectures::Executor::Mistral5 => Ok(Self::Mistral5(
+                mistral5::Mistral5TensxModel::load(
+                    bundle_path,
+                    max_seq,
+                    expert_cache_slots,
+                    verify_sha256,
+                )?,
+            )),
             tensx_architectures::Executor::Qwen4Moe => {
                 let model = qwen4::Qwen4TensxModel::load(
                     bundle_path,
@@ -1817,6 +1990,7 @@ impl AnyTensxModel {
             Self::Qwen3(m) if m.cfg.is_mistral => "mistral3",
             Self::Qwen3(_) => "qwen3",
             Self::Qwen4(_) => "qwen4_moe",
+            Self::Mistral5(_) => "mistral_large5",
             Self::Kimi(_) => "kimi_k25",
             Self::Deepseek(_) => "deepseek_v41",
         }
@@ -1826,6 +2000,7 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => &m.eng.device_name,
             Self::Qwen4(m) => &m.eng.device_name,
+            Self::Mistral5(m) => &m.eng.device_name,
             Self::Kimi(m) => &m.eng.device_name,
             Self::Deepseek(m) => &m.eng.device_name,
         }
@@ -1835,6 +2010,7 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.weight_vram_bytes,
             Self::Qwen4(m) => m.dense_vram_bytes,
+            Self::Mistral5(m) => m.weight_vram_bytes,
             Self::Kimi(m) => m.weight_vram_bytes,
             Self::Deepseek(m) => m.weight_vram_bytes,
         }
@@ -1844,6 +2020,7 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => &m.tokenizer,
             Self::Qwen4(m) => &m.tokenizer,
+            Self::Mistral5(m) => &m.tokenizer,
             Self::Kimi(m) => &m.tokenizer,
             Self::Deepseek(m) => &m.tokenizer,
         }
@@ -1853,6 +2030,7 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.eng.bind_current_thread(),
             Self::Qwen4(m) => m.eng.bind_current_thread(),
+            Self::Mistral5(m) => m.eng.bind_current_thread(),
             Self::Kimi(m) => m.eng.bind_current_thread(),
             Self::Deepseek(m) => m.eng.bind_current_thread(),
         }
@@ -1862,6 +2040,7 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.kv.max_seq,
             Self::Qwen4(m) => m.max_seq(),
+            Self::Mistral5(m) => m.max_seq(),
             Self::Kimi(m) => m.max_seq(),
             Self::Deepseek(m) => m.max_seq(),
         }
@@ -1890,6 +2069,18 @@ impl AnyTensxModel {
                     prefix_tokens_saved,
                     vram_free_bytes: free,
                     vram_total_bytes: total,
+                }
+            }
+            Self::Mistral5(m) => {
+                let _ = m.eng.bind_current_thread();
+                let (free, total) = m.eng.mem_info().unwrap_or((0, 0));
+                let (moe_hits, moe_misses) = m.expert_cache_stats();
+                ModelMetrics {
+                    moe_hits,
+                    moe_misses,
+                    vram_free_bytes: free,
+                    vram_total_bytes: total,
+                    ..Default::default()
                 }
             }
             Self::Kimi(m) => {
@@ -1921,8 +2112,9 @@ impl AnyTensxModel {
 
     pub fn has_vision(&self) -> bool {
         match self {
-            Self::Qwen3(_) => false,
+            Self::Qwen3(m) => m.has_vision(),
             Self::Qwen4(m) => m.has_vision(),
+            Self::Mistral5(m) => m.has_vision(),
             Self::Kimi(m) => m.has_vision(),
             Self::Deepseek(m) => m.has_vision(),
         }
@@ -1931,14 +2123,49 @@ impl AnyTensxModel {
     /// Retorna `(start_id, pad_id, end_id)` usados para delimitar embeddings visuais no prompt.
     pub fn vision_token_layout(&self) -> Option<(Option<u32>, u32, Option<u32>)> {
         match self {
+            Self::Qwen3(m) if m.cfg.is_mistral && m.has_vision() => Some((
+                None,
+                m.image_token_id().unwrap_or(ministral_vision::IMAGE_TOKEN_ID),
+                None,
+            )),
             Self::Qwen3(_) => None,
             Self::Qwen4(_) => Some((
                 Some(qwen4_vision::VISION_START_TOKEN_ID),
                 qwen4_vision::IMAGE_PAD_TOKEN_ID,
                 Some(qwen4_vision::VISION_END_TOKEN_ID),
             )),
+            Self::Mistral5(m) if m.has_vision() => Some((None, m.image_token_id(), None)),
+            Self::Mistral5(_) => None,
             Self::Kimi(m) => Some((None, m.media_placeholder_token_id(), None)),
             Self::Deepseek(m) => Some((None, m.image_token_id(), None)),
+        }
+    }
+
+    /// Expande os tokens delimitadores/placeholders para uma imagem `(gh, gw)` conforme a família.
+    pub fn expand_image_placeholder_ids(&self, count: usize, gh: usize, gw: usize) -> Vec<u32> {
+        match self {
+            Self::Qwen3(m) if m.cfg.is_mistral => ministral_vision::expand_image_tokens(
+                m.image_token_id().unwrap_or(ministral_vision::IMAGE_TOKEN_ID),
+                gh,
+                gw,
+            ),
+            Self::Mistral5(m) => mistral5_vision::expand_image_tokens(m.image_token_id(), gh, gw),
+            _ => {
+                let (start_id, pad_id, end_id) = self.vision_token_layout().unwrap_or((
+                    Some(qwen4_vision::VISION_START_TOKEN_ID),
+                    qwen4_vision::IMAGE_PAD_TOKEN_ID,
+                    Some(qwen4_vision::VISION_END_TOKEN_ID),
+                ));
+                let mut out = Vec::with_capacity(count + 2);
+                if let Some(sid) = start_id {
+                    out.push(sid);
+                }
+                out.extend(std::iter::repeat(pad_id).take(count));
+                if let Some(eid) = end_id {
+                    out.push(eid);
+                }
+                out
+            }
         }
     }
 
@@ -1946,21 +2173,22 @@ impl AnyTensxModel {
     pub fn mistral_reasoning_system(&self) -> Option<&str> {
         match self {
             Self::Qwen3(m) => m.mistral_reasoning_system.as_deref(),
-            Self::Qwen4(_) | Self::Kimi(_) | Self::Deepseek(_) => None,
+            Self::Qwen4(_) | Self::Mistral5(_) | Self::Kimi(_) | Self::Deepseek(_) => None,
         }
     }
 
     pub fn mistral_default_system(&self) -> Option<&ministral::DefaultSystemTemplate> {
         match self {
             Self::Qwen3(m) => m.mistral_default_system.as_ref(),
-            Self::Qwen4(_) | Self::Kimi(_) | Self::Deepseek(_) => None,
+            Self::Qwen4(_) | Self::Mistral5(_) | Self::Kimi(_) | Self::Deepseek(_) => None,
         }
     }
 
     pub fn encode_image_bytes_with_grid(&self, img_bytes: &[u8]) -> Result<(Vec<Vec<u16>>, usize, usize)> {
         match self {
-            Self::Qwen3(_) => bail!("Qwen3 não possui codificador visual nativo"),
+            Self::Qwen3(m) => m.encode_image_bytes_with_grid(img_bytes),
             Self::Qwen4(m) => m.encode_image_bytes_with_grid(img_bytes),
+            Self::Mistral5(m) => m.encode_image_bytes_with_grid(img_bytes),
             Self::Kimi(m) => m.encode_image_bytes_with_grid(img_bytes),
             Self::Deepseek(m) => m.encode_image_bytes_with_grid(img_bytes),
         }
@@ -1968,8 +2196,9 @@ impl AnyTensxModel {
 
     pub fn encode_image_bytes(&self, img_bytes: &[u8]) -> Result<Vec<Vec<u16>>> {
         match self {
-            Self::Qwen3(_) => bail!("Qwen3 não possui codificador visual nativo"),
+            Self::Qwen3(m) => m.encode_image_bytes(img_bytes),
             Self::Qwen4(m) => m.encode_image_bytes(img_bytes),
+            Self::Mistral5(m) => Ok(m.encode_image_bytes_with_grid(img_bytes)?.0),
             Self::Kimi(m) => m.encode_image_bytes(img_bytes),
             Self::Deepseek(m) => m.encode_image_bytes(img_bytes),
         }
@@ -1994,6 +2223,7 @@ impl AnyTensxModel {
         match self {
             Self::Qwen3(m) => m.generate_controlled_with_progress(
                 prompt_ids,
+                visual_embeds,
                 max_new_tokens,
                 stop_on_eos,
                 draft_k,
@@ -2009,6 +2239,16 @@ impl AnyTensxModel {
                 max_new_tokens,
                 stop_on_eos,
                 draft_k,
+                sampling,
+                cancel,
+                prefill_progress,
+                on_token,
+            ),
+            Self::Mistral5(m) => m.generate_controlled_with_progress(
+                prompt_ids,
+                visual_embeds,
+                max_new_tokens,
+                stop_on_eos,
                 sampling,
                 cancel,
                 prefill_progress,
@@ -2098,7 +2338,7 @@ impl AnyTensxModel {
         stop_on_eos: bool,
         draft_k: usize,
         sampling: &SamplingParams,
-        on_token: F,
+        mut on_token: F,
     ) -> Result<GenerationResult>
     where
         F: FnMut(u32),
@@ -2115,6 +2355,19 @@ impl AnyTensxModel {
                 draft_k,
                 sampling,
                 on_token,
+            ),
+            Self::Mistral5(m) => m.generate_controlled_with_progress(
+                prompt_ids,
+                visual_embeds,
+                max_new_tokens,
+                stop_on_eos,
+                sampling,
+                None,
+                None,
+                |tid| {
+                    on_token(tid);
+                    true
+                },
             ),
             Self::Kimi(m) => m.generate_with_sampling(
                 prompt_ids,

@@ -297,11 +297,18 @@ pub fn validate_config(bytes: &[u8]) -> Result<()> {
 
 /// Valida configuração e metadados dos tensores sem carregar a GPU.
 pub fn validate_package(bundle: &TensxBundle) -> Result<()> {
-    let (cfg, _) = parse_config(&bundle.read_resource("config.json")?)?;
+    let config_bytes = bundle.read_resource("config.json")?;
+    let (cfg, _) = parse_config(&config_bytes)?;
     bundle
         .read_resource("tokenizer.json")
         .context("tokenizer.json ausente ou inválido no pacote")?;
-    validate_bundle(bundle, &cfg)
+    validate_bundle(bundle, &cfg)?;
+    if bundle.segment("vision_tower.patch_conv.weight").is_some() {
+        if let Some(vis_cfg) = crate::ministral_vision::MinistralVisionConfig::from_config_bytes(&config_bytes)? {
+            vis_cfg.validate_bundle(bundle)?;
+        }
+    }
+    Ok(())
 }
 
 fn check_tensor(

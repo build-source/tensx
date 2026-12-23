@@ -1,0 +1,285 @@
+{
+  "schema": 1,
+  "gpu": "NVIDIA GeForce RTX 4070",
+  "bundles": {
+    "ministral-3-3b-instruct.tensx": {
+      "model_plan": {
+        "model_type": "mistral3",
+        "registered_executor": "mistral3_text",
+        "experimental": false,
+        "package_validation": {
+          "accepted": true,
+          "reason": null
+        },
+        "stored_bytes": 5423003388,
+        "validation": "Metadados do pacote; a inferência em GPU ainda requer teste de paridade",
+        "integration_steps": [
+          "Executor nativo em produção (BF16 sem perdas, RoPE YaRN, ferramentas nativas, Reasoning [THINK] e visão Pixtral em streaming)",
+          "Validado nos pacotes locais 3B Instruct, 3B Reasoning, 8B Instruct e 14B Reasoning com texto e visão"
+        ]
+      },
+      "tests": {
+        "math": {
+          "returncode": 0,
+          "stdout": "51",
+          "stderr": "[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 4.33s | pesos VRAM: 4642.6 MiB | KV: 208.0 MiB | livre: 2484.9/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=21 tok | gerados=2 tok | TTFT=120.72 ms | decode=35.66 tok/s | spec=0/0",
+          "elapsed_s": 4.85,
+          "passed": true
+        },
+        "pt_explanation": {
+          "returncode": 0,
+          "stdout": "A **gravidade** é a força natural que atrai todos os objetos com massa para o centro de massa de outro corpo, causando a atração entre eles (como a Terra nos mantém no chão).",
+          "stderr": "[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 2.11s | pesos VRAM: 4642.6 MiB | KV: 208.0 MiB | livre: 2410.4/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=16 tok | gerados=43 tok | TTFT=107.23 ms | decode=77.55 tok/s | spec=0/0",
+          "elapsed_s": 3.09,
+          "passed": true
+        },
+        "vision_red_square": {
+          "returncode": 0,
+          "stdout": "A cor é vermelha e a forma é um quadrado.",
+          "stderr": "[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 2.01s | pesos VRAM: 4642.6 MiB | KV: 208.0 MiB | livre: 2540.3/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=98 tok | gerados=13 tok | TTFT=39.82 ms | decode=71.61 tok/s | spec=0/0",
+          "elapsed_s": 3.13,
+          "passed": true
+        },
+        "vision_blue_circle": {
+          "returncode": 0,
+          "stdout": "A cor é azul e a forma é circular.",
+          "stderr": "[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 2.06s | pesos VRAM: 4642.6 MiB | KV: 208.0 MiB | livre: 2604.8/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=98 tok | gerados=10 tok | TTFT=39.35 ms | decode=70.02 tok/s | spec=0/0",
+          "elapsed_s": 2.95,
+          "passed": true
+        }
+      }
+    },
+    "ministral-3-3b-reasoning.tensx": {
+      "model_plan": {
+        "model_type": "mistral3",
+        "registered_executor": "mistral3_text",
+        "experimental": false,
+        "package_validation": {
+          "accepted": true,
+          "reason": null
+        },
+        "stored_bytes": 5422780148,
+        "validation": "Metadados do pacote; a inferência em GPU ainda requer teste de paridade",
+        "integration_steps": [
+          "Executor nativo em produção (BF16 sem perdas, RoPE YaRN, ferramentas nativas, Reasoning [THINK] e visão Pixtral em streaming)",
+          "Validado nos pacotes locais 3B Instruct, 3B Reasoning, 8B Instruct e 14B Reasoning com texto e visão"
+        ]
+      },
+      "tests": {
+        "reasoning_math": {
+          "returncode": 0,
+          "stdout": "Vamos resolver o problema \\( 19 \\times 7 \\) passo a passo.\n\n**Raciocínio:**\n\n1. **Descomposição de 19:**\n   - \\( 19 = 20 - 1 \\)\n\n2. **Multiplicação por 7:**\n   - \\( 19 \\times 7 = (20 - 1) \\times 7 \\)\n   - \\( = 20 \\times 7 - 1 \\times 7 \\)\n   - \\( = 140 - 7 \\)\n\n3. **Subtração final:**\n   - \\( 140 - 7 = 133 \\)\n\n**Resposta final:**\n\\[\n\\boxed{133}\n\\]",
+          "stderr": "[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 1.72s | pesos VRAM: 4643.6 MiB | KV: 208.0 MiB | livre: 2604.8/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=33 tok | gerados=160 tok | TTFT=107.03 ms | decode=77.72 tok/s | spec=0/0",
+          "elapsed_s": 4.22,
+          "passed": true
+        },
+        "vision_red_square": {
+          "returncode": 0,
+          "stdout": "A cor e a forma geometrica no centro desta imagem é um quadrado vermelho.",
+          "stderr": "[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 1.81s | pesos VRAM: 4643.6 MiB | KV: 208.0 MiB | livre: 2604.8/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=95 tok | gerados=18 tok | TTFT=39.79 ms | decode=74.59 tok/s | spec=0/0",
+          "elapsed_s": 2.95,
+          "passed": true
+        }
+      }
+    },
+    "ministral-3-8b-instruct.tensx": {
+      "model_plan": {
+        "model_type": "mistral3",
+        "registered_executor": "mistral3_text",
+        "experimental": false,
+        "package_validation": {
+          "accepted": true,
+          "reason": null
+        },
+        "stored_bytes": 12536444243,
+        "validation": "Metadados do pacote; a inferência em GPU ainda requer teste de paridade",
+        "integration_steps": [
+          "Executor nativo em produção (BF16 sem perdas, RoPE YaRN, ferramentas nativas, Reasoning [THINK] e visão Pixtral em streaming)",
+          "Validado nos pacotes locais 3B Instruct, 3B Reasoning, 8B Instruct e 14B Reasoning com texto e visão"
+        ]
+      },
+      "tests": {
+        "math": {
+          "returncode": 0,
+          "stdout": "51",
+          "stderr": "[tensx-qwen3] Modo híbrido automático: 20/34 camadas residentes em VRAM + 14 camadas em Pinned RAM (PCIe DMA)\n[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 17.13s | pesos VRAM: 6627.7 MiB | KV: 272.0 MiB | livre: 479.9/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=21 tok | gerados=2 tok | TTFT=421.93 ms | decode=1.97 tok/s | spec=0/0",
+          "elapsed_s": 18.96,
+          "passed": true
+        },
+        "vision_red_square": {
+          "returncode": 0,
+          "stdout": "A cor é vermelha e a forma geométrica é um quadrado.",
+          "stderr": "[tensx-qwen3] Modo híbrido automático: 20/34 camadas residentes em VRAM + 14 camadas em Pinned RAM (PCIe DMA)\n[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 3.56s | pesos VRAM: 6627.7 MiB | KV: 272.0 MiB | livre: 480.7/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=98 tok | gerados=16 tok | TTFT=346.97 ms | decode=3.68 tok/s | spec=0/0",
+          "elapsed_s": 9.24,
+          "passed": true
+        }
+      }
+    },
+    "ministral-3-14b-reasoning.tensx": {
+      "model_plan": {
+        "model_type": "mistral3",
+        "registered_executor": "mistral3_text",
+        "experimental": false,
+        "package_validation": {
+          "accepted": true,
+          "reason": null
+        },
+        "stored_bytes": 19580487376,
+        "validation": "Metadados do pacote; a inferência em GPU ainda requer teste de paridade",
+        "integration_steps": [
+          "Executor nativo em produção (BF16 sem perdas, RoPE YaRN, ferramentas nativas, Reasoning [THINK] e visão Pixtral em streaming)",
+          "Validado nos pacotes locais 3B Instruct, 3B Reasoning, 8B Instruct e 14B Reasoning com texto e visão"
+        ]
+      },
+      "tests": {
+        "reasoning_math": {
+          "returncode": 0,
+          "stdout": "133.",
+          "stderr": "[tensx-qwen3] Modo híbrido automático: 13/40 camadas residentes em VRAM + 27 camadas em Pinned RAM (PCIe DMA)\n[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 35.06s | pesos VRAM: 6252.1 MiB | KV: 320.0 MiB | livre: 595.4/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=20 tok | gerados=4 tok | TTFT=998.09 ms | decode=1.13 tok/s | spec=0/0",
+          "elapsed_s": 40.12,
+          "passed": true
+        },
+        "vision_red_square": {
+          "returncode": 0,
+          "stdout": "A cor é vermelha e a forma geométrica é um quadrado.",
+          "stderr": "[tensx-qwen3] Modo híbrido automático: 13/40 camadas residentes em VRAM + 27 camadas em Pinned RAM (PCIe DMA)\n[tensx-rust] GPU: NVIDIA GeForce RTX 4070 (sm_89) | carga: 6.10s | pesos VRAM: 6252.1 MiB | KV: 320.0 MiB | livre: 538.6/11924.3 MiB | graph=true | spec_k=0\n[tensx-rust] prompt=98 tok | gerados=16 tok | TTFT=777.21 ms | decode=1.45 tok/s | spec=0/0",
+          "elapsed_s": 18.96,
+          "passed": true
+        }
+      }
+    }
+  },
+  "api_smoke": {
+    "tags": {
+      "models": [
+        {
+          "name": "deepseek-v4.1-flash-1214",
+          "model": "deepseek-v4.1-flash-1214",
+          "size": 509153458295,
+          "details": {
+            "format": "tensx-v1",
+            "family": "deepseek_v41",
+            "experimental": false,
+            "thinking_mode": "switchable",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": true
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        },
+        {
+          "name": "kimi-k2.6",
+          "model": "kimi-k2.6",
+          "size": 568196622556,
+          "details": {
+            "format": "tensx-v1",
+            "family": "kimi_k25",
+            "experimental": false,
+            "thinking_mode": "switchable",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": true
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        },
+        {
+          "name": "ministral-3-14b-reasoning",
+          "model": "ministral-3-14b-reasoning",
+          "size": 19580487376,
+          "details": {
+            "format": "tensx-v1",
+            "family": "mistral3",
+            "experimental": false,
+            "thinking_mode": "always",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": true
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        },
+        {
+          "name": "ministral-3-3b-instruct",
+          "model": "ministral-3-3b-instruct",
+          "size": 5423003388,
+          "details": {
+            "format": "tensx-v1",
+            "family": "mistral3",
+            "experimental": false,
+            "thinking_mode": "unsupported",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": false
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        },
+        {
+          "name": "ministral-3-3b-reasoning",
+          "model": "ministral-3-3b-reasoning",
+          "size": 5422780148,
+          "details": {
+            "format": "tensx-v1",
+            "family": "mistral3",
+            "experimental": false,
+            "thinking_mode": "always",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": true
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        },
+        {
+          "name": "ministral-3-8b-instruct",
+          "model": "ministral-3-8b-instruct",
+          "size": 12536444243,
+          "details": {
+            "format": "tensx-v1",
+            "family": "mistral3",
+            "experimental": false,
+            "thinking_mode": "unsupported",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": false
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        },
+        {
+          "name": "qwen4-35b-a3b",
+          "model": "qwen4-35b-a3b",
+          "size": 79778564562,
+          "details": {
+            "format": "tensx-v1",
+            "family": "qwen4_moe",
+            "experimental": false,
+            "thinking_mode": "switchable",
+            "capabilities": {
+              "vision": true,
+              "tools": true,
+              "thinking": true
+            },
+            "quantization_level": "BF16-lossless-WXE1"
+          }
+        }
+      ]
+    },
+    "openai_vision": {
+      "text": "A cor é vermelha e a forma geométrica no centro é um quadrado.",
+      "passed": true
+    },
+    "ollama_vision": {
+      "text": "A cor é vermelha e a forma geométrica no centro é um quadrado.",
+      "passed": true
+    }
+  }
+}

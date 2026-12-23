@@ -16,6 +16,7 @@ use std::time::Instant;
 
 const KNOWN_ASSETS: &[&str] = &[
     "config.json",
+    "params.json",
     "generation_config.json",
     "tokenizer.json",
     "tokenizer_config.json",
@@ -24,7 +25,9 @@ const KNOWN_ASSETS: &[&str] = &[
     "vocab.json",
     "chat_template.jinja",
     "tiktoken.model",
+    "tekken.json",
     "LICENSE",
+    "LICENSE.md",
 ];
 
 #[inline]
@@ -615,10 +618,15 @@ fn collect_dir_resources(source_dir: &Path, include_index: bool) -> Vec<(String,
     let mut res = Vec::new();
     let mut seen = BTreeSet::new();
     if include_index {
-        let p = source_dir.join("model.safetensors.index.json");
-        if p.is_file() {
-            seen.insert("model.safetensors.index.json".to_string());
-            res.push(("model.safetensors.index.json".to_string(), p));
+        for idx_name in [
+            "model.safetensors.index.json",
+            "consolidated.safetensors.index.json",
+        ] {
+            let p = source_dir.join(idx_name);
+            if p.is_file() && seen.insert(idx_name.to_string()) {
+                res.push((idx_name.to_string(), p));
+                break;
+            }
         }
     }
     for &name in KNOWN_ASSETS {
@@ -664,11 +672,28 @@ pub fn compile_model(
         });
     }
 
-    let idx_path = source.join("model.safetensors.index.json");
+    let idx_path = {
+        let standard = source.join("model.safetensors.index.json");
+        if standard.is_file() {
+            standard
+        } else {
+            source.join("consolidated.safetensors.index.json")
+        }
+    };
     if !idx_path.is_file() {
-        let single = source.join("model.safetensors");
+        let single = {
+            let standard = source.join("model.safetensors");
+            if standard.is_file() {
+                standard
+            } else {
+                source.join("consolidated.safetensors")
+            }
+        };
         if !single.is_file() {
-            bail!("Nenhum model.safetensors ou model.safetensors.index.json em {}", source.display());
+            bail!(
+                "Nenhum model.safetensors, consolidated.safetensors ou índice safetensors em {}",
+                source.display()
+            );
         }
         let resources = collect_dir_resources(source, false);
         let orig_sz = fs::metadata(&single)?.len();
@@ -926,4 +951,74 @@ pub fn verify_or_restore(tensx_path: &Path, dst_dir: Option<&Path>) -> Result<(u
         }
     }
     Ok((m.shards.len(), total_bytes, t0.elapsed().as_secs_f64()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TensxBundle;
+
+    fn make_safetensors_bytes(name: &str, dtype: &str, shape: &[usize], data: &[u8]) -> Vec<u8> {
+        let header = serde_json::json!({
+            name: {
+                "dtype": dtype,
+                "shape": shape,
+                "data_offsets": [0usize, data.len()]
+            }
+        });
+        let hdr_bytes = serde_json::to_vec(&header).unwrap();
+        let mut out = Vec::with_capacity(8 + hdr_bytes.len() + data.len());
+        out.extend_from_slice(&(hdr_bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(&hdr_bytes);
+        out.extend_from_slice(data);
+        out
+    }
+
+    #[test]
+    fn compiles_and_restores_consolidated_mistral5_layout() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("tensx_fmt_ml5_{}_{}", std::process::id(), stamp));
+        let src = root.join("src");
+        let dst = root.join("dst.tensx");
+        let restored = root.join("restored");
+        fs::create_dir_all(&src).unwrap();
+
+        let shard_name = "consolidated-00001-of-00001.safetensors";
+        let bf16_data = vec![0x00u8, 0x3cu8].repeat(16);
+        let st_bytes = make_safetensors_bytes("norm.weight", "BF16", &[16], &bf16_data);
+        fs::write(src.join(shard_name), &st_bytes).unwrap();
+        fs::write(
+            src.join("consolidated.safetensors.index.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "metadata": {"total_size": st_bytes.len()},
+                "weight_map": {"norm.weight": shard_name}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let params = br#"{"hybrid_layer_pattern":"M","gdp":{},"residual":{"wide_residual":{}},"moe":{}}"#;
+        let tekken = br#"{"config":{},"vocab":[],"special_tokens":[]}"#;
+        fs::write(src.join("params.json"), params).unwrap();
+        fs::write(src.join("tekken.json"), tekken).unwrap();
+
+        let stats = compile_model(&src, &dst, Some("mistral5-test"), None, None).unwrap();
+        assert_eq!(stats.shards, 1);
+        assert_eq!(stats.tensors, 1);
+
+        let bundle = TensxBundle::open(&dst).unwrap();
+        assert_eq!(bundle.read_config_resource().unwrap(), params);
+        assert_eq!(bundle.read_resource("tekken.json").unwrap(), tekken);
+        assert!(bundle.read_resource("consolidated.safetensors.index.json").is_ok());
+
+        let (n_shards, _bytes, _elapsed) = verify_or_restore(&dst, Some(&restored)).unwrap();
+        assert_eq!(n_shards, 1);
+        assert_eq!(fs::read(restored.join(shard_name)).unwrap(), st_bytes);
+        assert_eq!(fs::read(restored.join("params.json")).unwrap(), params);
+        assert_eq!(fs::read(restored.join("tekken.json")).unwrap(), tekken);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

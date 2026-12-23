@@ -74,6 +74,10 @@ pub fn model_profile(id: &str, family: &str) -> Option<ModelProfile> {
             "Ministral 3 de 14B especializado em raciocínio, matemática e código. Exige mais memória e requer compilação e validação local.",
             &["Matemática", "Programação", "Raciocínio avançado"],
         ),
+        "mistral-5-nano-tensx" => (
+            "Mistral 5 Nano (NemoChonk 95B-A7B): modelo multimodal MoE híbrido (GDP + Sparse MQA/DSA + Wide Residual) com leitura nativa de MXFP4, visão Pixtral, raciocínio [THINK] e ferramentas v15.",
+            &["Programação", "Raciocínio", "Agentes", "Visão"],
+        ),
         "kimi-k2.6-tensx" => (
             "Modelo MoE de grande porte voltado a programação, raciocínio e tarefas com múltiplas etapas. Executor nativo com leitura direta de INT4, MLA e visão MoonVision3d.",
             &["Programação", "Raciocínio", "Agentes", "Visão"],
@@ -84,8 +88,8 @@ pub fn model_profile(id: &str, family: &str) -> Option<ModelProfile> {
         ),
         _ => match family {
             "mistral3" => (
-                "Modelo da família Mistral 3 para seguir instruções e trabalhar com texto. As capacidades dependem do pacote e do executor.",
-                &["Conversas", "Resumos", "Tradução"],
+                "Modelo da família Mistral 3 BF16 com suporte a texto, ferramentas nativas, raciocínio (variantes Reasoning) e visão Pixtral em streaming.",
+                &["Conversas", "Resumos", "Tradução", "Visão"],
             ),
             "qwen3" => (
                 "Modelo da família Qwen3 para conversas, programação e raciocínio.",
@@ -94,6 +98,10 @@ pub fn model_profile(id: &str, family: &str) -> Option<ModelProfile> {
             "qwen4_moe" => (
                 "Modelo MoE da família Qwen4 para linguagem e tarefas de análise. A visão depende dos pesos disponíveis.",
                 &["Conversas", "Programação", "Análise"],
+            ),
+            "mistral_large5" => (
+                "Modelo da família Mistral 5 (NemoChonk) com arquitetura híbrida GDP + Sparse MQA, MoE MXFP4 nativo, visão Pixtral, raciocínio [THINK] e ferramentas v15.",
+                &["Programação", "Raciocínio", "Agentes", "Visão"],
             ),
             "kimi_k25" | "kimi_k2" => (
                 "Modelo da família Kimi para raciocínio, programação e visão. Executor nativo com suporte a INT4 e MLA.",
@@ -244,12 +252,23 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
             id: "ministral-3-3b-instruct-bf16-tensx".to_string(),
             repo_id: None,
             display_name: "Ministral 3 3B Instruct".to_string(),
-            params: "BF16 · texto experimental".to_string(),
+            params: "3B · Instruct · BF16 · visão".to_string(),
             family: "mistral3".to_string(),
-            vision: false,
+            vision: true,
             approx_size_bytes: 0,
-            description: "Checkpoint original oficial. Compile localmente para usar o executor textual experimental.".to_string(),
+            description: "Checkpoint original oficial. Compile localmente para usar o executor nativo BF16 com visão Pixtral e ferramentas.".to_string(),
             hf_url: Some("https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-BF16".to_string()),
+        },
+        CatalogEntry {
+            id: "mistral-5-nano-tensx".to_string(),
+            repo_id: None,
+            display_name: "Mistral 5 Nano (NemoChonk 95B-A7B)".to_string(),
+            params: "95B MoE (7B ativos) · MXFP4 nativo · visão · 1M ctx".to_string(),
+            family: "mistral_large5".to_string(),
+            vision: true,
+            approx_size_bytes: 63_283_851_710,
+            description: "Origem oficial. Compile localmente para usar o executor nativo (GDP + Sparse MQA/DSA + Wide Residual + MXFP4 + visão Pixtral).".to_string(),
+            hf_url: Some("https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview".to_string()),
         },
         CatalogEntry {
             id: "kimi-k2.6-tensx".to_string(),
@@ -318,7 +337,7 @@ pub fn builtin_catalog() -> Vec<CatalogEntry> {
             display_name: name.to_string(),
             params: params.to_string(),
             family: "mistral3".to_string(),
-            vision: false,
+            vision: true,
             approx_size_bytes: bytes,
             description: model_profile(id, "mistral3")
                 .unwrap()

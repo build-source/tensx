@@ -11,6 +11,7 @@ pub enum Executor {
     Qwen3,
     Qwen4Moe,
     Mistral3Text,
+    Mistral5,
     KimiK25,
     DeepseekV41,
 }
@@ -22,6 +23,7 @@ pub enum ChatFormat {
     Qwen3,
     Qwen4,
     Mistral3,
+    Mistral5,
     KimiK25,
     DeepseekV41,
 }
@@ -54,7 +56,10 @@ impl Architecture {
     /// Indica se o executor lê formatos nativos de baixa precisão (INT4/FP4/FP8)
     /// diretamente do checkpoint oficial, sem converter nem reaplicar quantização.
     pub fn accepts_native_quantization(&self) -> bool {
-        matches!(self.executor, Executor::KimiK25 | Executor::DeepseekV41)
+        matches!(
+            self.executor,
+            Executor::Mistral5 | Executor::KimiK25 | Executor::DeepseekV41
+        )
     }
 }
 
@@ -91,17 +96,32 @@ const REGISTRY: &[Architecture] = &[
     },
     Architecture {
         model_type: "mistral3",
-        name: "Ministral 3 texto BF16",
+        name: "Ministral 3 BF16",
         executor: Executor::Mistral3Text,
         chat_format: ChatFormat::Mistral3,
-        vision_tensor: None,
-        experimental: true,
+        vision_tensor: Some("vision_tower.patch_conv.weight"),
+        experimental: false,
         capabilities: Capabilities {
             text: true,
-            vision: false,
+            vision: true,
             tools: true,
             thinking: false,
             moe: false,
+        },
+    },
+    Architecture {
+        model_type: "mistral_large5",
+        name: "Mistral 5 MoE (NemoChonk)",
+        executor: Executor::Mistral5,
+        chat_format: ChatFormat::Mistral5,
+        vision_tensor: Some("vision_encoder.patch_conv.weight"),
+        experimental: false,
+        capabilities: Capabilities {
+            text: true,
+            vision: true,
+            tools: true,
+            thinking: true,
+            moe: true,
         },
     },
     Architecture {
@@ -152,14 +172,32 @@ pub fn has_vision(model_type: &str, has_tensor: impl FnOnce(&str) -> bool) -> bo
 
 /// Ausência ou tipo inválido é um erro de configuração. Um tipo desconhecido permanece identificável.
 pub fn model_type(config: &Value) -> Result<&str> {
-    let value = config
-        .get("model_type")
-        .and_then(Value::as_str)
-        .context("config.json sem model_type válido")?;
-    if value.is_empty() || value.trim() != value || value.len() > 128 {
-        bail!("model_type inválido no config.json");
+    if let Some(value) = config.get("model_type") {
+        if !value.is_null() {
+            let value = value
+                .as_str()
+                .context("config.json sem model_type válido")?;
+            if value.is_empty() || value.trim() != value || value.len() > 128 {
+                bail!("model_type inválido no config.json");
+            }
+            return Ok(value);
+        }
     }
-    Ok(value)
+    // Detecção nativa do params.json do Mistral 5 (NemoChonk), que não inclui `model_type`.
+    let has_hybrid_pattern = config
+        .get("hybrid_layer_pattern")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let has_gdp = config.get("gdp").is_some_and(Value::is_object);
+    let has_wide_residual = config
+        .get("residual")
+        .and_then(|r| r.get("wide_residual"))
+        .is_some_and(Value::is_object);
+    let has_moe = config.get("moe").is_some_and(Value::is_object);
+    if has_hybrid_pattern && has_gdp && has_wide_residual && has_moe {
+        return Ok("mistral_large5");
+    }
+    bail!("config.json sem model_type válido")
 }
 
 #[derive(Debug, Serialize)]
@@ -205,10 +243,11 @@ mod tests {
             assert!(arch.capabilities.text);
             assert_eq!(arch.capabilities.vision, arch.vision_tensor.is_some());
         }
-        assert_eq!(all().len(), 5);
+        assert_eq!(all().len(), 6);
         assert!(!find("qwen3").unwrap().accepts_native_quantization());
         assert!(!find("qwen4_moe").unwrap().accepts_native_quantization());
         assert!(!find("mistral3").unwrap().accepts_native_quantization());
+        assert!(find("mistral_large5").unwrap().accepts_native_quantization());
         assert!(find("kimi_k25").unwrap().accepts_native_quantization());
         assert!(find("deepseek_v41").unwrap().accepts_native_quantization());
     }
@@ -246,5 +285,35 @@ mod tests {
         assert!(has_vision("deepseek_v41", |name| name
             == "vision.patch_embed.proj.weight"));
         assert!(!has_vision("deepseek_v41", |_| false));
+        assert!(has_vision("mistral3", |name| name
+            == "vision_tower.patch_conv.weight"));
+        assert!(!has_vision("mistral3", |_| false));
+        assert!(has_vision("mistral_large5", |name| name
+            == "vision_encoder.patch_conv.weight"));
+        assert!(!has_vision("mistral_large5", |_| false));
+    }
+
+    #[test]
+    fn detects_mistral5_native_params_json() {
+        let params = json!({
+            "hybrid_layer_pattern": "M-M*",
+            "gdp": {"n_qk_heads": 24},
+            "residual": {"wide_residual": {"num_residuals": 3}},
+            "moe": {"num_experts": 512}
+        });
+        assert_eq!(model_type(&params).unwrap(), "mistral_large5");
+        let compat = inspect_config(&params).unwrap();
+        assert!(compat.supported);
+        assert_eq!(compat.architecture.unwrap().executor, Executor::Mistral5);
+        assert!(compat.architecture.unwrap().capabilities.vision);
+        assert!(compat.architecture.unwrap().capabilities.thinking);
+        assert!(compat.architecture.unwrap().capabilities.moe);
+        assert!(compat.architecture.unwrap().accepts_native_quantization());
+        // Missing one required field should fail
+        let incomplete = json!({
+            "hybrid_layer_pattern": "M-M*",
+            "gdp": {"n_qk_heads": 24}
+        });
+        assert!(model_type(&incomplete).is_err());
     }
 }

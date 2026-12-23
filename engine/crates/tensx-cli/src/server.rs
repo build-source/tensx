@@ -67,9 +67,7 @@ use std::task::{Context, Poll};
 use std::time::Instant;
 use tokio::sync::{broadcast, mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use tensx_model::qwen4_vision::{
-    decode_image_source, IMAGE_PAD_TOKEN_ID, VISION_END_TOKEN_ID, VISION_START_TOKEN_ID,
-};
+use tensx_model::qwen4_vision::decode_image_source;
 use tensx_model::{AnyTensxModel, ModelMetrics, SamplingParams};
 
 // Interface TensX Studio modularizada em `studio_ui.rs` + `studio_ui/*` (HTML/CSS/JS embutidos em Rust).
@@ -196,9 +194,10 @@ pub fn discover_models_in_dir(dir: &Path) -> Result<Vec<DiscoveredModel>> {
         let Ok(bundle) = tensx_format::TensxBundle::open(&path) else {
             continue;
         };
-        if bundle.read_resource("config.json").is_err()
+        if bundle.read_config_resource().is_err()
             || (bundle.read_resource("tokenizer.json").is_err()
-                && bundle.read_resource("tiktoken.model").is_err())
+                && bundle.read_resource("tiktoken.model").is_err()
+                && bundle.read_resource("tekken.json").is_err())
         {
             continue;
         }
@@ -208,7 +207,7 @@ pub fn discover_models_in_dir(dir: &Path) -> Result<Vec<DiscoveredModel>> {
             .unwrap_or("tensx-model")
             .to_string();
         let family = bundle
-            .read_resource("config.json")
+            .read_config_resource()
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|cfg| tensx_architectures::model_type(&cfg).ok().map(str::to_owned))
@@ -983,6 +982,25 @@ pub(crate) fn format_chat_prompt(
 ) -> (String, bool) {
     if matches!(
         tensx_architectures::find(family).map(|a| a.chat_format),
+        Some(tensx_architectures::ChatFormat::Mistral5)
+    ) {
+        let texts: Vec<String> = messages.iter().map(|m| m.content_text()).collect();
+        let ml5_msgs: Vec<crate::mistral5_tools::Mistral5Message<'_>> = messages
+            .iter()
+            .zip(texts.iter())
+            .map(|(m, text)| crate::mistral5_tools::Mistral5Message {
+                role: m.role.as_str(),
+                content: text.as_str(),
+                reasoning: m.reasoning_content.as_deref().or(m.reasoning.as_deref()),
+                tool_call_id: m.tool_call_id.as_deref(),
+                tool_calls: m.tool_calls.as_deref().unwrap_or(&[]),
+                image_count: m.image_sources().len(),
+            })
+            .collect();
+        return crate::mistral5_tools::format_chat_prompt(&ml5_msgs, tools, enable_thinking, json_mode);
+    }
+    if matches!(
+        tensx_architectures::find(family).map(|a| a.chat_format),
         Some(tensx_architectures::ChatFormat::KimiK25)
     ) {
         let texts: Vec<String> = messages.iter().map(|m| m.content_text()).collect();
@@ -1030,6 +1048,7 @@ pub(crate) fn format_chat_prompt(
         }
         let available = tools.map(crate::mistral_tools::available_tools).unwrap_or_default();
         let mut tools_emitted = false;
+        let mut img_counter = 0usize;
         let mut index = 0;
         while index < messages.len() {
             let message = &messages[index];
@@ -1057,6 +1076,12 @@ pub(crate) fn format_chat_prompt(
                         tools_emitted = true;
                     }
                     prompt.push_str("[INST]");
+                    for um in &messages[index..end] {
+                        for _ in 0..um.image_sources().len() {
+                            prompt.push_str(&format!("\u{E000}TENSX_IMG_{}\u{E001}", img_counter));
+                            img_counter += 1;
+                        }
+                    }
                     prompt.push_str(&content);
                     prompt.push_str("[/INST]");
                 }
@@ -1100,6 +1125,7 @@ pub(crate) fn format_chat_prompt(
         Some(tensx_architectures::ChatFormat::Qwen3) => false,
         Some(
             tensx_architectures::ChatFormat::Mistral3
+            | tensx_architectures::ChatFormat::Mistral5
             | tensx_architectures::ChatFormat::KimiK25
             | tensx_architectures::ChatFormat::DeepseekV41,
         ) => unreachable!(),
@@ -1543,6 +1569,10 @@ fn parse_tool_calls_for_family(
             let (text, calls) = crate::mistral_tools::parse(raw, tools);
             wrap(text, calls)
         }
+        Some(tensx_architectures::ChatFormat::Mistral5) => {
+            let (text, calls) = crate::mistral5_tools::parse(raw, tools);
+            wrap(text, calls)
+        }
         Some(tensx_architectures::ChatFormat::KimiK25) => {
             let (text, calls) = crate::kimi_tools::parse(raw, tools);
             wrap(text, calls)
@@ -1562,6 +1592,9 @@ fn streamable_for_family<'a>(family: &str, text: &'a str, tools: bool, final_chu
     match tensx_architectures::find(family).map(|a| a.chat_format) {
         Some(tensx_architectures::ChatFormat::Mistral3) => {
             crate::mistral_tools::streamable(text, final_chunk)
+        }
+        Some(tensx_architectures::ChatFormat::Mistral5) => {
+            crate::mistral5_tools::streamable(text, final_chunk)
         }
         Some(tensx_architectures::ChatFormat::KimiK25) => {
             crate::kimi_tools::streamable(text, final_chunk)
@@ -1677,16 +1710,8 @@ fn encode_prompt_and_images(
                     .map_err(|e| anyhow!("{}", e))?;
                 ids.extend_from_slice(enc.get_ids());
             }
-            let (start_id, pad_id, end_id) = model
-                .vision_token_layout()
-                .unwrap_or((Some(VISION_START_TOKEN_ID), IMAGE_PAD_TOKEN_ID, Some(VISION_END_TOKEN_ID)));
-            if let Some(sid) = start_id {
-                ids.push(sid);
-            }
-            ids.extend(std::iter::repeat(pad_id).take(count));
-            if let Some(eid) = end_id {
-                ids.push(eid);
-            }
+            let (gh, gw) = img_grids[idx];
+            ids.extend(model.expand_image_placeholder_ids(count, gh, gw));
             rest = &rest[pos + marker.len()..];
         }
     }
@@ -7384,6 +7409,47 @@ mod tests {
         let (_, calls, ollama) = parse_tool_calls_for_family("mistral3", "[TOOL_CALLS]weather[ARGS]{\"city\":\"Recife\"}", Some(&tools));
         assert_eq!(calls[0]["function"]["arguments"], "{\"city\":\"Recife\"}");
         assert_eq!(ollama[0]["function"]["arguments"]["city"], "Recife");
+    }
+
+    #[test]
+    fn mistral3_chat_prompt_emits_image_markers_before_text() {
+        let messages: Vec<ChatMessage> = serde_json::from_value(json!([
+            {"role":"user", "content":[
+                {"type":"text", "text":"What color is this?"},
+                {"type":"image_url", "image_url":{"url":"data:image/png;base64,AAAA"}}
+            ]}
+        ])).unwrap();
+        let (prompt, _) = format_chat_prompt("mistral3", &messages, None, false, false);
+        assert_eq!(prompt, "<s>[INST]\u{E000}TENSX_IMG_0\u{E001}What color is this?[/INST]");
+        let expanded = tensx_model::ministral_vision::expand_image_tokens(10, 2, 2);
+        assert_eq!(expanded, vec![10, 10, 12, 10, 10, 13]);
+    }
+
+    #[test]
+    fn mistral5_chat_prompt_and_v15_tool_parsing() {
+        let tools = [json!({"type":"function","function":{"name":"clima","description":"Clima","parameters":{"type":"object"}}})];
+        let messages: Vec<ChatMessage> = serde_json::from_value(json!([
+            {"role":"user", "content":[
+                {"type":"text", "text":"Veja a imagem"},
+                {"type":"image_url", "image_url":{"url":"data:image/png;base64,AAAA"}}
+            ]}
+        ])).unwrap();
+        let (prompt, started_think) = format_chat_prompt("mistral_large5", &messages, Some(&tools), true, false);
+        assert!(!started_think);
+        assert!(prompt.starts_with("<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"high\"}[/MODEL_SETTINGS]"));
+        assert!(prompt.contains("[AVAILABLE_TOOLS]"));
+        assert!(prompt.contains("[INST]\u{E000}TENSX_IMG_0\u{E001}Veja a imagem[/INST]"));
+
+        let (text, calls, ollama) = parse_tool_calls_for_family(
+            "mistral_large5",
+            "Consultando [TOOL_CALLS]clima[CALL_ID]abc123456[ARGS]{\"cidade\":\"Recife\"}[/ARGS]",
+            Some(&tools),
+        );
+        assert_eq!(text, "Consultando");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(ollama[0]["function"]["name"], "clima");
+        assert_eq!(ollama[0]["function"]["arguments"]["cidade"], "Recife");
+        assert_eq!(streamable_for_family("mistral_large5", "Ok [TOOL_", true, false), "Ok ");
     }
 
     #[test]

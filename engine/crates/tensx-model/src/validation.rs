@@ -269,6 +269,7 @@ pub fn validate_config(config: &serde_json::Value) -> Result<()> {
     let arch = tensx_architectures::require(tensx_architectures::model_type(config)?)?;
     match arch.executor {
         Executor::Mistral3Text => crate::ministral::validate_config(&serde_json::to_vec(config)?),
+        Executor::Mistral5 => crate::mistral5::validate_config(&serde_json::to_vec(config)?),
         Executor::Qwen3 => validate_dense_config(
             &serde_json::from_value(config.clone()).context("Configuração Qwen3 inválida")?,
         ),
@@ -283,12 +284,13 @@ pub fn validate_config(config: &serde_json::Value) -> Result<()> {
 /// Valida o layout do pacote sem inicializar CUDA ou carregar os pesos na GPU.
 /// O executor é determinado pelo config.json do próprio pacote.
 pub fn validate_package(bundle: &TensxBundle) -> Result<()> {
-    let bytes = bundle.read_resource("config.json")?;
+    let bytes = bundle.read_config_resource()?;
     let config: serde_json::Value =
-        serde_json::from_slice(&bytes).context("config.json inválido")?;
+        serde_json::from_slice(&bytes).context("config.json/params.json inválido")?;
     let architecture = tensx_architectures::require(tensx_architectures::model_type(&config)?)?;
     match architecture.executor {
         Executor::Mistral3Text => crate::ministral::validate_package(bundle),
+        Executor::Mistral5 => crate::mistral5::validate_package(bundle),
         Executor::Qwen3 => dense(
             bundle,
             serde_json::from_slice(&bytes).context("Configuração Qwen3 inválida")?,

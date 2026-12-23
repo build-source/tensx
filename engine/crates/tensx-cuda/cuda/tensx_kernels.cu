@@ -2168,6 +2168,44 @@ extern "C" __global__ void vit_qkv_split_rope_bf16(
     v_out[dst] = qkv[v_src + tid];
 }
 
+// Aplica 2D RoPE (rotate_half) in-place em Q e K separados [N, H, D] (Pixtral / Ministral 3).
+// Grid: N * H, Block: 128 threads (head_dim <= 128, ex.: head_dim = 64)
+extern "C" __global__ void vit_qk_rope_bf16(
+    unsigned short* __restrict__ q,      // [N, H, D]
+    unsigned short* __restrict__ k,      // [N, H, D]
+    const float* __restrict__ cos_tbl,   // [N, D]
+    const float* __restrict__ sin_tbl,   // [N, D]
+    int num_heads,
+    int head_dim) {
+    const int blk = blockIdx.x;
+    const int tok = blk / num_heads;
+    const int h = blk - tok * num_heads;
+    const int tid = threadIdx.x;
+    if (tid >= head_dim) return;
+
+    const unsigned long long off = ((unsigned long long)tok * num_heads + h) * head_dim;
+    __shared__ float sq[128];
+    __shared__ float sk[128];
+    sq[tid] = bf16_to_f32(q[off + tid]);
+    sk[tid] = bf16_to_f32(k[off + tid]);
+    __syncthreads();
+
+    const int half = head_dim >> 1;
+    const float c = cos_tbl[(unsigned long long)tok * head_dim + tid];
+    const float s = sin_tbl[(unsigned long long)tok * head_dim + tid];
+    float q_rot, k_rot;
+    if (tid < half) {
+        q_rot = sq[tid] * c - sq[tid + half] * s;
+        k_rot = sk[tid] * c - sk[tid + half] * s;
+    } else {
+        q_rot = sq[tid] * c + sq[tid - half] * s;
+        k_rot = sk[tid] * c + sk[tid - half] * s;
+    }
+
+    q[off + tid] = f32_to_bf16(q_rot);
+    k[off + tid] = f32_to_bf16(k_rot);
+}
+
 // Atenção bidirecional completa (não-causal) do ViT dentro de um bloco de `seq_len` patches.
 // Grid: seq_len * num_heads, Block: 128 threads (head_dim = 72 <= 128)
 extern "C" __global__ void vit_mha_bidir_bf16(

@@ -78,6 +78,7 @@ fn safe_asset(name: &str) -> bool {
     matches!(
         name,
         "config.json"
+            | "params.json"
             | "generation_config.json"
             | "tokenizer.json"
             | "tokenizer_config.json"
@@ -86,8 +87,11 @@ fn safe_asset(name: &str) -> bool {
             | "vocab.json"
             | "chat_template.jinja"
             | "tiktoken.model"
+            | "tekken.json"
             | "LICENSE"
+            | "LICENSE.md"
             | "model.safetensors.index.json"
+            | "consolidated.safetensors.index.json"
             | "tokenizer-compat/tokenizer.json"
     ) || (!name.contains('/') && name.ends_with(".safetensors"))
 }
@@ -291,7 +295,7 @@ async fn install_into(
 ) -> Result<()> {
     let files: Vec<_> = info.files.iter().filter(|f| safe_asset(&f.name)).collect();
     if files.len() > 4096
-        || !files.iter().any(|f| f.name == "config.json")
+        || !files.iter().any(|f| f.name == "config.json" || f.name == "params.json")
         || !files.iter().any(|f| f.name.ends_with(".safetensors"))
     {
         bail!("Arquivos necessários ausentes ou quantidade excessiva.");
@@ -398,13 +402,16 @@ async fn install_into(
     let repo = repo.to_owned();
     let rev = rev.to_owned();
     tokio::task::spawn_blocking(move || -> Result<()> {
-        let config: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(src.join("config.json"))?)?;
+        let cfg_path = {
+            let p = src.join("config.json");
+            if p.is_file() { p } else { src.join("params.json") }
+        };
+        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&cfg_path)?)?;
         tensx_model::validation::validate_config(&config)?;
         tensx_format::compiler::compile_model(&src, &out, Some(&repo), Some(&rev), None)?;
         tensx_format::compiler::verify_or_restore(&out, None)?;
         let bundle = tensx_format::TensxBundle::open(&out)?;
-        bundle.read_resource("config.json")?;
+        bundle.read_config_resource()?;
         tensx_model::validation::validate_package(&bundle)?;
         tensx_model::validation::validate_tokenizer(&bundle)?;
         Ok(())

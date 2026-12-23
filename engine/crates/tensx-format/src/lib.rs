@@ -301,6 +301,17 @@ impl TensxBundle {
         }
     }
 
+    /// Lê a configuração do pacote (`config.json` ou fallback `params.json` nativo Mistral 5).
+    pub fn read_config_resource(&self) -> Result<Vec<u8>> {
+        if self.resources.contains_key("config.json") {
+            return self.read_resource("config.json");
+        }
+        if self.resources.contains_key("params.json") {
+            return self.read_resource("params.json");
+        }
+        bail!("Pacote TensX sem config.json nem params.json")
+    }
+
     pub fn segment(&self, name: &str) -> Option<&Segment> {
         let &(si, ei) = self.tensors.get(name)?;
         Some(&self.shards[si].manifest.segments[ei])

@@ -137,8 +137,7 @@ async fn bounded_json<T: serde::de::DeserializeOwned>(
 
 fn model_type(config: Option<&Value>) -> Option<String> {
     config
-        .and_then(|v| v.get("model_type"))
-        .and_then(Value::as_str)
+        .and_then(|v| tensx_architectures::model_type(v).ok())
         .map(str::to_owned)
 }
 
@@ -218,37 +217,51 @@ async fn inspect(repo_id: &str, revision: Option<&str>) -> Result<HubInspection>
     if revision.is_some_and(|r| !r.eq_ignore_ascii_case(&info.sha)) {
         bail!("A revisão retornada difere da solicitada");
     }
-    let has_config = info.siblings.iter().any(|f| f.rfilename == "config.json");
-    let config = if has_config {
+    let config_file = if info.siblings.iter().any(|f| f.rfilename == "config.json") {
+        Some("config.json")
+    } else if info.siblings.iter().any(|f| f.rfilename == "params.json") {
+        Some("params.json")
+    } else {
+        None
+    };
+    let config = if let Some(cfg_name) = config_file {
         let resp = client
-            .get(format!("{HF}/{repo_id}/resolve/{}/config.json", info.sha))
+            .get(format!("{HF}/{repo_id}/resolve/{}/{cfg_name}", info.sha))
             .send()
             .await
-            .context("Falha ao obter config.json")?
+            .context("Falha ao obter configuração do modelo")?
             .error_for_status()?;
         let mut stream = resp.bytes_stream();
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
             if bytes.len().saturating_add(chunk.len()) > MAX_CONFIG_BYTES {
-                bail!("config.json excede o limite de tamanho");
+                bail!("{cfg_name} excede o limite de tamanho");
             }
             bytes.extend_from_slice(&chunk);
         }
-        serde_json::from_slice::<Value>(&bytes).context("config.json inválido")?
+        serde_json::from_slice::<Value>(&bytes).with_context(|| format!("{cfg_name} inválido"))?
     } else {
         Value::Null
     };
-    let has_index = info
+    let index_file = if info
         .siblings
         .iter()
-        .any(|f| f.rfilename == "model.safetensors.index.json");
-    let shards = if has_index {
+        .any(|f| f.rfilename == "model.safetensors.index.json")
+    {
+        Some("model.safetensors.index.json")
+    } else if info
+        .siblings
+        .iter()
+        .any(|f| f.rfilename == "consolidated.safetensors.index.json")
+    {
+        Some("consolidated.safetensors.index.json")
+    } else {
+        None
+    };
+    let shards = if let Some(idx_name) = index_file {
         let resp = client
-            .get(format!(
-                "{HF}/{repo_id}/resolve/{}/model.safetensors.index.json",
-                info.sha
-            ))
+            .get(format!("{HF}/{repo_id}/resolve/{}/{idx_name}", info.sha))
             .send()
             .await
             .context("Falha ao obter índice safetensors")?
@@ -316,10 +329,13 @@ fn is_checkpoint_file(name: &str) -> bool {
         || matches!(
             name,
             "config.json"
+                | "params.json"
                 | "model.safetensors.index.json"
+                | "consolidated.safetensors.index.json"
                 | "tokenizer.json"
                 | "tokenizer_config.json"
                 | "tiktoken.model"
+                | "tekken.json"
                 | "special_tokens_map.json"
                 | "generation_config.json"
                 | "added_tokens.json"
@@ -361,7 +377,7 @@ fn build_inspection(
     let has_tokenizer = info.siblings.iter().any(|f| {
         matches!(
             f.rfilename.as_str(),
-            "tokenizer.json" | "tokenizer-compat/tokenizer.json" | "tiktoken.model"
+            "tokenizer.json" | "tokenizer-compat/tokenizer.json" | "tiktoken.model" | "tekken.json"
         )
     });
     // O índice escolhe os shards. Alguns repositórios incluem uma cópia consolidada.
@@ -430,7 +446,7 @@ fn build_inspection(
     } else if !has_weights {
         Some("Nenhum checkpoint safetensors encontrado.".to_string())
     } else if !has_tokenizer {
-        Some("tokenizer.json ou tiktoken.model não encontrado.".to_string())
+        Some("tokenizer.json, tiktoken.model ou tekken.json não encontrado.".to_string())
     } else if !allows_native_quant && !dtypes.iter().any(|d| d.eq_ignore_ascii_case("BF16")) {
         Some("Não foi possível confirmar pesos BF16 nos metadados do checkpoint.".to_string())
     } else {
@@ -557,5 +573,45 @@ mod tests {
         assert_eq!(result.files.len(), 2);
         assert_eq!(result.estimated_weight_bytes, Some(10));
         assert_eq!(result.estimated_disk_bytes, Some(60 + 1024 * 1024 * 1024));
+    }
+
+    #[test]
+    fn inspection_accepts_mistral5_native_params_tekken_and_mxfp4() {
+        let info = ModelInfo {
+            sha: "b".repeat(40),
+            siblings: [
+                "params.json",
+                "tekken.json",
+                "consolidated.safetensors.index.json",
+                "consolidated-00001-of-00001.safetensors",
+            ]
+            .iter()
+            .map(|s| Sibling {
+                rfilename: s.to_string(),
+                size: Some(100),
+                lfs: None,
+            })
+            .collect(),
+            safetensors: Some(SafeMetadata {
+                parameters: BTreeMap::from([("BF16".to_string(), 100), ("U8".to_string(), 1000)]),
+            }),
+        };
+        let params = serde_json::json!({
+            "hybrid_layer_pattern": "M-M*",
+            "gdp": {"n_qk_heads": 24},
+            "residual": {"wide_residual": {"num_residuals": 3}},
+            "moe": {"num_experts": 512},
+            "quantization": {"qformat_weight": "fp8_e4m3"}
+        });
+        let result = build_inspection(
+            "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+            info,
+            &params,
+            Some(&["consolidated-00001-of-00001.safetensors".to_string()]),
+        );
+        assert!(result.supported, "reason={:?}", result.reason);
+        assert_eq!(result.model_type.as_deref(), Some("mistral_large5"));
+        assert!(result.has_tokenizer);
+        assert!(result.quantized);
     }
 }

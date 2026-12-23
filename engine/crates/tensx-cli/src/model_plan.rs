@@ -38,8 +38,12 @@ fn tensor_header(path: &Path) -> Result<Value> {
 fn integration_steps(family: &str) -> &'static [&'static str] {
     match family {
         "mistral3" => &[
-            "Validar executor textual Ministral 3 BF16, RoPE YaRN e paridade com Transformers",
-            "Implementar visão Pixtral e protocolo de ferramentas antes de anunciá-los",
+            "Executor nativo em produção (BF16 sem perdas, RoPE YaRN, ferramentas nativas, Reasoning [THINK] e visão Pixtral em streaming)",
+            "Validado nos pacotes locais 3B Instruct, 3B Reasoning, 8B Instruct e 14B Reasoning com texto e visão",
+        ],
+        "mistral_large5" => &[
+            "Executor nativo em produção (Wide Residual, GDP linear attention, Sparse MQA + DSA Indexer, Shortcut Latent MoE MXFP4 sem re-quantização, Tekken v15 e visão Pixtral em streaming)",
+            "Validado com params.json real (NemoChonk-Nano-95B-A7B-Preview) e paridade sintética CPU vs CUDA",
         ],
         "kimi_k25" | "kimi_k2" => &[
             "Executor nativo em produção (MLA absorvida, MoE INT4 sem re-quantização, streaming fatiado de baixa VRAM, visão MoonVision3d e chat/ferramentas)",
@@ -63,6 +67,14 @@ fn component_counts(family: &str, names: &BTreeSet<String>) -> Value {
             ("mlp", ".mlp."),
             ("vision", "vision_tower."),
             ("projector", "multi_modal_projector."),
+        ],
+        "mistral_large5" => &[
+            ("attention", ".attention."),
+            ("gdp_conv", "_conv1d."),
+            ("indexer", ".indexer."),
+            ("experts", ".experts."),
+            ("wide_residual", "_connection."),
+            ("vision", "vision_encoder."),
         ],
         "kimi_k25" | "kimi_k2" => &[
             ("attention", ".self_attn."),
@@ -99,7 +111,7 @@ pub fn inspect(source: &Path, headers: bool) -> Result<Value> {
             bail!("--headers se aplica a checkpoints Safetensors");
         }
         let bundle = tensx_format::TensxBundle::open(source)?;
-        let config: Value = serde_json::from_slice(&bundle.read_resource("config.json")?)?;
+        let config: Value = serde_json::from_slice(&bundle.read_config_resource()?)?;
         let family = tensx_architectures::model_type(&config)?;
         let arch = tensx_architectures::find(family);
         let package_validation = match arch {
@@ -121,8 +133,16 @@ pub fn inspect(source: &Path, headers: bool) -> Result<Value> {
             "integration_steps": integration_steps(family),
         }));
     }
-    let config: Value = serde_json::from_slice(&std::fs::read(source.join("config.json"))?)
-        .context("config.json inválido")?;
+    let cfg_path = {
+        let standard = source.join("config.json");
+        if standard.is_file() {
+            standard
+        } else {
+            source.join("params.json")
+        }
+    };
+    let config: Value = serde_json::from_slice(&std::fs::read(&cfg_path)?)
+        .with_context(|| format!("{} inválido", cfg_path.display()))?;
     let family = tensx_architectures::model_type(&config)?;
     let arch = tensx_architectures::find(family);
     let config_validation = match arch {
@@ -137,9 +157,24 @@ pub fn inspect(source: &Path, headers: bool) -> Result<Value> {
     let text = config.get("text_config").unwrap_or(&config);
     let quant = config
         .get("quantization_config")
+        .or_else(|| config.get("quantization"))
         .or_else(|| text.get("quantization_config"));
-    let index_path = source.join("model.safetensors.index.json");
-    let single = source.join("model.safetensors");
+    let index_path = {
+        let standard = source.join("model.safetensors.index.json");
+        if standard.is_file() {
+            standard
+        } else {
+            source.join("consolidated.safetensors.index.json")
+        }
+    };
+    let single = {
+        let standard = source.join("model.safetensors");
+        if standard.is_file() {
+            standard
+        } else {
+            source.join("consolidated.safetensors")
+        }
+    };
     let mut names = BTreeSet::new();
     let mut shards = BTreeSet::new();
     if index_path.is_file() {
@@ -197,7 +232,8 @@ pub fn inspect(source: &Path, headers: bool) -> Result<Value> {
         "scale_count": scales,
         "components": component_counts(family, &names),
         "tokenizer_present": source.join("tokenizer.json").is_file()
-            || source.join("tiktoken.model").is_file(),
+            || source.join("tiktoken.model").is_file()
+            || source.join("tekken.json").is_file(),
         "validation": "Inventário de metadados; não valida a inferência nem os valores dos pesos",
         "integration_steps": integration_steps(family),
     }))

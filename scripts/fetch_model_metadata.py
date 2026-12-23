@@ -8,6 +8,10 @@ import urllib.request
 
 
 MODELS = {
+    "mistral5": (
+        "mistralai/NemoChonk-Nano-95B-A7B-Preview", "001e8a39c5a0559a4da5683056bcc5547f0a2a18",
+        ("README.md", "LICENSE.md"),
+    ),
     "kimi": (
         "moonshotai/Kimi-K2.6", "7eb5002f6aadc958aed6a9177b7ed26bb94011bb",
         ("configuration_deepseek.py", "configuration_kimi_k25.py",
@@ -28,7 +32,10 @@ def main():
                         help="Inclui arquivos de referência para leitura, sem executá-los")
     args = parser.parse_args()
     repo, revision, reference = MODELS[args.model]
-    files = ("config.json", "model.safetensors.index.json", "tokenizer_config.json")
+    if args.model == "mistral5":
+        files = ("params.json", "consolidated.safetensors.index.json", "tekken.json")
+    else:
+        files = ("config.json", "model.safetensors.index.json", "tokenizer_config.json")
     if args.reference_code:
         files += reference
     dest = args.output / args.model / revision

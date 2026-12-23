@@ -186,7 +186,7 @@ class Architectures(unittest.TestCase):
         self.cli("compile", source, bundle, "--require-supported")
         plan = json.loads(self.cli("model-plan", bundle).stdout)
         self.assertTrue(plan["package_validation"]["accepted"], plan)
-        self.assertTrue(plan["experimental"])
+        self.assertFalse(plan["experimental"])
 
     @staticmethod
     def write_typed_tensors(source, tensors):
@@ -409,6 +409,143 @@ class Architectures(unittest.TestCase):
         bundle = self.root / "deepseek_v41.tensx"
         self.cli("compile", source, bundle, "--require-supported")
         plan = json.loads(self.cli("model-plan", bundle).stdout)
+        self.assertTrue(plan["package_validation"]["accepted"], plan)
+        self.assertFalse(plan["experimental"])
+
+    def test_mistral_large5_package_layout_without_gpu(self):
+        source = self.root / "mistral5"
+        source.mkdir()
+        dim, hdim, heads, kv_heads, hd, vocab, ns = 32, 64, 4, 1, 16, 64, 3
+        gdp_h, gdp_qkd, gdp_vd, gdp_ck, gdp_hh = 2, 16, 8, 4, 3
+        dsa_h, dsa_d = 2, 8
+        n_exp, eh, ld = 2, 32, 32
+        pattern = "M-*" + "E"
+        params = {
+            "dim": dim,
+            "n_layers": len(pattern),
+            "head_dim": hd,
+            "hidden_dim": hdim,
+            "n_heads": heads,
+            "n_kv_heads": kv_heads,
+            "norm_eps": 1e-5,
+            "vocab_size": vocab,
+            "nope": "nope",
+            "dsa": {"topk": 4, "n_heads": dsa_h, "head_dim": dsa_d, "norm_eps": 1e-6, "sharing": "off,off,full,off"},
+            "moe": {
+                "num_experts": n_exp, "num_experts_per_tok": 1, "routed_scale": 3.16,
+                "expert_hidden_dim": eh, "num_shared_experts": 1, "expert_latent_dim": ld,
+                "expert_latent_rms_norm": True, "shortcut_moe_pos1": True,
+                "experts_fake_quant": "mxfp4", "renorm_strategy": "NORMALIZED_SIGMOID",
+                "use_load_balancing_bias": True, "router_bias_space": "score",
+            },
+            "hybrid_layer_pattern": pattern,
+            "layer_naming_convention": "megatron",
+            "ffn_type": "squared_relu",
+            "squared_relu_tanh_clamp_scale": 16.0,
+            "unemb_logits_in_fp32": True,
+            "gdp": {
+                "n_qk_heads": gdp_h, "n_v_heads": gdp_h, "qk_head_dim": gdp_qkd, "v_head_dim": gdp_vd,
+                "conv_kernel_size": gdp_ck, "output_gate": "mamba2",
+                "decay": {"activation": "softplus", "lower_bound": None}, "num_householder": gdp_hh,
+            },
+            "residual": {"wide_residual": {"num_residuals": ns, "wide_embedding": False, "retention": {"max_forget": 0.1}}},
+        }
+        (source / "params.json").write_text(json.dumps(params))
+        tekken = {
+            "config": {"pattern": r"\S+|\s+", "num_vocab_tokens": vocab, "default_vocab_size": vocab, "default_num_special_tokens": 16, "version": "v15"},
+            "vocab": [{"rank": r, "token_bytes": base64.b64encode(bytes([r % 256])).decode()} for r in range(vocab - 16)],
+            "special_tokens": [{"rank": 1, "token_str": "<s>", "is_control": True}, {"rank": 2, "token_str": "</s>", "is_control": True}],
+        }
+        (source / "tekken.json").write_text(json.dumps(tekken))
+
+        counter = [0]
+
+        def bf16(shape):
+            counter[0] += 1
+            seed = counter[0]
+            words = array("H", (0x3E80 + (j + seed * 7) % 128 for j in range(math.prod(shape))))
+            if sys.byteorder != "little":
+                words.byteswap()
+            return ("BF16", shape, words.tobytes())
+
+        def f32(shape):
+            counter[0] += 1
+            return ("F32", shape, struct.pack("<f", 0.01 * counter[0]) * math.prod(shape))
+
+        def u8(shape):
+            counter[0] += 1
+            return ("U8", shape, bytes([(counter[0] + j) & 0x7f for j in range(math.prod(shape))]))
+
+        qd, kd, vd, od = gdp_h * gdp_qkd, gdp_h * gdp_hh * gdp_qkd, gdp_h * gdp_hh * gdp_vd, gdp_h * gdp_vd
+        tensors = {
+            "tok_embeddings.weight": bf16([vocab, dim]),
+            "norm.weight": bf16([dim]),
+            "output.weight": bf16([vocab, dim]),
+            "wide_residual_readout.read_logit": bf16([ns]),
+            # Block 0: M (0) + Dense (1)
+            "layers.0.attention_norm.weight": bf16([dim]),
+            "layers.0.attention_connection.reader.read_logit": bf16([ns]),
+            "layers.0.attention_connection.writer.write_logit": bf16([ns]),
+            "layers.0.attention_connection.writer.discount.retention_logit": bf16([ns]),
+            "layers.0.attention.wq.weight": bf16([qd, dim]),
+            "layers.0.attention.wk.weight": bf16([kd, dim]),
+            "layers.0.attention.wv.weight": bf16([vd, dim]),
+            "layers.0.attention.wo.weight": bf16([dim, od]),
+            "layers.0.attention.wo_gate.weight": bf16([od, dim]),
+            "layers.0.attention.w_decay.weight": bf16([gdp_h, dim]),
+            "layers.0.attention.w_beta.weight": bf16([gdp_h * gdp_hh, dim]),
+            "layers.0.attention.q_conv1d.weight": bf16([qd, gdp_ck]),
+            "layers.0.attention.k_conv1d.weight": bf16([kd, gdp_ck]),
+            "layers.0.attention.v_conv1d.weight": bf16([vd, gdp_ck]),
+            "layers.0.attention.decay.A_log": bf16([gdp_h]),
+            "layers.0.attention.decay.dt_bias": bf16([gdp_h]),
+            "layers.0.attention.o_norm.weight": bf16([od]),
+            "layers.1.ffn_norm.weight": bf16([dim]),
+            "layers.1.ffn_connection.reader.read_logit": bf16([ns]),
+            "layers.1.ffn_connection.writer.write_logit": bf16([ns]),
+            "layers.1.ffn_connection.writer.discount.retention_logit": bf16([ns]),
+            "layers.1.ffn.ffn.w1.weight": bf16([hdim, dim]),
+            "layers.1.ffn.ffn.w2.weight": bf16([dim, hdim]),
+            # Block 1: * (2) + MoE (2)
+            "layers.2.attention_norm.weight": bf16([dim]),
+            "layers.2.attention_connection.reader.read_logit": bf16([ns]),
+            "layers.2.attention_connection.writer.write_logit": bf16([ns]),
+            "layers.2.attention_connection.writer.discount.retention_logit": bf16([ns]),
+            "layers.2.attention.wq.weight": bf16([heads * hd, dim]),
+            "layers.2.attention.wk.weight": bf16([kv_heads * hd, dim]),
+            "layers.2.attention.wv.weight": bf16([kv_heads * hd, dim]),
+            "layers.2.attention.wo.weight": bf16([dim, heads * hd]),
+            "layers.2.attention.indexer.q_input_norm.weight": bf16([dim]),
+            "layers.2.attention.indexer.q_input_norm.bias": bf16([dim]),
+            "layers.2.attention.indexer.k_norm.weight": bf16([dsa_d]),
+            "layers.2.attention.indexer.k_norm.bias": bf16([dsa_d]),
+            "layers.2.attention.indexer.wq_b.weight": bf16([dsa_h * dsa_d, dim]),
+            "layers.2.attention.indexer.wk.weight": bf16([dsa_d, dim]),
+            "layers.2.attention.indexer.weights_proj.weight": bf16([dsa_h, dim]),
+            "layers.2.ffn_norm.weight": bf16([dim]),
+            "layers.2.ffn_connection.reader.read_logit": bf16([ns]),
+            "layers.2.ffn_connection.writer.write_logit": bf16([ns]),
+            "layers.2.ffn_connection.writer.discount.retention_logit": bf16([ns]),
+            "layers.2.shortcut_moe_pre_norm.weight": bf16([dim]),
+            "layers.2.shortcut_moe_reader.read_logit": bf16([ns]),
+            "layers.2.gate.weight": bf16([n_exp, dim]),
+            "layers.2.router_biases": f32([n_exp]),
+            "layers.2.routed_expert_down_proj.weight": bf16([ld, dim]),
+            "layers.2.routed_expert_norm.weight": bf16([ld]),
+            "layers.2.routed_expert_up_proj.weight": bf16([dim, ld]),
+            "layers.2.shared_experts.w1.weight": bf16([eh, dim]),
+            "layers.2.shared_experts.w2.weight": bf16([dim, eh]),
+        }
+        for e in range(n_exp):
+            tensors[f"layers.2.experts.{e}.w1.weight"] = u8([eh, ld // 2])
+            tensors[f"layers.2.experts.{e}.w1.weight_scale"] = u8([eh, ld // 32])
+            tensors[f"layers.2.experts.{e}.w2.weight"] = u8([ld, eh // 2])
+            tensors[f"layers.2.experts.{e}.w2.weight_scale"] = u8([ld, eh // 32])
+        self.write_typed_tensors(source, tensors)
+        bundle = self.root / "mistral5.tensx"
+        self.cli("compile", source, bundle, "--require-supported")
+        plan = json.loads(self.cli("model-plan", bundle).stdout)
+        self.assertEqual(plan["model_type"], "mistral_large5")
         self.assertTrue(plan["package_validation"]["accepted"], plan)
         self.assertFalse(plan["experimental"])
 

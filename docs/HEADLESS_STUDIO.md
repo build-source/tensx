@@ -29,7 +29,7 @@ curl http://127.0.0.1:19473/api/chat -H 'Content-Type: application/json' \
   -d '{"model":"auto","messages":[{"role":"user","content":"Implemente uma árvore binária"}],"stream":false}'
 ```
 
-O alias `auto` é reservado para o roteador. Apenas modelos com executor suportado e pacote instalado são candidatos. Os executores Kimi e DeepSeek ainda em desenvolvimento não participam.
+O alias `auto` é reservado para o roteador. Apenas modelos com executor suportado e pacote instalado são candidatos, incluindo Qwen3, Qwen4 MoE, Ministral 3, Mistral 5 Nano, Kimi K2.6 e DeepSeek V4.1 Flash.
 
 ## Instalação Linux
 

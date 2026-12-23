@@ -35,6 +35,7 @@ const CUBLAS_GEMM_DEFAULT_TENSOR_OP: c_int = 99;
 
 pub mod deepseek;
 pub mod kimi;
+pub mod mistral5;
 
 const KERNEL_SRC: &str = concat!(
     include_str!("../cuda/tensx_kernels.cu"),
@@ -42,6 +43,8 @@ const KERNEL_SRC: &str = concat!(
     include_str!("../cuda/kimi_kernels.cu"),
     "\n",
     include_str!("../cuda/deepseek_kernels.cu"),
+    "\n",
+    include_str!("../cuda/mistral5_kernels.cu"),
 );
 
 fn check_cu(res: CuResult, op: &str) -> Result<()> {
@@ -415,6 +418,7 @@ pub struct CudaEngine {
     pub k_vit_add_bias: CuFunction,
     pub k_vit_gelu: CuFunction,
     pub k_vit_qkv_split_rope: CuFunction,
+    pub k_vit_qk_rope: CuFunction,
     pub k_vit_mha_bidir: CuFunction,
 }
 
@@ -534,6 +538,7 @@ impl CudaEngine {
                 k_vit_add_bias: get_fn("vit_add_bias_bf16")?,
                 k_vit_gelu: get_fn("vit_gelu_bf16")?,
                 k_vit_qkv_split_rope: get_fn("vit_qkv_split_rope_bf16")?,
+                k_vit_qk_rope: get_fn("vit_qk_rope_bf16")?,
                 k_vit_mha_bidir: get_fn("vit_mha_bidir_bf16")?,
                 api,
                 cublas,

@@ -30,6 +30,7 @@ mod hf_test_fixture;
 mod deepseek_tools;
 mod kimi_tools;
 mod mcp_client;
+mod mistral5_tools;
 mod mistral_tools;
 mod model_plan;
 mod remote_access;
@@ -534,11 +535,24 @@ async fn main() -> Result<()> {
             if require_supported {
                 if !source.is_dir() {
                     return Err(anyhow!(
-                        "--require-supported exige um diretório com config.json"
+                        "--require-supported exige um diretório com config.json ou params.json"
                     ));
                 }
-                let config: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(source.join("config.json"))?)?;
+                let cfg_path = {
+                    let std_cfg = source.join("config.json");
+                    if std_cfg.is_file() {
+                        std_cfg
+                    } else {
+                        source.join("params.json")
+                    }
+                };
+                if !cfg_path.is_file() {
+                    return Err(anyhow!(
+                        "--require-supported exige config.json ou params.json em {}",
+                        source.display()
+                    ));
+                }
+                let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&cfg_path)?)?;
                 tensx_model::validation::validate_config(&config)?;
             }
             let stats = if require_supported {
@@ -600,7 +614,7 @@ async fn main() -> Result<()> {
                 orig as f64 / (1024.0 * 1024.0),
                 red
             );
-            if let Ok(bytes) = b.read_resource("config.json") {
+            if let Ok(bytes) = b.read_config_resource() {
                 match serde_json::from_slice::<serde_json::Value>(&bytes)
                     .ok()
                     .and_then(|config| {
@@ -758,7 +772,9 @@ async fn main() -> Result<()> {
             }
             if matches!(
                 architecture.executor,
-                tensx_architectures::Executor::KimiK25 | tensx_architectures::Executor::DeepseekV41
+                tensx_architectures::Executor::Mistral5
+                    | tensx_architectures::Executor::KimiK25
+                    | tensx_architectures::Executor::DeepseekV41
             ) {
                 let model = tensx_model::AnyTensxModel::load(
                     &bundle,
@@ -775,6 +791,9 @@ async fn main() -> Result<()> {
                     let raw = std::fs::read(img_path)?;
                     let (embeds, gh, gw) = model.encode_image_bytes_with_grid(&raw)?;
                     let has_chat_markers = match architecture.executor {
+                        tensx_architectures::Executor::Mistral5 => {
+                            prompt.contains("[INST]") || prompt.contains("[/INST]")
+                        }
                         tensx_architectures::Executor::KimiK25 => {
                             prompt.contains("<|im_user|>") || prompt.contains("<|im_assistant|>")
                         }
@@ -783,7 +802,19 @@ async fn main() -> Result<()> {
                         }
                         _ => true,
                     };
-                    if has_chat_markers {
+                    if matches!(architecture.executor, tensx_architectures::Executor::Mistral5) {
+                        if !has_chat_markers {
+                            let pre = model.tokenizer().encode("<s>[INST]", false).map_err(|e| anyhow!("{}", e))?;
+                            prompt_ids.extend_from_slice(pre.get_ids());
+                            prompt_ids.extend(model.expand_image_placeholder_ids(embeds.len(), gh, gw));
+                            let suf = model.tokenizer().encode(format!("{prompt}[/INST]"), false).map_err(|e| anyhow!("{}", e))?;
+                            prompt_ids.extend_from_slice(suf.get_ids());
+                        } else {
+                            prompt_ids.extend(model.expand_image_placeholder_ids(embeds.len(), gh, gw));
+                            let enc = model.tokenizer().encode(prompt.as_str(), false).map_err(|e| anyhow!("{}", e))?;
+                            prompt_ids.extend_from_slice(enc.get_ids());
+                        }
+                    } else if has_chat_markers {
                         if let Some((start_id, pad_id, end_id)) = model.vision_token_layout() {
                             if let Some(sid) = start_id {
                                 prompt_ids.push(sid);
@@ -930,26 +961,79 @@ async fn main() -> Result<()> {
                 !no_graph,
                 spec_k
             );
-            let enc = model
-                .tokenizer
-                .encode(prompt.as_str(), false)
-                .map_err(|e| anyhow!("{}", e))?;
+            let mut prompt_ids: Vec<u32> = Vec::new();
+            let mut vis_embeds: Vec<Vec<u16>> = Vec::new();
+            if let (tensx_architectures::Executor::Mistral3Text, Some(img_path)) =
+                (architecture.executor, &image)
+            {
+                let raw = std::fs::read(img_path)?;
+                let (embeds, mh, mw) = model.encode_image_bytes_with_grid(&raw)?;
+                let img_tok_id = model
+                    .image_token_id()
+                    .unwrap_or(tensx_model::ministral_vision::IMAGE_TOKEN_ID);
+                let img_tokens =
+                    tensx_model::ministral_vision::expand_image_tokens(img_tok_id, mh, mw);
+                if prompt.contains("[INST]") {
+                    prompt_ids.extend_from_slice(&img_tokens);
+                    let enc = model
+                        .tokenizer
+                        .encode(prompt.as_str(), false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(enc.get_ids());
+                } else {
+                    let prefix_enc = model
+                        .tokenizer
+                        .encode("<s>[INST]", false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(prefix_enc.get_ids());
+                    prompt_ids.extend_from_slice(&img_tokens);
+                    let suffix = format!("{prompt}[/INST]");
+                    let suffix_enc = model
+                        .tokenizer
+                        .encode(suffix.as_str(), false)
+                        .map_err(|e| anyhow!("{}", e))?;
+                    prompt_ids.extend_from_slice(suffix_enc.get_ids());
+                }
+                vis_embeds = embeds;
+            } else {
+                let enc = model
+                    .tokenizer
+                    .encode(prompt.as_str(), false)
+                    .map_err(|e| anyhow!("{}", e))?;
+                prompt_ids.extend_from_slice(enc.get_ids());
+            }
+            let ve = if vis_embeds.is_empty() {
+                None
+            } else {
+                Some(vis_embeds.as_slice())
+            };
             let mut acc: Vec<u32> = Vec::new();
             let mut printed = 0usize;
-            let res = model.generate_with_sampling(enc.get_ids(), tokens, !no_stop_eos, spec_k, &sampling, |tid| {
-                acc.push(tid);
-                if let Ok(s) = model.tokenizer.decode(&acc, true) {
-                    let mut end = s.find('\u{FFFD}').unwrap_or(s.len());
-                    while end > 0 && !s.is_char_boundary(end) {
-                        end -= 1;
+            let res = model.generate_controlled_with_progress(
+                &prompt_ids,
+                ve,
+                tokens,
+                !no_stop_eos,
+                spec_k,
+                &sampling,
+                None,
+                None,
+                |tid| {
+                    acc.push(tid);
+                    if let Ok(s) = model.tokenizer.decode(&acc, true) {
+                        let mut end = s.find('\u{FFFD}').unwrap_or(s.len());
+                        while end > 0 && !s.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        if end > printed && s.is_char_boundary(printed) {
+                            print!("{}", &s[printed..end]);
+                            let _ = io::stdout().flush();
+                            printed = end;
+                        }
                     }
-                    if end > printed && s.is_char_boundary(printed) {
-                        print!("{}", &s[printed..end]);
-                        let _ = io::stdout().flush();
-                        printed = end;
-                    }
-                }
-            })?;
+                    true
+                },
+            )?;
             println!();
             let dec_toks = res.generated_ids.len().saturating_sub(1);
             let tps = if res.decode_seconds > 0.0 {
@@ -959,7 +1043,7 @@ async fn main() -> Result<()> {
             };
             eprintln!(
                 "[tensx-rust] prompt={} tok | gerados={} tok | TTFT={:.2} ms | decode={:.2} tok/s | spec={}/{}",
-                enc.get_ids().len(),
+                prompt_ids.len(),
                 res.generated_ids.len(),
                 res.prefill_seconds * 1000.0,
                 tps,
@@ -1001,7 +1085,9 @@ async fn main() -> Result<()> {
             let max_seq = length + tokens + 16;
             if matches!(
                 architecture.executor,
-                tensx_architectures::Executor::KimiK25 | tensx_architectures::Executor::DeepseekV41
+                tensx_architectures::Executor::Mistral5
+                    | tensx_architectures::Executor::KimiK25
+                    | tensx_architectures::Executor::DeepseekV41
             ) {
                 let model = tensx_model::AnyTensxModel::load(
                     &bundle,
