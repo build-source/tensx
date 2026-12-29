@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-architectures"
-version = "3.0.18"
+version = "3.0.19"
 dependencies = [
  "anyhow",
  "serde",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-cli"
-version = "3.0.18"
+version = "3.0.19"
 dependencies = [
  "anyhow",
  "axum",
@@ -2560,7 +2560,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-cuda"
-version = "3.0.18"
+version = "3.0.19"
 dependencies = [
  "anyhow",
  "hex",
@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-format"
-version = "3.0.18"
+version = "3.0.19"
 dependencies = [
  "anyhow",
  "hex",
@@ -2584,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-model"
-version = "3.0.18"
+version = "3.0.19"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
