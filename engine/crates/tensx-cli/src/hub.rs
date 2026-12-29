@@ -776,9 +776,165 @@ pub fn safe_delete_model_path(models_dir: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
+// O compilador mantém o checkpoint em hf-sources/<nome do pacote> em algumas
+// instalações. Só consideramos essa convenção quando os recursos do pacote
+// confirmam a identidade do checkpoint.
+fn source_fingerprints(package: &Path) -> Result<BTreeMap<String, String>> {
+    let mut hashes = BTreeMap::new();
+    if package.is_dir() {
+        let index = package.join("model.tensx.json");
+        if std::fs::metadata(&index)?.len() > 64 * 1024 * 1024 {
+            bail!("Índice TensX muito grande");
+        }
+        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(index)?)?;
+        if let Some(resources) = value["resources"].as_object() {
+            for key in ["config.json", "params.json"] {
+                if let Some(hash) = resources.get(key).and_then(|v| v.as_str()) {
+                    hashes.insert(key.to_string(), hash.to_string());
+                }
+            }
+        }
+    } else {
+        let bundle = tensx_format::TensxBundle::open(package)?;
+        if let Some(shard) = bundle.shards.first() {
+            for resource in &shard.manifest.resources {
+                if ["config.json", "params.json"].contains(&resource.name.as_str()) {
+                    hashes.insert(resource.name.clone(), resource.sha256.clone());
+                }
+            }
+        }
+    }
+    Ok(hashes)
+}
+
+/// Exclui o pacote e, quando identificável e sem outro consumidor instalado,
+/// o checkpoint original dedicado. Nunca percorre o cache compartilhado do HF.
+pub fn delete_model_with_source(
+    models_dir: &Path,
+    target: &Path,
+    other_models: &[PathBuf],
+) -> Result<(bool, Option<String>)> {
+    use sha2::{Digest, Sha256};
+
+    let package = std::fs::canonicalize(target)?;
+    let candidate = package.parent().and_then(|parent| {
+        let stem = package.file_stem()?.to_str()?;
+        Some((parent.join("hf-sources"), stem.to_string()))
+    });
+    let mut source = None;
+    let mut warning = None;
+    if let Some((root, stem)) = candidate {
+        let dir = root.join(&stem);
+        if std::fs::symlink_metadata(&dir).is_ok() {
+            let verified = (|| -> Result<bool> {
+                if std::fs::canonicalize(&root)? != root
+                    || std::fs::canonicalize(&dir)? != dir
+                    || !std::fs::symlink_metadata(&dir)?.is_dir()
+                {
+                    return Ok(false);
+                }
+                let has_weights = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| {
+                    e.path().extension().and_then(|x| x.to_str()) == Some("safetensors")
+                        && e.file_type().map(|t| t.is_file()).unwrap_or(false)
+                });
+                if !has_weights {
+                    return Ok(false);
+                }
+                let hashes = source_fingerprints(&package)?;
+                if hashes.is_empty() {
+                    return Ok(false);
+                }
+                for (name, expected) in &hashes {
+                    let file = dir.join(name);
+                    if !std::fs::symlink_metadata(&file)?.is_file()
+                        || std::fs::metadata(&file)?.len() > 64 * 1024 * 1024
+                        || hex::encode(Sha256::digest(std::fs::read(file)?)) != *expected
+                    {
+                        return Ok(false);
+                    }
+                }
+                for other in other_models {
+                    let other = std::fs::canonicalize(other)?;
+                    if other == package {
+                        return Ok(false);
+                    }
+                    let other_hashes = source_fingerprints(&other)?;
+                    if hashes
+                        .iter()
+                        .any(|(key, hash)| other_hashes.get(key) == Some(hash))
+                    {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            })()
+            .unwrap_or(false);
+            if verified {
+                source = Some(dir);
+            } else {
+                warning = Some(
+                    "Original preservado porque não foi possível confirmar uso exclusivo.".into(),
+                );
+            }
+        }
+    }
+    safe_delete_model_path(models_dir, target)?;
+    if let Some(dir) = source {
+        // Revalida o diretório antes de removê-lo.
+        if std::fs::canonicalize(&dir).ok().as_ref() != Some(&dir) {
+            return Ok((
+                false,
+                Some("O caminho do original mudou; ele foi preservado.".into()),
+            ));
+        }
+        return match std::fs::remove_dir_all(&dir) {
+            Ok(()) => Ok((true, None)),
+            Err(e) => Ok((false, Some(format!("Falha ao remover o original: {e}")))),
+        };
+    }
+    Ok((false, warning))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deletion_removes_only_verified_exclusive_source() {
+        use sha2::{Digest, Sha256};
+        let root =
+            std::env::temp_dir().join(format!("tensx_source_delete_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let package = root.join("demo.tensx");
+        let other = root.join("other.tensx");
+        let source = root.join("hf-sources/demo");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(&source).unwrap();
+        let config = b"{\"model_type\":\"demo\"}";
+        let hash = hex::encode(Sha256::digest(config));
+        let index = serde_json::json!({"resources": {"config.json": hash}}).to_string();
+        for dir in [&package, &other] {
+            std::fs::write(dir.join("model.tensx.json"), &index).unwrap();
+        }
+        std::fs::write(source.join("config.json"), config).unwrap();
+        std::fs::write(source.join("model.safetensors"), b"weights").unwrap();
+        let (deleted, warning) =
+            delete_model_with_source(&root, &package, &[other.clone()]).unwrap();
+        assert!(!deleted && warning.is_some() && source.exists() && other.exists());
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("model.tensx.json"), &index).unwrap();
+        std::fs::write(source.join("config.json"), b"different").unwrap();
+        let (deleted, warning) = delete_model_with_source(&root, &package, &[]).unwrap();
+        assert!(!deleted && warning.is_some() && source.exists());
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("model.tensx.json"), &index).unwrap();
+        std::fs::write(source.join("config.json"), config).unwrap();
+        let (deleted, warning) = delete_model_with_source(&root, &package, &[]).unwrap();
+        assert!(deleted && warning.is_none() && !source.exists() && !package.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 
     #[test]
     fn ministral_catalog_links_to_bf16_sources() {

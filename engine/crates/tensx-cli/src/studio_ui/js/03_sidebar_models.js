@@ -802,7 +802,7 @@
     function openDeleteModelModal(m) {
       pendingDeleteModel = m;
       const sz = fmtSizeLong(m.installed_size_bytes || m.approx_size_bytes);
-      deleteModelSummary.innerHTML = `Tem certeza que deseja excluir <span class="font-mono font-semibold text-on-surface">${escHtml(m.id)}</span> (${escHtml(sz)})?`;
+      deleteModelSummary.innerHTML = `Tem certeza que deseja excluir <span class="font-mono font-semibold text-on-surface">${escHtml(m.id)}</span> (${escHtml(sz)})? O original dedicado será removido se o TensX confirmar que ele pertence somente a este modelo.`;
       if (m.active) deleteModelActiveWarn.classList.remove('hidden');
       else deleteModelActiveWarn.classList.add('hidden');
       deleteModelError.classList.add('hidden');
@@ -826,7 +826,9 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         closeDeleteModelModal();
-        showToast(`Modelo ${target.id} excluído do disco.`);
+        showToast(data.warning || (data.source_deleted
+          ? `Modelo ${target.id} e original excluídos do disco.`
+          : `Modelo ${target.id} excluído do disco.`));
         await loadModels();
         await fetchCatalogAndRender();
         pollTelemetry();

@@ -16,7 +16,7 @@ use crate::harness::ContextOptions;
 use crate::mcp_client::{default_mcp_config_path, McpPool};
 use crate::context_cache::{default_context_cache_path, estimate_tokens, hash_text, ContextCacheDb};
 use crate::hub::{
-    download_hf_model, fetch_remote_catalog, safe_delete_model_path, sanitize_model_name,
+    delete_model_with_source, download_hf_model, fetch_remote_catalog, sanitize_model_name,
     DownloadManager,
 };
 use crate::remote_access::RemoteAccessManager;
@@ -2793,9 +2793,13 @@ async fn studio_delete_model(
             .into_response();
     }
 
-    let target_path = {
+    let (target_path, other_models) = {
         let cat = state.catalog.read().unwrap_or_else(|e| e.into_inner());
-        cat.get(&clean_name).map(|d| d.path.clone())
+        (
+            cat.get(&clean_name).map(|d| d.path.clone()),
+            cat.iter().filter(|(name, _)| *name != &clean_name)
+                .map(|(_, d)| d.path.clone()).collect::<Vec<_>>(),
+        )
     };
     let Some(path) = target_path else {
         return (
@@ -2824,23 +2828,26 @@ async fn studio_delete_model(
     let delete_models_dir = state.cfg.models_dir.clone();
     let delete_path = path.clone();
     let delete_res = tokio::task::spawn_blocking(move || {
-        safe_delete_model_path(&delete_models_dir, &delete_path)
+        delete_model_with_source(&delete_models_dir, &delete_path, &other_models)
     })
     .await
     .map_err(|e| anyhow::anyhow!("Falha interna na tarefa de exclusão: {}", e))
     .and_then(|r| r);
-    if let Err(e) = delete_res {
-        return (
+    let (source_deleted, warning) = match delete_res {
+        Ok(result) => result,
+        Err(e) => return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("Falha ao excluir modelo: {}", e) })),
         )
-            .into_response();
-    }
+            .into_response(),
+    };
 
     eprintln!("[tensx-hub] Modelo '{}' removido de {}", clean_name, path.display());
     let remaining = state.rescan_catalog();
     Json(json!({
         "deleted": true,
+        "source_deleted": source_deleted,
+        "warning": warning,
         "id": clean_name,
         "remaining_models": remaining.into_iter().map(|m| m.name).collect::<Vec<_>>()
     }))
