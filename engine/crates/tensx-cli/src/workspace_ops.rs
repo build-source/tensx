@@ -1137,19 +1137,20 @@ fn capture_worktree_diff(wt_path: &Path) -> Option<String> {
     Some(clipped)
 }
 
-fn cleanup_temp_worktree(repo_cwd: &str, wt_path: &Path) {
-    let wt_str = wt_path.to_string_lossy().to_string();
-    let _ = Command::new("git")
-        .args(["worktree", "remove", "--force", &wt_str])
-        .current_dir(repo_cwd)
-        .output();
-    if wt_path.exists() {
-        let _ = std::fs::remove_dir_all(wt_path);
+// Uma árvore com alterações deve permanecer disponível para revisão e integração.
+fn cleanup_clean_worktree(repo_cwd: &str, wt_path: &Path) {
+    let clean = Command::new("git")
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .current_dir(wt_path)
+        .output()
+        .is_ok_and(|o| o.status.success() && o.stdout.is_empty());
+    if clean {
+        let _ = Command::new("git")
+            .args(["worktree", "remove"])
+            .arg(wt_path)
+            .current_dir(repo_cwd)
+            .output();
     }
-    let _ = Command::new("git")
-        .args(["worktree", "prune"])
-        .current_dir(repo_cwd)
-        .output();
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1316,7 +1317,7 @@ async fn execute_swarm_role(
     let wt_diff = if let Some((repo_cwd, wt_path)) = created_worktree {
         tokio::task::spawn_blocking(move || {
             let diff = capture_worktree_diff(&wt_path);
-            cleanup_temp_worktree(&repo_cwd, &wt_path);
+            cleanup_clean_worktree(&repo_cwd, &wt_path);
             diff
         })
         .await

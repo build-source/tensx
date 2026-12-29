@@ -47,6 +47,7 @@ pub struct AgentCliOptions {
     pub enable_browser: bool,
     pub mcp_config: Option<PathBuf>,
     pub prompt: Option<String>,
+    pub resume: Option<PathBuf>,
     pub max_steps: usize,
     pub require_tool: Option<String>,
     pub tools: Vec<String>,
@@ -66,6 +67,7 @@ impl Default for AgentCliOptions {
             enable_browser: false,
             mcp_config: None,
             prompt: None,
+            resume: None,
             max_steps: 25,
             require_tool: None,
             tools: Vec::new(),
@@ -134,6 +136,7 @@ struct AgentSession {
     temperature: f32,
     max_tokens: usize,
     session_id: String,
+    journal_path: PathBuf,
     session_allow_all: bool,
     allowed_tools: HashSet<String>,
     messages: Vec<Value>,
@@ -167,7 +170,7 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
         .context("Falha ao inicializar cliente HTTP do agente TensX")?;
 
     let health = fetch_server_health(&client, &base_url).await?;
-    let model = resolve_target_model(opts.model.as_deref(), &health);
+    let mut model = resolve_target_model(opts.model.as_deref(), &health);
 
     let cwd = opts.cwd.canonicalize().unwrap_or_else(|_| opts.cwd.clone());
     let mcp_path = opts.mcp_config.clone().unwrap_or_else(default_mcp_config_path);
@@ -175,8 +178,17 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
     if let Some(required) = opts.require_tool.as_deref() {
         let available = builtin_tool_schemas(opts.enable_browser).into_iter()
             .chain(mcp.tool_schemas())
-            .any(|t| t.get("function").and_then(|f| f.get("name")).and_then(Value::as_str) == Some(required));
-        if matches!(required, "write_file" | "edit_file") || !available {
+            .any(|t| {
+                t.get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(Value::as_str)
+                    == Some(required)
+            });
+        if matches!(
+            required,
+            "write_file" | "edit_file" | "apply_patch" | "execute_program"
+        ) || !available
+        {
             bail!("Ferramenta obrigatória inválida: {required}");
         }
     }
@@ -200,6 +212,24 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
     let max_steps = opts.max_steps.max(1);
     let max_tokens = opts.max_tokens.max(128);
 
+    let journal_path = opts.resume.clone().unwrap_or_else(|| {
+        let db_path = default_db_path();
+        db_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join("agent-sessions")
+            .join(format!("{session_id}.json"))
+    });
+    let recovered = if opts.resume.is_some() {
+        Some(crate::session_journal::load(&journal_path, &cwd)?)
+    } else {
+        None
+    };
+    if opts.model.is_none() {
+        if let Some(journal) = recovered.as_ref() {
+            model = journal.model.clone();
+        }
+    }
     let mut session = AgentSession {
         client,
         base_url,
@@ -216,6 +246,7 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
         temperature: opts.temperature,
         max_tokens,
         session_id,
+        journal_path,
         session_allow_all: false,
         allowed_tools: HashSet::new(),
         messages: Vec::new(),
@@ -225,6 +256,11 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
     };
 
     session.reset_conversation();
+    if let Some(journal) = recovered {
+        session.messages = journal.messages;
+        session.refresh_system_prompt();
+    }
+    eprintln!("Sessão local: {}", session.journal_path.display());
 
     let result = match opts.prompt {
         Some(prompt) => {
@@ -236,6 +272,11 @@ pub async fn run_agent_cli(opts: AgentCliOptions) -> Result<()> {
                 "role": "user",
                 "content": trimmed
             }));
+            session.run_agent_turn().await
+        }
+        None if opts.resume.is_some() => {
+            session.messages.push(json!({"role":"user","content":
+                "Retome a tarefa anterior. Verifique o estado atual antes de repetir ações com resultado desconhecido."}));
             session.run_agent_turn().await
         }
         None => {
@@ -797,7 +838,12 @@ impl AgentSession {
         Ok(())
     }
 
+    fn save_journal(&self) -> Result<()> {
+        crate::session_journal::save(&self.journal_path, &self.cwd, &self.model, &self.messages)
+    }
+
     async fn run_agent_turn(&mut self) -> Result<()> {
+        self.save_journal()?;
         let result = self.run_agent_turn_inner().await;
         let cwd = self.cwd.display().to_string();
         let payload = json!({
@@ -807,7 +853,9 @@ impl AgentSession {
         }).to_string();
         let _ = tokio::task::spawn_blocking(move || {
             crate::studio_features::run_hooks_for_event("on_stop", "", &cwd, &payload)
-        }).await;
+        })
+        .await;
+        self.save_journal()?;
         result
     }
 
@@ -848,6 +896,8 @@ impl AgentSession {
                 assistant_msg["tool_calls"] = Value::Array(tcs_json);
             }
             self.messages.push(assistant_msg);
+            // Registra a intenção antes de executar qualquer ferramenta.
+            self.save_journal()?;
 
             if evidence.is_correcting() && !turn.tool_calls.is_empty() {
                 println!("\n{}", evidence.report());
@@ -867,7 +917,13 @@ impl AgentSession {
 
             let mut written_paths = Vec::new();
             for tc in turn.tool_calls {
-                if self.require_tool.is_some() && !required_tool_used && matches!(tc.name.as_str(), "write_file" | "edit_file") {
+                if self.require_tool.is_some()
+                    && !required_tool_used
+                    && matches!(
+                        tc.name.as_str(),
+                        "write_file" | "edit_file" | "apply_patch" | "execute_program"
+                    )
+                {
                     self.messages.push(json!({
                         "role": "tool", "tool_call_id": tc.id, "name": tc.name,
                         "content": format!("Execute a ferramenta {} com sucesso antes de gravar.", self.require_tool.as_deref().unwrap_or_default())
@@ -875,8 +931,13 @@ impl AgentSession {
                     continue;
                 }
                 let success = self.process_tool_call(&tc);
-                let output = self.messages.last().and_then(|m| m.get("content"))
-                    .and_then(Value::as_str).unwrap_or("");
+                self.save_journal()?;
+                let output = self
+                    .messages
+                    .last()
+                    .and_then(|m| m.get("content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 evidence.record(&tc.name, success, output);
                 if success && self.require_tool.as_deref() == Some(tc.name.as_str()) {
                     required_tool_used = true;
@@ -1062,6 +1123,14 @@ impl AgentSession {
     }
 
     fn process_tool_call(&mut self, tc: &ReassembledToolCall) -> bool {
+        self.process_tool_call_with_deadline(tc, None)
+    }
+
+    fn process_tool_call_with_deadline(
+        &mut self,
+        tc: &ReassembledToolCall,
+        deadline: Option<std::time::Instant>,
+    ) -> bool {
         if !self.enable_browser && tc.name.starts_with("browser_") {
             let message = "Navegador desativado nesta sessão.";
             self.audit_log(&tc.name, ApprovalDecision::Denied, &tc.arguments, false, message);
@@ -1158,19 +1227,24 @@ impl AgentSession {
             return false;
         }
 
+        if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+            let message = "Tempo do programa excedido. A chamada não foi executada.";
+            self.audit_log(&tc.name, ApprovalDecision::Denied, &preview, false, message);
+            self.messages
+                .push(json!({"role":"tool","tool_call_id":tc.id,"name":tc.name,"content":message}));
+            return false;
+        }
         let summary_line = truncate_single_line(&preview, 100);
         println!(
             "{}▶ [{}]{} {}{}{}",
             ANSI_CYAN, tc.name, ANSI_RESET, ANSI_DIM, summary_line, ANSI_RESET
         );
 
-        let result = execute_tool(
-            &tc.name,
-            &args,
-            &self.cwd,
-            &mut self.browser,
-            &mut self.mcp,
-        );
+        let result = if tc.name == "execute_program" {
+            self.execute_program(&args)
+        } else {
+            execute_tool(&tc.name, &args, &self.cwd, &mut self.browser, &mut self.mcp)
+        };
 
         let post_payload = json!({
             "tool": tc.name, "ok": result.ok,
@@ -1209,6 +1283,164 @@ impl AgentSession {
             "content": content_value,
         }));
         ok
+    }
+
+    fn execute_program(&mut self, args: &Value) -> crate::agent_tools::ToolExecResult {
+        use crate::agent_tools::ToolExecResult;
+        use crate::programmatic_runtime::{self, ProgramEvent};
+        let result = |ok, output| ToolExecResult {
+            ok,
+            output,
+            image_base64: None,
+            diff_preview: None,
+        };
+        let Some(code) = args.get("code").and_then(Value::as_str) else {
+            return result(false, "Informe code como string.".into());
+        };
+        let deadline = std::time::Instant::now() + programmatic_runtime::PROGRAM_TIMEOUT;
+        let mut events = match programmatic_runtime::start(code.to_owned()) {
+            Ok(events) => events,
+            Err(err) => return result(false, err.to_string()),
+        };
+        let schemas = self.collect_tool_schemas();
+        loop {
+            match events.try_recv() {
+                Ok(ProgramEvent::Call(call)) => self.process_program_call(call, &schemas, deadline),
+                Ok(ProgramEvent::Batch(calls)) => {
+                    self.process_program_batch(calls, &schemas, deadline);
+                }
+                Ok(ProgramEvent::Finished(Ok(value))) => return result(true, value.to_string()),
+                Ok(ProgramEvent::Finished(Err(err))) => return result(false, err.to_string()),
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                    std::thread::sleep(std::time::Duration::from_millis(10))
+                }
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    return result(false, "Runtime encerrado.".into())
+                }
+            }
+        }
+    }
+
+    fn process_program_batch(
+        &mut self,
+        calls: Vec<crate::programmatic_runtime::ProgramCall>,
+        schemas: &[Value],
+        deadline: std::time::Instant,
+    ) {
+        use crate::programmatic_runtime::batch_eligible;
+        let parallel = calls.iter().all(|c| {
+            batch_eligible(&c.name)
+                && schemas.iter().any(|s| {
+                    s.pointer("/function/name").and_then(Value::as_str) == Some(c.name.as_str())
+                })
+                && classify_tool_risk(&c.name, &c.args, &self.cwd) == ToolRisk::ReadOnly
+        });
+        if !parallel {
+            for call in calls {
+                self.process_program_call(call, schemas, deadline);
+            }
+            return;
+        }
+        let cwd = self.cwd.clone();
+        let results = std::thread::scope(|scope| {
+            let workers: Vec<_> = calls
+                .into_iter()
+                .map(|call| {
+                    let cwd = &cwd;
+                    scope.spawn(move || {
+                        let hook = crate::studio_features::run_hooks_for_event(
+                            "pre_tool",
+                            &call.name,
+                            &cwd.display().to_string(),
+                            &call.args.to_string(),
+                        );
+                        let result = if hook.blocked || std::time::Instant::now() >= deadline {
+                            crate::agent_tools::ToolExecResult {
+                                ok: false,
+                                output: "Ação bloqueada ou tempo excedido.".into(),
+                                image_base64: None,
+                                diff_preview: None,
+                            }
+                        } else {
+                            let result = crate::agent_tools::execute_builtin_tool_with_context(
+                                &call.name,
+                                &call.args,
+                                cwd,
+                                &crate::agent_tools::AgentToolContext::new(),
+                            )
+                            .unwrap_or_else(|| {
+                                crate::agent_tools::ToolExecResult {
+                                    ok: false,
+                                    output: "Ferramenta desconhecida.".into(),
+                                    image_base64: None,
+                                    diff_preview: None,
+                                }
+                            });
+                            let _ = crate::studio_features::run_hooks_for_event(
+                                "post_tool",
+                                &call.name,
+                                &cwd.display().to_string(),
+                                &json!({"tool":call.name,"ok":result.ok,"output":result.output})
+                                    .to_string(),
+                            );
+                            result
+                        };
+                        (call, result)
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .filter_map(|worker| worker.join().ok())
+                .collect::<Vec<_>>()
+        });
+        for (call, result) in results {
+            let preview = preview_action(&call.name, &call.args, &self.cwd);
+            self.audit_log(
+                &call.name,
+                ApprovalDecision::Auto,
+                &preview,
+                result.ok,
+                &result.output,
+            );
+            let _ = call
+                .reply
+                .send(json!({"ok":result.ok,"output":result.output}));
+        }
+    }
+
+    fn process_program_call(
+        &mut self,
+        call: crate::programmatic_runtime::ProgramCall,
+        schemas: &[Value],
+        deadline: std::time::Instant,
+    ) {
+        let available = schemas.iter().any(|s| {
+            s.pointer("/function/name").and_then(Value::as_str) == Some(call.name.as_str())
+        });
+        if !available {
+            let _ = call
+                .reply
+                .send(json!({"ok":false,"output":"Ferramenta indisponível."}));
+            return;
+        }
+        let tc = ReassembledToolCall {
+            id: "program_child".into(),
+            call_type: "function".into(),
+            name: call.name,
+            arguments: call.args.to_string(),
+        };
+        let history_len = self.messages.len();
+        let ok = self.process_tool_call_with_deadline(&tc, Some(deadline));
+        let output = self
+            .messages
+            .last()
+            .and_then(|m| m.get("content"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        self.messages.truncate(history_len);
+        let _ = call.reply.send(json!({"ok":ok,"output":output}));
     }
 
     fn prompt_user_approval(

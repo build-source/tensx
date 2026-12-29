@@ -100,6 +100,59 @@ class AgentIntegration(unittest.TestCase):
         return subprocess.run(command,
                               input=stdin, capture_output=True, text=True, env=env, timeout=45)
 
+    def test_resume_keeps_tool_results_without_replaying(self):
+        p = self.run_agent([{"tool": ("write_file", {"path": "saida.txt", "content": "42"})}], steps=1)
+        self.assertNotEqual(p.returncode, 0)
+        journals = list((self.root / "data" / "tensx" / "agent-sessions").glob("*.json"))
+        self.assertEqual(len(journals), 1)
+        self.server.requests.clear()
+        self.server.turns = [{"content": "Concluído."}]
+        env = {**os.environ, "XDG_CONFIG_HOME": str(self.config), "XDG_DATA_HOME": str(self.root / "data")}
+        p = subprocess.run([BINARY, "agent", "--url", f"http://127.0.0.1:{self.server.server_port}",
+                            "--cwd", str(self.work), "--mcp-config", str(self.mcp),
+                            "--resume", str(journals[0])],
+                           capture_output=True, text=True, env=env, timeout=45)
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertEqual((self.work / "saida.txt").read_text(), "42")
+        self.assertEqual(len(self.server.requests), 1)
+        self.assertTrue(any(m["role"] == "tool" for m in self.server.requests[0]["messages"]))
+
+    def test_programmatic_batch_reads_in_order(self):
+        (self.work / "a.txt").write_text("alpha")
+        (self.work / "b.txt").write_text("beta")
+        code = ("const r = batch([{name:'read_file',args:{path:'b.txt'}},"
+                "{name:'read_file',args:{path:'a.txt'}}]); "
+                "return r.map(x => x.output);")
+        p = self.run_agent([{"tool": ("execute_program", {"code": code})},
+                            {"content": "Concluído."}], approval="ask")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        output = self.server.requests[1]["messages"][-1]["content"]
+        self.assertLess(output.index("beta"), output.index("alpha"))
+
+    def test_programmatic_tools_use_normal_permissions(self):
+        (self.work / "entrada.txt").write_text("42")
+        code = ("const r = tool('read_file',{path:'entrada.txt'}); "
+                "const w = tool('write_file',{path:'saida.txt',content:'alterado'}); "
+                "return {read:r.ok,write:w.ok};")
+        p = self.run_agent([{"tool": ("execute_program", {"code": code})},
+                            {"content": "Concluído."}], approval="ask", stdin="n\n")
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertFalse((self.work / "saida.txt").exists())
+        self.assertEqual(len(self.server.requests), 2)
+        output = self.server.requests[1]["messages"][-1]["content"]
+        self.assertIn('"read":true', output)
+        self.assertIn('"write":false', output)
+
+    def test_programmatic_write_and_patch(self):
+        (self.work / "entrada.txt").write_text("old\n")
+        patch = ("diff --git a/entrada.txt b/entrada.txt\n--- a/entrada.txt\n"
+                 "+++ b/entrada.txt\n@@ -1 +1 @@\n-old\n+new\n")
+        code = "return tool('apply_patch'," + json.dumps({"patch": patch}) + ").ok;"
+        p = self.run_agent([{"tool": ("execute_program", {"code": code})},
+                            {"content": "Concluído."}])
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertEqual((self.work / "entrada.txt").read_text(), "new\n")
+
     def test_read_write_and_lifecycle_hooks(self):
         (self.work / "entrada.txt").write_text("42")
         (self.work / "saida.txt").write_text("antes")

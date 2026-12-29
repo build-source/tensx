@@ -2105,6 +2105,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rquickjs"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c5227859c4dfc83f428e58f9569bf439e628c8d139020e7faff437e6f5abaa0"
+dependencies = [
+ "rquickjs-core",
+]
+
+[[package]]
+name = "rquickjs-core"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e82e0ca83028ad5b533b53b96c395bbaab905a5774de4aaf1004eeacafa3d85d"
+dependencies = [
+ "rquickjs-sys",
+]
+
+[[package]]
+name = "rquickjs-sys"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7fed0097b0b4fbb2a87f6dd3b995a7c64ca56de30007eb7e867dfdfc78324ba5"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "rusqlite"
 version = "0.32.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2485,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-architectures"
-version = "3.0.17"
+version = "3.0.18"
 dependencies = [
  "anyhow",
  "serde",
@@ -2494,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-cli"
-version = "3.0.17"
+version = "3.0.18"
 dependencies = [
  "anyhow",
  "axum",
@@ -2513,6 +2540,7 @@ dependencies = [
  "portable-pty",
  "rayon",
  "reqwest",
+ "rquickjs",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2526,12 +2554,13 @@ dependencies = [
  "tokio-stream",
  "tokio-tungstenite",
  "tungstenite",
+ "url",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "tensx-cuda"
-version = "3.0.17"
+version = "3.0.18"
 dependencies = [
  "anyhow",
  "hex",
@@ -2542,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-format"
-version = "3.0.17"
+version = "3.0.18"
 dependencies = [
  "anyhow",
  "hex",
@@ -2555,7 +2584,7 @@ dependencies = [
 
 [[package]]
 name = "tensx-model"
-version = "3.0.17"
+version = "3.0.18"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

@@ -1025,15 +1025,16 @@
           card.className = 'diff-hunk-box flex flex-col gap-2 p-2.5';
           let pendingRev = false;
           const hunksHtml = (f.hunks || []).map(h => {
-            const linesHtml = (h.lines || []).map(l => {
+            const linesHtml = (h.lines || []).map((l, lineIndex) => {
               const cls = l.startsWith('+') ? 'diff-line-add' : (l.startsWith('-') ? 'diff-line-del' : 'diff-line-ctx');
-              return `<div class="${cls}">${escHtml(l)}</div>`;
+              return `<div class="${cls} review-code-line" data-line="${lineIndex}" title="Clique para comentar esta linha">${escHtml(l)}</div>`;
             }).join('');
             return `
               <div class="rounded-lg border border-outline-variant/45 overflow-hidden bg-surface-container-lowest">
                 <div class="diff-line-hdr flex items-center justify-between gap-2">
                   <span class="truncate">${escHtml(h.header)}</span>
                   <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" class="review-comment-btn px-1.5 py-0.5 rounded bg-surface-container text-[10px]" data-hunk="${h.hunk_index}">Comentar</button>
                     ${f.staged
                       ? `<button type="button" class="hunk-act-btn px-1.5 py-0.5 rounded bg-surface-container hover:text-amber-300 text-[10px]" data-hunk="${h.hunk_index}" data-act="unstage">Unstage</button>`
                       : `<button type="button" class="hunk-act-btn px-1.5 py-0.5 rounded bg-tertiary/20 text-tertiary text-[10px] font-semibold" data-hunk="${h.hunk_index}" data-act="stage">Stage</button>`}
@@ -1056,6 +1057,25 @@
             </div>
             ${hunksHtml || '<div class="text-[11px] font-mono text-outline">(arquivo novo não rastreado ou binário)</div>'}
           `;
+          const sendReviewComment = (hunkIndex, lineIndex = null) => {
+            const hunk = (f.hunks || []).find(h => Number(h.hunk_index) === hunkIndex);
+            if (!hunk) return;
+            const comment = window.prompt('Comentário para o agente');
+            if (!comment || !comment.trim()) return;
+            const line = lineIndex === null ? '' : `\nLinha do diff ${lineIndex + 1}: ${(hunk.lines || [])[lineIndex] || ''}`;
+            const text = `Revise ${f.path}, ${hunk.header}.${line}\nComentário: ${comment.trim()}`;
+            window.runAgentWithOptions(text);
+          };
+          card.querySelectorAll('.review-comment-btn').forEach(btn =>
+            btn.addEventListener('click', () => sendReviewComment(Number(btn.dataset.hunk))));
+          card.querySelectorAll('.review-code-line').forEach(line => {
+            line.style.cursor = 'pointer';
+            line.addEventListener('click', () => {
+              const hunkBox = line.closest('.rounded-lg');
+              const button = hunkBox?.querySelector('.review-comment-btn');
+              if (button) sendReviewComment(Number(button.dataset.hunk), Number(line.dataset.line));
+            });
+          });
           card.querySelectorAll('.hunk-act-btn').forEach(btn => {
             btn.addEventListener('click', async () => {
               const r = await fetch('/api/studio/git/hunk', {

@@ -204,7 +204,8 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, workspace_root: &Path) 
                 ToolRisk::ExternalOrDangerous
             }
         }
-        "calculate"
+        "execute_program"
+        | "calculate"
         | "memory_search"
         | "sequential_thinking"
         | "mcp_discover"
@@ -217,7 +218,8 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, workspace_root: &Path) 
         | "send_message"
         | "list_subagents" => ToolRisk::ReadOnly,
         "memory_save" | "invoke_subagent" => ToolRisk::WorkspaceWrite,
-        "web_fetch" | "mcp_call" => ToolRisk::ExternalOrDangerous,
+        "lsp_query" | "web_fetch" | "mcp_call" => ToolRisk::ExternalOrDangerous,
+        "apply_patch" => ToolRisk::WorkspaceWrite,
         "write_file" | "edit_file" => {
             let Some(raw) = args.get("path").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
                 return ToolRisk::ExternalOrDangerous;
@@ -406,7 +408,7 @@ pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "run_command",
-                "description": "Executa comando no shell local (bash/PowerShell) com stdout, stderr, exit_code e timeout.",
+                "description": "Executa comando no shell local (bash/CMD no Windows) com stdout, stderr, exit_code e timeout.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -652,6 +654,15 @@ pub fn builtin_tool_schemas(enable_browser: bool) -> Vec<Value> {
         }),
     ];
 
+    schemas.push(json!({"type":"function","function":{
+        "name":"apply_patch",
+        "description":"Aplica um diff unificado de texto no workspace usando git apply. Valida o patch antes de escrever. Informe os cabeçalhos a/ e b/.",
+        "parameters":{"type":"object","properties":{"patch":{"type":"string","description":"Diff unificado completo."}},"required":["patch"]}
+    }}));
+    schemas.push(crate::programmatic_runtime::schema());
+    if crate::lsp_tools::enabled() {
+        schemas.push(crate::lsp_tools::schema());
+    }
     if enable_browser {
         schemas.extend(browser_tool_schemas());
     }
@@ -699,6 +710,15 @@ pub fn mcp_lazy_tool_schemas() -> Vec<Value> {
 /// Gera uma prévia legível da ação antes da execução (exibida ao usuário para aprovação).
 pub fn preview_action(tool_name: &str, args: &Value, workspace_root: &Path) -> String {
     match tool_name {
+        "apply_patch" => format!(
+            "Aplicar patch no workspace:\n{}",
+            args.get("patch")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(4000)
+                .collect::<String>()
+        ),
         "read_file" => {
             let path = args.get("path").and_then(Value::as_str).unwrap_or("<sem caminho>");
             let start = args.get("start_line").and_then(Value::as_u64);
@@ -1086,13 +1106,15 @@ fn calculate_expression(args: &Value) -> Result<ToolExecResult> {
     Ok(ToolExecResult::success(json!({ "result": number }).to_string()))
 }
 
-fn execute_builtin_tool_with_context(
+pub(crate) fn execute_builtin_tool_with_context(
     tool_name: &str,
     args: &Value,
     workspace_root: &Path,
     ctx: &AgentToolContext,
 ) -> Option<ToolExecResult> {
     let result = match tool_name {
+        "lsp_query" => crate::lsp_tools::query(args, workspace_root).map(ToolExecResult::success),
+        "apply_patch" => tool_apply_patch(args, workspace_root),
         "calculate" => calculate_expression(args),
         "read_file" => tool_read_file(args, workspace_root),
         "write_file" => tool_write_file(args, workspace_root),
@@ -2990,6 +3012,93 @@ fn tool_read_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult>
     Ok(ToolExecResult::success(output))
 }
 
+fn tool_apply_patch(args: &Value, workspace: &Path) -> Result<ToolExecResult> {
+    use std::io::Write;
+    let patch = required_str(args, "patch")?;
+    anyhow::ensure!(patch.len() <= 64 * 1024, "Patch excede 64 KiB");
+    // Operações de metadados e patches binários não são aceitos por esta ferramenta.
+    anyhow::ensure!(
+        !patch.lines().any(|l| [
+            "rename from ",
+            "rename to ",
+            "copy from ",
+            "copy to ",
+            "old mode ",
+            "new mode ",
+            "GIT binary patch",
+            "Binary files ",
+            "new file mode 120",
+            "new file mode 160",
+        ]
+        .iter()
+        .any(|prefix| l.starts_with(prefix))),
+        "Patch deve conter apenas alterações de texto"
+    );
+    fn git_apply(workspace: &Path, patch: &str, flags: &[&str]) -> Result<Vec<u8>> {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(workspace)
+            .args(["apply", "--whitespace=nowarn"])
+            .args(flags)
+            .arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("Falha ao iniciar git apply")?;
+        child
+            .stdin
+            .take()
+            .context("stdin indisponível")?
+            .write_all(patch.as_bytes())?;
+        let out = child.wait_with_output()?;
+        anyhow::ensure!(
+            out.status.success(),
+            "git apply: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(out.stdout)
+    }
+    let stats = git_apply(workspace, patch, &["--numstat", "-z"])?;
+    let mut paths = Vec::new();
+    for record in stats.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let line = std::str::from_utf8(record)?;
+        let mut fields = line.splitn(3, '\t');
+        let added = fields.next().unwrap_or("");
+        let removed = fields.next().unwrap_or("");
+        let path = fields.next().unwrap_or("");
+        anyhow::ensure!(
+            added != "-" && removed != "-" && !path.is_empty(),
+            "Patch binário ou caminho inválido"
+        );
+        let rel = Path::new(path);
+        anyhow::ensure!(
+            !rel.is_absolute() && rel.components().all(|c| matches!(c, Component::Normal(_))),
+            "Caminho inválido no patch"
+        );
+        anyhow::ensure!(
+            !rel.components().any(|c| c.as_os_str() == ".git"),
+            "Alteração de .git bloqueada"
+        );
+        let target = workspace.join(rel);
+        anyhow::ensure!(
+            is_inside_workspace(workspace, &target),
+            "Caminho fora do workspace"
+        );
+        paths.push(target);
+    }
+    anyhow::ensure!(!paths.is_empty(), "Patch sem arquivos");
+    git_apply(workspace, patch, &["--check"])?;
+    for path in &paths {
+        let _ = crate::studio_features::capture_file_checkpoint(path, "apply_patch");
+    }
+    git_apply(workspace, patch, &[])?;
+    Ok(ToolExecResult::success(format!(
+        "Patch aplicado em {} arquivo(s).",
+        paths.len()
+    )))
+}
+
 fn tool_write_file(args: &Value, workspace_root: &Path) -> Result<ToolExecResult> {
     let raw_path = required_str(args, "path")?;
     let content = args
@@ -3538,7 +3647,7 @@ fn tool_run_command(args: &Value, workspace_root: &Path) -> Result<ToolExecResul
         Some(raw) => resolve_path(workspace_root, raw),
         None => workspace_root.to_path_buf(),
     };
-    run_shell_command_raw(command_str, &cwd, timeout_secs)
+    run_shell_command_in_workspace(command_str, &cwd, workspace_root, timeout_secs)
 }
 
 pub(crate) fn run_shell_command_raw(
@@ -3546,27 +3655,39 @@ pub(crate) fn run_shell_command_raw(
     cwd: &Path,
     timeout_secs: u64,
 ) -> Result<ToolExecResult> {
+    run_shell_command_in_workspace(command_str, cwd, cwd, timeout_secs)
+}
+
+fn run_shell_command_in_workspace(
+    command_str: &str,
+    cwd: &Path,
+    workspace: &Path,
+    timeout_secs: u64,
+) -> Result<ToolExecResult> {
     if !cwd.exists() || !cwd.is_dir() {
         bail!("Diretório de trabalho inválido ou inexistente: {}", cwd.display());
     }
 
-    #[cfg(unix)]
-    let mut cmd = {
-        let mut c = Command::new("bash");
-        c.arg("-lc").arg(command_str);
-        c
-    };
-
     #[cfg(windows)]
-    let mut cmd = {
-        let mut c = Command::new("powershell");
-        c.args(["-NoProfile", "-Command", command_str]);
-        c
-    };
+    if std::env::var("TENSX_COMMAND_SANDBOX").unwrap_or_else(|_| "required".into()) == "required" {
+        let result = crate::windows_sandbox::run(
+            command_str,
+            cwd,
+            workspace,
+            Duration::from_secs(timeout_secs),
+            MAX_CMD_STREAM_BYTES,
+        )?;
+        return Ok(format_command_result(
+            result.code,
+            result.timed_out,
+            timeout_secs,
+            result.stdout,
+            result.stderr,
+        ));
+    }
 
-    cmd.current_dir(&cwd)
-        .env("PATH", crate::mcp_client::enriched_path_env())
-        .stdin(Stdio::null())
+    let mut cmd = crate::command_sandbox::command(command_str, cwd, workspace)?;
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
@@ -3612,10 +3733,25 @@ pub(crate) fn run_shell_command_raw(
         .and_then(|h| h.join().ok())
         .unwrap_or_default();
 
+    Ok(format_command_result(
+        exit_status.and_then(|s| s.code()),
+        timed_out,
+        timeout_secs,
+        (stdout_bytes, stdout_capped),
+        (stderr_bytes, stderr_capped),
+    ))
+}
+
+fn format_command_result(
+    exit_code: Option<i32>,
+    timed_out: bool,
+    timeout_secs: u64,
+    (stdout_bytes, stdout_capped): (Vec<u8>, bool),
+    (stderr_bytes, stderr_capped): (Vec<u8>, bool),
+) -> ToolExecResult {
     let stdout_text = String::from_utf8_lossy(&stdout_bytes);
     let stderr_text = String::from_utf8_lossy(&stderr_bytes);
 
-    let exit_code = exit_status.and_then(|s| s.code());
     let ok = !timed_out && exit_code == Some(0);
 
     let mut combined = String::new();
@@ -3658,15 +3794,15 @@ pub(crate) fn run_shell_command_raw(
 
     let final_output = truncate_head_tail(combined.trim_end(), MAX_CMD_OUTPUT_CHARS);
 
-    Ok(ToolExecResult {
+    ToolExecResult {
         ok,
         output: final_output,
         image_base64: None,
         diff_preview: None,
-    })
+    }
 }
 
-fn read_bounded_stream<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
+pub(crate) fn read_bounded_stream<R: Read>(mut reader: R, limit: usize) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut buf = [0u8; 8192];
     let mut capped = false;
@@ -4933,16 +5069,16 @@ mod tests {
         assert!(!list_res.output.contains("node_modules/"));
         assert!(!list_res.output.contains(".venv3/"));
 
-        // 6. run_command
-        let cmd_res = execute_builtin_tool(
-            "run_command",
-            &json!({"command": "echo tensx_cli_ok"}),
-            &ws,
-        )
-        .unwrap();
-        assert!(cmd_res.ok, "run_command falhou: {}", cmd_res.output);
-        assert!(cmd_res.output.contains("tensx_cli_ok"));
-        assert!(cmd_res.output.contains("exit_code: 0"));
+        #[cfg(target_os = "linux")]
+        {
+            // 6. run_command
+            let cmd_res =
+                execute_builtin_tool("run_command", &json!({"command": "echo tensx_cli_ok"}), &ws)
+                    .unwrap();
+            assert!(cmd_res.ok, "run_command falhou: {}", cmd_res.output);
+            assert!(cmd_res.output.contains("tensx_cli_ok"));
+            assert!(cmd_res.output.contains("exit_code: 0"));
+        }
 
         // 7. Formatação de screenshot sem vazar base64 no texto
         let shot_res = format_browser_response(
@@ -5427,5 +5563,29 @@ mod tests {
         assert!(is_private_or_loopback_url("file:///etc/passwd"));
         assert!(!is_private_or_loopback_url("https://www.rust-lang.org/"));
         assert!(!is_private_or_loopback_url("https://172.32.0.1/ok"));
+    }
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::*;
+
+    #[test]
+    fn applies_text_patch_and_rejects_escape() {
+        let dir = std::env::temp_dir().join(format!("tensx-patch-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sample.txt"), "old\n").unwrap();
+        let patch = "diff --git a/sample.txt b/sample.txt\n--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-old\n+new\n";
+        tool_apply_patch(&json!({"patch":patch}), &dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("sample.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "new\n"
+        );
+        let escape = "diff --git a/../escape b/../escape\n--- a/../escape\n+++ b/../escape\n@@ -1 +1 @@\n-old\n+new\n";
+        assert!(tool_apply_patch(&json!({"patch":escape}), &dir).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 }

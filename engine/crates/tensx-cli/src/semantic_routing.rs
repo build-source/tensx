@@ -487,7 +487,10 @@ pub fn tool_hints(groups: &[String]) -> String {
 
 pub fn group_for_tool(name: &str) -> Option<&'static str> {
     match name {
-        "read_file" | "write_file" | "edit_file" | "list_dir" | "search_code" => Some("files"),
+        "read_file" | "write_file" | "edit_file" | "apply_patch" | "list_dir" | "search_code" => {
+            Some("files")
+        }
+        "lsp_query" => Some("files"),
         "run_command" => Some("terminal"),
         "search_web" | "web_fetch" => Some("web"),
         "mcp_discover" | "mcp_call" => Some("mcp"),
@@ -519,7 +522,7 @@ pub fn scoped_schemas(
                 .pointer("/function/name")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            name == "ask_question"
+            matches!(name, "ask_question" | "execute_program")
                 || group_for_tool(name)
                     .is_some_and(|g| groups.contains(g) && allowed_group(g, browser, mcp))
         })

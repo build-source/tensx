@@ -288,7 +288,13 @@ fn write_mcp_config_atomic(path: &Path, cfg: &StoredMcpConfig) -> Result<()> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("mcp.json");
-    let tmp_name = format!(".{}.tmp.{}.{}.{}", file_name, std::process::id(), now_ms(), seq);
+    let tmp_name = format!(
+        ".{}.tmp.{}.{}.{}",
+        file_name,
+        std::process::id(),
+        now_ms(),
+        seq
+    );
     let tmp_path = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
         _ => PathBuf::from(tmp_name),
@@ -369,7 +375,10 @@ fn resolve_installed_npm_bin(prefix: &Path, pkg_spec: &str) -> Option<PathBuf> {
         pkg_spec
     };
 
-    let pkg_json_path = prefix.join("node_modules").join(pkg_name).join("package.json");
+    let pkg_json_path = prefix
+        .join("node_modules")
+        .join(pkg_name)
+        .join("package.json");
     let raw = std::fs::read_to_string(&pkg_json_path).ok()?;
     let val: Value = serde_json::from_str(&raw).ok()?;
     let bin_name = match val.get("bin") {
@@ -440,10 +449,7 @@ fn preinstall_npx_package_local(pkg_spec: &str) -> Option<PathBuf> {
 /// - Para `npx`: garante `-y`, desliga audit/fund/update-notifier e (quando `allow_preinstall=true`)
 ///   pré-instala o pacote em `~/.local/share/tensx/mcp-pkgs/` para execução direta em ~80ms sem `npx`!
 /// - Para `uvx`/`python`: ativa `PYTHONUNBUFFERED=1`
-fn optimize_mcp_server_config(
-    stored: &mut StoredMcpServer,
-    allow_preinstall: bool,
-) -> Vec<String> {
+fn optimize_mcp_server_config(stored: &mut StoredMcpServer, allow_preinstall: bool) -> Vec<String> {
     let mut applied: Vec<String> = Vec::new();
     stored.args.retain(|a| !a.trim().is_empty());
 
@@ -487,9 +493,14 @@ fn optimize_mcp_server_config(
                 }
             }
         }
-    } else if matches!(cmd_base.as_str(), "uvx" | "uvx.exe" | "python" | "python3" | "python.exe") {
+    } else if matches!(
+        cmd_base.as_str(),
+        "uvx" | "uvx.exe" | "python" | "python3" | "python.exe"
+    ) {
         if !stored.env.contains_key("PYTHONUNBUFFERED") {
-            stored.env.insert("PYTHONUNBUFFERED".to_string(), "1".to_string());
+            stored
+                .env
+                .insert("PYTHONUNBUFFERED".to_string(), "1".to_string());
             applied.push("PYTHONUNBUFFERED=1".to_string());
         }
     }
@@ -498,7 +509,10 @@ fn optimize_mcp_server_config(
     applied
 }
 
-fn upsert_mcp_server_at(path: &Path, entry: McpServerEntry) -> Result<(Vec<McpServerEntry>, Vec<String>)> {
+fn upsert_mcp_server_at(
+    path: &Path,
+    entry: McpServerEntry,
+) -> Result<(Vec<McpServerEntry>, Vec<String>)> {
     let name = validate_server_name(&entry.name)?;
     let command = validate_command(&entry.command)?;
     let allow_preinstall = !path.starts_with(std::env::temp_dir());
@@ -546,8 +560,8 @@ fn set_mcp_server_disabled_at(
 }
 
 fn parse_import_mcp_entries(raw_json: &str) -> Result<Vec<(String, StoredMcpServer)>> {
-    let root: Value = serde_json::from_str(raw_json)
-        .context("JSON inválido ao importar configuração MCP")?;
+    let root: Value =
+        serde_json::from_str(raw_json).context("JSON inválido ao importar configuração MCP")?;
     let root_obj = root
         .as_object()
         .ok_or_else(|| anyhow!("O JSON de importação MCP deve ser um objeto JSON."))?;
@@ -946,11 +960,7 @@ fn collect_artifact_versions(conv_dir: &Path, slug: &str, fallback_version: u32)
     versions
 }
 
-fn read_artifact_meta_or_default(
-    conv_dir: &Path,
-    conv_id: &str,
-    slug: &str,
-) -> StoredArtifactMeta {
+fn read_artifact_meta_or_default(conv_dir: &Path, conv_id: &str, slug: &str) -> StoredArtifactMeta {
     let meta_path = conv_dir.join(format!("{}.meta.json", slug));
     if let Ok(raw) = std::fs::read_to_string(&meta_path) {
         if let Ok(meta) = serde_json::from_str::<StoredArtifactMeta>(&raw) {
@@ -1121,8 +1131,12 @@ fn save_artifact_at(
     };
 
     let version_path = versions_dir.join(format!("{}.v{}.md", slug, next_version));
-    std::fs::write(&version_path, content.as_bytes())
-        .map_err(|e| format!("Falha ao salvar versão v{} do artefato: {}", next_version, e))?;
+    std::fs::write(&version_path, content.as_bytes()).map_err(|e| {
+        format!(
+            "Falha ao salvar versão v{} do artefato: {}",
+            next_version, e
+        )
+    })?;
     std::fs::write(&md_path, content.as_bytes())
         .map_err(|e| format!("Falha ao salvar artefato '{}': {}", md_path.display(), e))?;
 
@@ -1218,7 +1232,10 @@ fn read_artifact_version_text(
                 .map_err(|e| format!("Falha ao ler artefato atual: {}", e));
         }
     }
-    Err(format!("Versão v{} do artefato '{}' não encontrada.", version, slug))
+    Err(format!(
+        "Versão v{} do artefato '{}' não encontrada.",
+        version, slug
+    ))
 }
 
 #[allow(dead_code)]
@@ -1646,10 +1663,7 @@ impl AgentRunManager {
         let start = after_seq.min(inner.events.len());
         let events: Vec<Value> = inner.events[start..].to_vec();
         let next_seq = inner.events.len();
-        let pending_approval = inner
-            .pending_approval
-            .as_ref()
-            .map(|p| p.payload.clone());
+        let pending_approval = inner.pending_approval.as_ref().map(|p| p.payload.clone());
         let subagents: Vec<SubagentSummary> = inner
             .subagents
             .values()
@@ -1730,14 +1744,14 @@ impl AgentRunManager {
         let tx = {
             let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
             let key = artifact_id.trim();
-            let resolved_key = if !key.is_empty() && inner.pending_artifact_feedback.contains_key(key)
-            {
-                Some(key.to_string())
-            } else if key.is_empty() && inner.pending_artifact_feedback.len() == 1 {
-                inner.pending_artifact_feedback.keys().next().cloned()
-            } else {
-                None
-            };
+            let resolved_key =
+                if !key.is_empty() && inner.pending_artifact_feedback.contains_key(key) {
+                    Some(key.to_string())
+                } else if key.is_empty() && inner.pending_artifact_feedback.len() == 1 {
+                    inner.pending_artifact_feedback.keys().next().cloned()
+                } else {
+                    None
+                };
             let Some(k) = resolved_key else {
                 return Err(format!(
                     "Nenhum artefato aguardando feedback com artifact_id '{}' na execução '{}'.",
@@ -1753,7 +1767,9 @@ impl AgentRunManager {
         };
 
         tx.send(ArtifactFeedbackResponse { approved, comment })
-            .map_err(|_| "A solicitação de feedback do artefato já expirou ou foi cancelada.".to_string())
+            .map_err(|_| {
+                "A solicitação de feedback do artefato já expirou ou foi cancelada.".to_string()
+            })
     }
 
     /// Envia a decisão interativa do usuário (`allow` | `allow_tool` | `allow_all` | `deny`)
@@ -1961,71 +1977,146 @@ fn strip_schema_descriptions(schema: &mut Value) {
 
 fn context_tool_priority(name: &str, prompt: &str) -> usize {
     // A descoberta deve permanecer acessível mesmo com contexto reduzido.
-    if name == "request_tool_group" { return 0; }
+    if name == "request_tool_group" {
+        return 0;
+    }
     // Preserve tools named explicitly by the user before general topic matches.
     if !name.is_empty() && prompt.to_ascii_lowercase().contains(name) {
         return 1;
     }
     let groups: &[(&[&str], &[&str])] = &[
-        (&["calcul", "somar", "soma", "multiplic", "aritm", "quanto", "divis"], &["calculate"]),
-        (&["pesquis", "internet", "web", "notícia", "noticia", "atualiz"], &["search_web", "web_fetch"]),
-        (&["navegador", "chrome", "browser", "screenshot"], &["browser_navigate", "browser_read_page"]),
+        (
+            &[
+                "calcul",
+                "somar",
+                "soma",
+                "multiplic",
+                "aritm",
+                "quanto",
+                "divis",
+            ],
+            &["calculate"],
+        ),
+        (
+            &[
+                "pesquis", "internet", "web", "notícia", "noticia", "atualiz",
+            ],
+            &["search_web", "web_fetch"],
+        ),
+        (
+            &["navegador", "chrome", "browser", "screenshot"],
+            &["browser_navigate", "browser_read_page"],
+        ),
         (&["mcp"], &["mcp_discover", "mcp_call"]),
         (&["clique", "clicar", "click"], &["browser_click"]),
         (&["digite", "preencha", "browser_type"], &["browser_type"]),
         (&["role", "rolar", "scroll"], &["browser_scroll"]),
         (&["screenshot", "captura de tela"], &["browser_screenshot"]),
-        (&["agente", "subagente", "paraleliz"], &["invoke_subagent", "send_message", "list_subagents"]),
-        (&["plano", "etapas", "passos"], &["update_steps", "update_focus"]),
-        (&["program", "código", "codigo", "python", "crie", "criar", "arquivo", "file"], &["write_file", "read_file", "run_command"]),
-        (&["test", "execut", "comando", "terminal", "shell"], &["run_command"]),
-        (&["edite", "editar", "corrig", "alter"], &["edit_file", "read_file"]),
-        (&["busque", "busca", "encontre", "procure"], &["search_code", "list_dir"]),
+        (
+            &["agente", "subagente", "paraleliz"],
+            &["invoke_subagent", "send_message", "list_subagents"],
+        ),
+        (
+            &["plano", "etapas", "passos"],
+            &["update_steps", "update_focus"],
+        ),
+        (
+            &[
+                "program", "código", "codigo", "python", "crie", "criar", "arquivo", "file",
+            ],
+            &["write_file", "read_file", "run_command"],
+        ),
+        (
+            &["test", "execut", "comando", "terminal", "shell"],
+            &["run_command"],
+        ),
+        (
+            &["edite", "editar", "corrig", "alter"],
+            &["edit_file", "read_file"],
+        ),
+        (
+            &["busque", "busca", "encontre", "procure"],
+            &["search_code", "list_dir"],
+        ),
     ];
     let normalized = normalize_search_text(prompt);
     for (i, (words, tools)) in groups.iter().enumerate() {
-        if words.iter().any(|w| normalized.contains(&normalize_search_text(w))) {
+        if words
+            .iter()
+            .any(|w| normalized.contains(&normalize_search_text(w)))
+        {
             if let Some(j) = tools.iter().position(|t| *t == name) {
                 return 10 + i * 10 + j;
             }
         }
     }
-    ["read_file", "list_dir", "write_file", "run_command", "edit_file", "search_code"]
-        .iter().position(|t| *t == name).map(|i| 200 + i).unwrap_or(1000)
+    [
+        "read_file",
+        "list_dir",
+        "write_file",
+        "run_command",
+        "edit_file",
+        "search_code",
+    ]
+    .iter()
+    .position(|t| *t == name)
+    .map(|i| 200 + i)
+    .unwrap_or(1000)
 }
 
 fn web_fetch_key(name: &str, args: &Value) -> Option<String> {
-    if name != "web_fetch" { return None; }
+    if name != "web_fetch" {
+        return None;
+    }
     let mut url = reqwest::Url::parse(args.get("url")?.as_str()?).ok()?;
     url.set_fragment(None);
     Some(url.to_string())
 }
 
 fn agent_context_payload(
-    messages: &[Value], tools: &[Value], base_system: &str, compact_system: &str,
-    prompt: &str, level: usize,
+    messages: &[Value],
+    tools: &[Value],
+    base_system: &str,
+    compact_system: &str,
+    prompt: &str,
+    level: usize,
 ) -> Value {
     if level == 0 {
         return json!({"messages": messages, "tools": tools, "stream": true,
             "temperature": 0.0, "max_tokens": 2048});
     }
-    let limit = match level { 1 => 10, 2 => 4, _ => 3 };
-    let mut ranked: Vec<(usize, usize, Value)> = tools.iter().enumerate().map(|(i, tool)| {
-        let name = tool.pointer("/function/name").and_then(Value::as_str).unwrap_or("");
-        (context_tool_priority(name, prompt), i, tool.clone())
-    }).collect();
+    let limit = match level {
+        1 => 10,
+        2 => 4,
+        _ => 3,
+    };
+    let mut ranked: Vec<(usize, usize, Value)> = tools
+        .iter()
+        .enumerate()
+        .map(|(i, tool)| {
+            let name = tool
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            (context_tool_priority(name, prompt), i, tool.clone())
+        })
+        .collect();
     ranked.sort_by_key(|(priority, i, _)| (*priority, *i));
-    let reduced: Vec<Value> = ranked.into_iter().take(limit).map(|(_, _, mut tool)| {
-        if let Some(f) = tool.get_mut("function") {
-            if let Some(desc) = f.get("description").and_then(Value::as_str) {
-                f["description"] = Value::String(truncate_schema_text(desc, 64));
+    let reduced: Vec<Value> = ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, mut tool)| {
+            if let Some(f) = tool.get_mut("function") {
+                if let Some(desc) = f.get("description").and_then(Value::as_str) {
+                    f["description"] = Value::String(truncate_schema_text(desc, 64));
+                }
+                if let Some(params) = f.get_mut("parameters") {
+                    strip_schema_descriptions(params);
+                }
             }
-            if let Some(params) = f.get_mut("parameters") {
-                strip_schema_descriptions(params);
-            }
-        }
-        tool
-    }).collect();
+            tool
+        })
+        .collect();
     let mut view = messages.to_vec();
     if let Some(system) = view.first_mut().filter(|m| m["role"] == "system") {
         if let Some(content) = system["content"].as_str() {
@@ -2040,7 +2131,9 @@ fn agent_context_payload(
                 view.drain(1..last_user);
                 if let Some(system) = view.first_mut() {
                     if let Some(s) = system["content"].as_str() {
-                        system["content"] = Value::String(format!("{s}\nHistórico anterior omitido nesta janela por limite de contexto."));
+                        system["content"] = Value::String(format!(
+                            "{s}\nHistórico anterior omitido nesta janela por limite de contexto."
+                        ));
                     }
                 }
             }
@@ -2048,12 +2141,18 @@ fn agent_context_payload(
         let cap = if level == 2 { 2400 } else { 900 };
         let latest = view.iter().rposition(|m| m["role"] == "tool");
         for (i, msg) in view.iter_mut().enumerate() {
-            let cap = if level == 3 && Some(i) != latest { 180 } else { cap };
+            let cap = if level == 3 && Some(i) != latest {
+                180
+            } else {
+                cap
+            };
             if msg["role"] == "tool" {
                 if let Some(content) = msg["content"].as_str() {
                     if content.chars().count() > cap {
                         let short: String = content.chars().take(cap).collect();
-                        msg["content"] = Value::String(format!("{short}\n[Saída truncada para caber no contexto.]"));
+                        msg["content"] = Value::String(format!(
+                            "{short}\n[Saída truncada para caber no contexto.]"
+                        ));
                     }
                 }
             }
@@ -2065,8 +2164,15 @@ fn agent_context_payload(
 
 fn explicitly_without_tools(prompt: &str) -> bool {
     let text = normalize_search_text(prompt);
-    ["sem usar ferramentas", "sem ferramentas", "nao use ferramentas", "do not use tools", "without tools"]
-        .iter().any(|phrase| text.contains(phrase))
+    [
+        "sem usar ferramentas",
+        "sem ferramentas",
+        "nao use ferramentas",
+        "do not use tools",
+        "without tools",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase))
 }
 
 fn compact_schema_node(node: &Value, depth: usize) -> Value {
@@ -2081,10 +2187,25 @@ fn compact_schema_node(node: &Value, depth: usize) -> Value {
         out.insert("enum".to_string(), en.clone());
     }
     for key in [
-        "$ref", "$defs", "definitions", "const", "minimum", "maximum",
-        "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minLength",
-        "maxLength", "pattern", "format", "minItems", "maxItems", "uniqueItems",
-        "minProperties", "maxProperties", "additionalProperties",
+        "$ref",
+        "$defs",
+        "definitions",
+        "const",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "format",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "additionalProperties",
     ] {
         if let Some(value) = obj.get(key) {
             out.insert(key.to_string(), value.clone());
@@ -2092,8 +2213,15 @@ fn compact_schema_node(node: &Value, depth: usize) -> Value {
     }
     for key in ["anyOf", "oneOf", "allOf", "prefixItems"] {
         if let Some(values) = obj.get(key).and_then(Value::as_array) {
-            out.insert(key.to_string(), Value::Array(values.iter()
-                .map(|value| compact_schema_node(value, depth + 1)).collect()));
+            out.insert(
+                key.to_string(),
+                Value::Array(
+                    values
+                        .iter()
+                        .map(|value| compact_schema_node(value, depth + 1))
+                        .collect(),
+                ),
+            );
         }
     }
     if depth > 0 {
@@ -2129,11 +2257,17 @@ pub(crate) fn compact_tool_schema(schema: &Value) -> Value {
         return schema.clone();
     };
     let name = func.get("name").and_then(Value::as_str).unwrap_or("");
-    let desc = func
-        .get("description")
-        .and_then(Value::as_str)
-        .map(|d| truncate_schema_text(d, 110))
-        .unwrap_or_default();
+    let desc = if name == "execute_program" {
+        func.get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        func.get("description")
+            .and_then(Value::as_str)
+            .map(|d| truncate_schema_text(d, 110))
+            .unwrap_or_default()
+    };
     let params = func
         .get("parameters")
         .map(|p| compact_schema_node(p, 0))
@@ -2291,9 +2425,28 @@ pub(crate) fn select_agent_tool_schemas(
         .collect();
 
     let wants_browser = [
-        "http", "www.", "site", "url", "navegador", "browser", "chrome", "página", "pagina",
-        "web", "google", "clicar", "clique", "screenshot", "print", "abrir", "acesse", "acessar",
-        "dom", "aba", "tab", "login",
+        "http",
+        "www.",
+        "site",
+        "url",
+        "navegador",
+        "browser",
+        "chrome",
+        "página",
+        "pagina",
+        "web",
+        "google",
+        "clicar",
+        "clique",
+        "screenshot",
+        "print",
+        "abrir",
+        "acesse",
+        "acessar",
+        "dom",
+        "aba",
+        "tab",
+        "login",
     ]
     .iter()
     .any(|kw| ctx_lower.contains(kw));
@@ -2434,7 +2587,10 @@ fn build_agent_system_prompt(
              - Atualize `update_steps` e `update_focus` a cada fase concluída.\n\
              - Não encerre enquanto houver erros de compilação, falhas de teste ou critérios pendentes.",
         );
-        if let Some(cmd) = verification_command.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(cmd) = verification_command
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             prompt.push_str(&format!(
                 "\n- Comando de verificação automática ao finalizar: `{}` (se falhar, a saída será devolvida para você corrigir e tentar novamente).",
                 cmd
@@ -2536,13 +2692,7 @@ fn parse_question_items(args: &Value) -> std::result::Result<Vec<AgentQuestionIt
     Ok(out)
 }
 
-async fn fire_on_stop_hook(
-    cwd: &Path,
-    run_id: &str,
-    status: &str,
-    steps: usize,
-    final_text: &str,
-) {
+async fn fire_on_stop_hook(cwd: &Path, run_id: &str, status: &str, steps: usize, final_text: &str) {
     let cwd_str = cwd.display().to_string();
     let preview: String = final_text.chars().take(2000).collect();
     let summary_json = json!({
@@ -2578,7 +2728,7 @@ fn prepare_subagent_workspace(
         .is_some_and(|o| o.status.success());
 
     if !is_git {
-        return (parent_cwd.to_path_buf(), "inherit".to_string());
+        return (parent_cwd.to_path_buf(), "unavailable".to_string());
     }
 
     let wt_dir = std::env::temp_dir().join(format!("tensx-wt-{}", subagent_id));
@@ -2599,7 +2749,7 @@ fn prepare_subagent_workspace(
     if added && wt_dir.is_dir() {
         (wt_dir, "worktree".to_string())
     } else {
-        (parent_cwd.to_path_buf(), "inherit".to_string())
+        (parent_cwd.to_path_buf(), "unavailable".to_string())
     }
 }
 
@@ -2632,9 +2782,9 @@ fn subagent_tool_schemas() -> Vec<Value> {
 }
 
 fn subagent_tool_is_available(schemas: &[Value], name: &str) -> bool {
-    schemas.iter().any(|schema| {
-        schema.pointer("/function/name").and_then(Value::as_str) == Some(name)
-    })
+    schemas
+        .iter()
+        .any(|schema| schema.pointer("/function/name").and_then(Value::as_str) == Some(name))
 }
 
 #[cfg(test)]
@@ -2642,7 +2792,12 @@ fn subagent_tool_is_available(schemas: &[Value], name: &str) -> bool {
 fn subagents_cannot_execute_tools_outside_their_catalog() {
     let schemas = subagent_tool_schemas();
     assert!(subagent_tool_is_available(&schemas, "read_file"));
-    for name in ["browser_navigate", "mcp_discover", "mcp_call", "mcp__alpha__echo"] {
+    for name in [
+        "browser_navigate",
+        "mcp_discover",
+        "mcp_call",
+        "mcp__alpha__echo",
+    ] {
         assert!(!subagent_tool_is_available(&schemas, name));
     }
 }
@@ -2680,10 +2835,11 @@ async fn subagent_chat_completion_step(
         _ = wait_for_cancel(run) => return Ok((String::new(), Vec::new(), true)),
         res = resp.json() => res.context("Subagente recebeu JSON inválido")?,
     };
-    if let Some(err_msg) = body_json
-        .get("error")
-        .and_then(|e| e.get("message").and_then(Value::as_str).or_else(|| e.as_str()))
-    {
+    if let Some(err_msg) = body_json.get("error").and_then(|e| {
+        e.get("message")
+            .and_then(Value::as_str)
+            .or_else(|| e.as_str())
+    }) {
         bail!("Subagente recebeu erro da inferência: {}", err_msg);
     }
     let msg = body_json
@@ -2775,31 +2931,36 @@ fn spawn_subagent_worker(
                 payload["model"] = Value::String(m.to_string());
             }
 
-            let (raw_content, tool_calls, cancelled) =
-                match subagent_chat_completion_step(&client, &completions_url, &payload, &run).await
-                {
-                    Ok(v) => v,
-                    Err(err) => {
-                        let err_str = format!("{:#}", err);
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(rec) = inner.subagents.get_mut(&subagent_id) {
-                                rec.summary.status = "error".to_string();
-                                rec.summary.summary = err_str.clone();
-                                rec.inbox_tx = None;
-                                rec.history = messages.clone();
-                            }
+            let (raw_content, tool_calls, cancelled) = match subagent_chat_completion_step(
+                &client,
+                &completions_url,
+                &payload,
+                &run,
+            )
+            .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    let err_str = format!("{:#}", err);
+                    {
+                        let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(rec) = inner.subagents.get_mut(&subagent_id) {
+                            rec.summary.status = "error".to_string();
+                            rec.summary.summary = err_str.clone();
+                            rec.inbox_tx = None;
+                            rec.history = messages.clone();
                         }
-                        run.emit_event(&AgentEvent::SubagentEvent {
-                            subagent_id: subagent_id.clone(),
-                            role: role.clone(),
-                            status: "error".to_string(),
-                            workspace: workspace_str.clone(),
-                            summary: err_str,
-                        });
-                        return;
                     }
-                };
+                    run.emit_event(&AgentEvent::SubagentEvent {
+                        subagent_id: subagent_id.clone(),
+                        role: role.clone(),
+                        status: "error".to_string(),
+                        workspace: workspace_str.clone(),
+                        summary: err_str,
+                    });
+                    return;
+                }
+            };
 
             if cancelled || run.is_cancelled() {
                 break;
@@ -2877,8 +3038,12 @@ fn spawn_subagent_worker(
                 let hook_cwd = workspace.display().to_string();
                 let hook_args = args_val.to_string();
                 let pre_hook = tokio::task::spawn_blocking(move || {
-                    crate::studio_features::run_hooks_for_event("pre_tool", &hook_name, &hook_cwd, &hook_args)
-                }).await.ok();
+                    crate::studio_features::run_hooks_for_event(
+                        "pre_tool", &hook_name, &hook_cwd, &hook_args,
+                    )
+                })
+                .await
+                .ok();
                 let hook_blocked = pre_hook.as_ref().is_none_or(|h| h.blocked);
                 let exec_res = if hook_blocked {
                     ToolExecResult {
@@ -2922,10 +3087,17 @@ fn spawn_subagent_worker(
                     let payload = json!({
                         "tool": tool_name, "ok": exec_res.ok, "subagent_id": subagent_id,
                         "output": exec_res.output.chars().take(4000).collect::<String>(),
-                    }).to_string();
+                    })
+                    .to_string();
                     let _ = tokio::task::spawn_blocking(move || {
-                        crate::studio_features::run_hooks_for_event("post_tool", &name, &cwd, &payload)
-                    }).await;
+                        crate::studio_features::run_hooks_for_event(
+                            "post_tool",
+                            &name,
+                            &cwd,
+                            &payload,
+                        )
+                    })
+                    .await;
                 }
 
                 messages.push(json!({
@@ -3109,10 +3281,11 @@ async fn stream_chat_completion_step(
                 canonical_content = Some(content.to_owned());
             }
 
-            if let Some(err_msg) = ev
-                .get("error")
-                .and_then(|e| e.get("message").and_then(Value::as_str).or_else(|| e.as_str()))
-            {
+            if let Some(err_msg) = ev.get("error").and_then(|e| {
+                e.get("message")
+                    .and_then(Value::as_str)
+                    .or_else(|| e.as_str())
+            }) {
                 bail!("Erro retornado pelo servidor de inferência: {}", err_msg);
             }
 
@@ -3174,7 +3347,10 @@ async fn stream_chat_completion_step(
                     };
                     let entry = tc_acc.entry(idx).or_default();
 
-                    if let Some(id) = tc.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())
+                    if let Some(id) = tc
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
                     {
                         entry.id = id.to_string();
                     }
@@ -3319,6 +3495,336 @@ async fn shutdown_resources(
     .await;
 }
 
+/// Executa um programa sem conceder ao JavaScript acesso direto ao sistema.
+/// Cada chamada filha passa por hooks, aprovação, executor e auditoria.
+#[allow(clippy::too_many_arguments)]
+async fn run_program_in_studio(
+    args: &Value,
+    schemas: &[Value],
+    run: &Arc<AgentRunState>,
+    cwd: &Path,
+    step: usize,
+    mode: ApprovalMode,
+    allow_all: &mut bool,
+    allowed: &mut HashSet<String>,
+    browser: &Arc<Mutex<BrowserController>>,
+    mcp: &Arc<Mutex<McpPool>>,
+    ctx: &Arc<AgentToolContext>,
+    mcp_enabled: bool,
+    db: Option<Arc<StudioDb>>,
+    session: &str,
+) -> ToolExecResult {
+    use crate::programmatic_runtime::{self, ProgramEvent, PROGRAM_TIMEOUT};
+    let result = |ok, output| ToolExecResult {
+        ok,
+        output,
+        image_base64: None,
+        diff_preview: None,
+    };
+    let Some(code) = args.get("code").and_then(Value::as_str) else {
+        return result(false, "Informe code como string.".into());
+    };
+    let mut events = match programmatic_runtime::start(code.to_owned()) {
+        Ok(events) => events,
+        Err(err) => return result(false, err.to_string()),
+    };
+    let deadline = tokio::time::Instant::now() + PROGRAM_TIMEOUT;
+    loop {
+        let event = tokio::select! {
+            biased;
+            _ = wait_for_cancel(run) => return result(false, "Execução cancelada.".into()),
+            _ = tokio::time::sleep_until(deadline) => return result(false, "Tempo do programa excedido.".into()),
+            event = events.recv() => event,
+        };
+        match event {
+            Some(ProgramEvent::Finished(Ok(value))) => return result(true, value.to_string()),
+            Some(ProgramEvent::Finished(Err(err))) => return result(false, err.to_string()),
+            None => return result(false, "Runtime encerrado.".into()),
+            Some(ProgramEvent::Batch(calls)) => {
+                let available = |name: &str| {
+                    schemas
+                        .iter()
+                        .any(|s| s.pointer("/function/name").and_then(Value::as_str) == Some(name))
+                };
+                // Somente leituras locais já autorizadas podem executar em paralelo.
+                let parallel = calls.iter().all(|c| {
+                    available(&c.name)
+                        && programmatic_runtime::batch_eligible(&c.name)
+                        && classify_tool_risk(&c.name, &c.args, cwd) == ToolRisk::ReadOnly
+                });
+                let work = async {
+                    if parallel {
+                        let futures = calls.into_iter().map(|call| {
+                            let db = db.clone();
+                            async move {
+                                let mut local_all = false;
+                                let mut local_allowed = HashSet::new();
+                                let res = run_program_child(
+                                    call.name,
+                                    call.args,
+                                    run,
+                                    cwd,
+                                    step,
+                                    mode,
+                                    &mut local_all,
+                                    &mut local_allowed,
+                                    browser,
+                                    mcp,
+                                    ctx,
+                                    db.clone(),
+                                    session,
+                                )
+                                .await;
+                                let _ = call.reply.send(json!({"ok":res.ok,"output":res.output}));
+                            }
+                        });
+                        futures_util::future::join_all(futures).await;
+                    } else {
+                        // Caminhos externos e confirmações seguem o fluxo serial normal.
+                        for call in calls {
+                            if !available(&call.name) {
+                                let _ = call
+                                    .reply
+                                    .send(json!({"ok":false,"output":"Ferramenta indisponível."}));
+                                continue;
+                            }
+                            let res = run_program_child(
+                                call.name,
+                                call.args,
+                                run,
+                                cwd,
+                                step,
+                                mode,
+                                allow_all,
+                                allowed,
+                                browser,
+                                mcp,
+                                ctx,
+                                db.clone(),
+                                session,
+                            )
+                            .await;
+                            let _ = call.reply.send(json!({"ok":res.ok,"output":res.output}));
+                        }
+                    }
+                };
+                let completed = tokio::select! {
+                    biased;
+                    _ = wait_for_cancel(run) => false,
+                    _ = tokio::time::sleep_until(deadline) => false,
+                    _ = work => true,
+                };
+                if !completed {
+                    let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    inner.pending_approval = None;
+                    if !run.is_cancelled() {
+                        inner.status = "running".into();
+                    }
+                    return result(false, "Programa interrompido.".into());
+                }
+            }
+            Some(ProgramEvent::Call(call)) => {
+                let available = schemas.iter().any(|s| {
+                    s.pointer("/function/name").and_then(Value::as_str) == Some(call.name.as_str())
+                });
+                if !available
+                    || (!mcp_enabled
+                        && (call.name.starts_with("mcp") || call.name.starts_with("mcp__")))
+                {
+                    let _ = call
+                        .reply
+                        .send(json!({"ok":false,"output":"Ferramenta indisponível."}));
+                    continue;
+                }
+                let child = run_program_child(
+                    call.name.clone(),
+                    call.args,
+                    run,
+                    cwd,
+                    step,
+                    mode,
+                    allow_all,
+                    allowed,
+                    browser,
+                    mcp,
+                    ctx,
+                    db.clone(),
+                    session,
+                );
+                let outcome = tokio::select! {
+                    biased;
+                    _ = wait_for_cancel(run) => None,
+                    _ = tokio::time::sleep_until(deadline) => None,
+                    r = child => Some(r),
+                };
+                if outcome.is_none() {
+                    let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    inner.pending_approval = None;
+                    if !run.is_cancelled() {
+                        inner.status = "running".into();
+                    }
+                    return result(false, "Programa interrompido.".into());
+                }
+                let r = outcome.unwrap();
+                let _ = call.reply.send(json!({"ok":r.ok,"output":r.output}));
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_program_child(
+    name: String,
+    args: Value,
+    run: &Arc<AgentRunState>,
+    cwd: &Path,
+    step: usize,
+    mode: ApprovalMode,
+    allow_all: &mut bool,
+    allowed: &mut HashSet<String>,
+    browser: &Arc<Mutex<BrowserController>>,
+    mcp: &Arc<Mutex<McpPool>>,
+    ctx: &Arc<AgentToolContext>,
+    db: Option<Arc<StudioDb>>,
+    session: &str,
+) -> ToolExecResult {
+    let result = |ok, output| ToolExecResult {
+        ok,
+        output,
+        image_base64: None,
+        diff_preview: None,
+    };
+    let call_id = format!("program_{}", TMP_SEQ.fetch_add(1, Ordering::Relaxed));
+    let risk = classify_tool_risk(&name, &args, cwd);
+    let preview = preview_action(&name, &args, cwd);
+    let key = if name == "mcp_call" {
+        args.get("tool")
+            .and_then(Value::as_str)
+            .map(|s| format!("mcp_call:{s}"))
+            .unwrap_or_else(|| name.clone())
+    } else {
+        name.clone()
+    };
+    run.emit(
+        "tool_call",
+        json!({"step":step,"call_id":call_id,"name":name,
+        "arguments":args,"risk":risk_label(risk),"preview":preview,"programmatic":true}),
+    );
+    let (hook_name, hook_cwd, hook_args) =
+        (name.clone(), cwd.display().to_string(), args.to_string());
+    let hook = tokio::task::spawn_blocking(move || {
+        crate::studio_features::run_hooks_for_event("pre_tool", &hook_name, &hook_cwd, &hook_args)
+    })
+    .await;
+    let hook_blocked = hook.as_ref().map_or(true, |h| h.blocked);
+    let mut decision = "auto".to_string();
+    let mut permitted = !hook_blocked;
+    if permitted && needs_approval(mode, risk, *allow_all, allowed, &key) {
+        let (tx, rx) = oneshot::channel();
+        let payload = json!({"call_id":call_id,"step":step,"name":name,"arguments":args,
+            "risk":risk_label(risk),"preview":preview});
+        {
+            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.status = "waiting_approval".into();
+            inner.pending_approval = Some(PendingApproval {
+                call_id: call_id.clone(),
+                payload: payload.clone(),
+                tx,
+            });
+        }
+        run.emit("approval_required", payload);
+        let answer = tokio::time::timeout(APPROVAL_TIMEOUT, rx).await;
+        {
+            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.pending_approval = None;
+            if !run.is_cancelled() {
+                inner.status = "running".into();
+            }
+        }
+        match answer
+            .ok()
+            .and_then(|r| r.ok())
+            .and_then(|s| normalize_decision(&s).ok())
+            .as_deref()
+        {
+            Some("allow") => permitted = true,
+            Some("allow_tool") => {
+                allowed.insert(key);
+                permitted = true;
+            }
+            Some("allow_all") => {
+                *allow_all = true;
+                permitted = true;
+            }
+            _ => permitted = false,
+        }
+        decision = if permitted { "approved" } else { "denied" }.into();
+        run.emit(
+            "approval_resolved",
+            json!({"call_id":call_id,"name":name,"decision":decision}),
+        );
+    }
+    let res = if !permitted {
+        if hook_blocked {
+            decision = "hook_blocked".into();
+        }
+        result(false, "Ação bloqueada ou negada.".into())
+    } else {
+        let (b, m, c, n, a, dir) = (
+            browser.clone(),
+            mcp.clone(),
+            ctx.clone(),
+            name.clone(),
+            args.clone(),
+            cwd.to_owned(),
+        );
+        tokio::task::spawn_blocking(move || {
+            if crate::programmatic_runtime::batch_eligible(&n) {
+                return crate::agent_tools::execute_builtin_tool_with_context(&n, &a, &dir, &c)
+                    .unwrap_or_else(|| result(false, "Ferramenta desconhecida.".into()));
+            }
+            let mut b = b.lock().unwrap_or_else(|e| e.into_inner());
+            let mut m = m.lock().unwrap_or_else(|e| e.into_inner());
+            execute_tool_with_context(&n, &a, &dir, &mut b, m.registry_mut(), &c)
+        })
+        .await
+        .unwrap_or_else(|e| result(false, e.to_string()))
+    };
+    if permitted {
+        let (hook_name, hook_cwd, payload) = (
+            name.clone(),
+            cwd.display().to_string(),
+            json!({"tool":name,"ok":res.ok,"output":res.output}).to_string(),
+        );
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::studio_features::run_hooks_for_event(
+                "post_tool",
+                &hook_name,
+                &hook_cwd,
+                &payload,
+            )
+        })
+        .await;
+    }
+    log_audit_async(
+        db,
+        session.to_owned(),
+        name.clone(),
+        mode.to_string(),
+        decision.clone(),
+        preview,
+        res.ok,
+        res.output.clone(),
+    )
+    .await;
+    run.emit(
+        "tool_result",
+        json!({"step":step,"call_id":call_id,"name":name,"ok":res.ok,
+        "decision":decision,"output":res.output,"duration_ms":0,"programmatic":true}),
+    );
+    res
+}
+
 async fn run_agent_loop(
     run: Arc<AgentRunState>,
     base_url: String,
@@ -3340,9 +3846,7 @@ async fn run_agent_loop(
         return;
     }
 
-    let approval_mode = ApprovalMode::from_str_lossy(
-        req.approval_mode.as_deref().unwrap_or("ask"),
-    );
+    let approval_mode = ApprovalMode::from_str_lossy(req.approval_mode.as_deref().unwrap_or("ask"));
     let approval_mode_str = approval_mode.to_string();
     let cwd = resolve_workspace_cwd(req.cwd.as_deref());
     let max_steps = if req.goal_mode {
@@ -3414,15 +3918,32 @@ async fn run_agent_loop(
         (Vec::new(), Vec::new(), false)
     };
 
-    let mut routing_groups: Option<HashSet<String>> = req.routing_tool_groups.as_ref().map(|groups|
-        groups.iter().filter(|g| crate::semantic_routing::allowed_group(g, req.enable_browser, req.enable_mcp)).cloned().collect());
-    let routing_prompt = format!("{}\n{}", req.prompt, crate::semantic_routing::tool_hints(
-        req.routing_tool_groups.as_deref().unwrap_or_default()));
+    let mut routing_groups: Option<HashSet<String>> =
+        req.routing_tool_groups.as_ref().map(|groups| {
+            groups
+                .iter()
+                .filter(|g| {
+                    crate::semantic_routing::allowed_group(g, req.enable_browser, req.enable_mcp)
+                })
+                .cloned()
+                .collect()
+        });
+    let routing_prompt = format!(
+        "{}\n{}",
+        req.prompt,
+        crate::semantic_routing::tool_hints(req.routing_tool_groups.as_deref().unwrap_or_default())
+    );
     let all_prompt = if routing_groups.is_some() {
         format!("{}\n browser mcp", routing_prompt)
-    } else { routing_prompt.clone() };
+    } else {
+        routing_prompt.clone()
+    };
     let all_tool_schemas = select_agent_tool_schemas(
-        builtin_tool_schemas(req.enable_browser), raw_mcp_tools, &all_prompt, &req.history);
+        builtin_tool_schemas(req.enable_browser),
+        raw_mcp_tools,
+        &all_prompt,
+        &req.history,
+    );
     let tools_count = all_tool_schemas.len();
 
     run.emit(
@@ -3479,7 +4000,8 @@ async fn run_agent_loop(
         )
     };
     let cwd_str_for_rules = cwd.display().to_string();
-    let active_rules = crate::studio_features::build_system_rules_prompt_for_cwd(&cwd_str_for_rules);
+    let active_rules =
+        crate::studio_features::build_system_rules_prompt_for_cwd(&cwd_str_for_rules);
     if !active_rules.is_empty() {
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&active_rules);
@@ -3506,7 +4028,9 @@ async fn run_agent_loop(
 
     let mut recalled_prefix = String::new();
     if req.prompt.trim().len() >= 24 {
-        if let Ok(cache) = crate::context_cache::ContextCacheDb::open(&crate::context_cache::default_context_cache_path()) {
+        if let Ok(cache) = crate::context_cache::ContextCacheDb::open(
+            &crate::context_cache::default_context_cache_path(),
+        ) {
             let scope = cwd.display().to_string();
             let recalled = cache.build_recalled_context_block(&req.prompt, Some(&scope), 240);
             if !recalled.is_empty() {
@@ -3532,9 +4056,18 @@ async fn run_agent_loop(
     }
 
     let region_prefix = if crate::harness::needs_region(&req.prompt) {
-        req.client_region.as_ref().and_then(|r| r.line().ok().flatten()).unwrap_or_default()
-    } else { String::new() };
-    let recalled_prefix = [recalled_prefix, region_prefix].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+        req.client_region
+            .as_ref()
+            .and_then(|r| r.line().ok().flatten())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let recalled_prefix = [recalled_prefix, region_prefix]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let user_content = if recalled_prefix.is_empty() {
         req.prompt.clone()
     } else {
@@ -3556,7 +4089,13 @@ async fn run_agent_loop(
     let client = match client_builder.build() {
         Ok(c) => c,
         Err(err) => {
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+            shutdown_resources(
+                Arc::clone(&browser),
+                Arc::clone(&mcp),
+                keep_browser_alive,
+                keep_mcp_alive,
+            )
+            .await;
             run.emit(
                 "error",
                 json!({
@@ -3579,12 +4118,46 @@ async fn run_agent_loop(
     let mut context_level = 1usize;
     let mut fetched_urls = HashMap::<String, String>::new();
     let mut finish_web = false;
+    let journal_path = crate::session_journal::studio_path(&run.run_id).expect("ID interno válido");
     let mut evidence = crate::tool_evidence::ToolEvidence::default();
 
     for step in 1..=max_steps {
+        if let Err(err) = crate::session_journal::save(
+            &journal_path,
+            &cwd,
+            req.model.as_deref().unwrap_or("auto"),
+            &messages,
+        ) {
+            run.emit(
+                "error",
+                json!({"message":format!("Falha ao salvar sessão: {err}"),"steps":step - 1}),
+            );
+            run.mark_finished("error");
+            shutdown_resources(
+                Arc::clone(&browser),
+                Arc::clone(&mcp),
+                keep_browser_alive,
+                keep_mcp_alive,
+            )
+            .await;
+            return;
+        }
         if run.is_cancelled() {
-            fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+            fire_on_stop_hook(
+                &cwd,
+                &run.run_id,
+                "stopped",
+                completed_steps,
+                &last_final_text,
+            )
+            .await;
+            shutdown_resources(
+                Arc::clone(&browser),
+                Arc::clone(&mcp),
+                keep_browser_alive,
+                keep_mcp_alive,
+            )
+            .await;
             run.emit(
                 "done",
                 json!({
@@ -3607,32 +4180,55 @@ async fn run_agent_loop(
         );
 
         let tool_schemas = match routing_groups.as_ref() {
-            Some(groups) => crate::semantic_routing::scoped_schemas(&all_tool_schemas, groups, req.enable_browser, req.enable_mcp),
+            Some(groups) => crate::semantic_routing::scoped_schemas(
+                &all_tool_schemas,
+                groups,
+                req.enable_browser,
+                req.enable_mcp,
+            ),
             None => all_tool_schemas.clone(),
         };
         let mut retry_budget = None;
         let completion = loop {
             let mut payload = agent_context_payload(
-                &messages, &tool_schemas, &base_system_prompt, &compact_system_prompt,
-                &routing_prompt, context_level,
+                &messages,
+                &tool_schemas,
+                &base_system_prompt,
+                &compact_system_prompt,
+                &routing_prompt,
+                context_level,
             );
-            if finish_web { payload.as_object_mut().unwrap().remove("tools"); }
+            if finish_web {
+                payload.as_object_mut().unwrap().remove("tools");
+            }
             payload["enable_thinking"] = Value::Bool(req.enable_thinking);
             payload["tensx_final_content"] = Value::Bool(true);
-            if explicitly_without_tools(&req.prompt) { payload.as_object_mut().unwrap().remove("tools"); }
+            if explicitly_without_tools(&req.prompt) {
+                payload.as_object_mut().unwrap().remove("tools");
+            }
             if let Some(budget) = retry_budget {
                 payload["max_tokens"] = json!(budget);
             }
             if evidence.is_correcting() {
                 payload.as_object_mut().unwrap().remove("tools");
             }
-            if let Some(m) = req.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(m) = req
+                .model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 payload["model"] = Value::String(m.to_string());
             }
-            let result = stream_chat_completion_step(&client, &completions_url, &payload, &run, step).await;
-            if req.enable_thinking && result.as_ref().is_ok_and(|outcome|
-                outcome.length_limited && !outcome.thinking.is_empty()
-                    && outcome.content.trim().is_empty() && outcome.tool_calls.is_empty())
+            let result =
+                stream_chat_completion_step(&client, &completions_url, &payload, &run, step).await;
+            if req.enable_thinking
+                && result.as_ref().is_ok_and(|outcome| {
+                    outcome.length_limited
+                        && !outcome.thinking.is_empty()
+                        && outcome.content.trim().is_empty()
+                        && outcome.tool_calls.is_empty()
+                })
             {
                 let budget = payload["max_tokens"].as_u64().unwrap_or(2048) as usize;
                 if retry_budget.is_none() && budget < 4096 {
@@ -3645,14 +4241,19 @@ async fn run_agent_loop(
                 }
                 break Err(anyhow!("O raciocínio atingiu o limite de tokens antes da resposta. Reduza o contexto ou desative Thinking."));
             }
-            if result.as_ref().is_err_and(|e| e.downcast_ref::<AgentContextOverflow>().is_some())
+            if result
+                .as_ref()
+                .is_err_and(|e| e.downcast_ref::<AgentContextOverflow>().is_some())
                 && context_level < 3
             {
                 context_level += 1;
-                run.emit("status", json!({
-                    "message": "Ajustando ferramentas e histórico ao contexto do modelo...",
-                    "context_level": context_level,
-                }));
+                run.emit(
+                    "status",
+                    json!({
+                        "message": "Ajustando ferramentas e histórico ao contexto do modelo...",
+                        "context_level": context_level,
+                    }),
+                );
                 continue;
             }
             if let Err(ref error) = result {
@@ -3671,7 +4272,13 @@ async fn run_agent_loop(
             Err(err) => {
                 let err_msg = format!("{:#}", err);
                 fire_on_stop_hook(&cwd, &run.run_id, "error", completed_steps, &err_msg).await;
-                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+                shutdown_resources(
+                    Arc::clone(&browser),
+                    Arc::clone(&mcp),
+                    keep_browser_alive,
+                    keep_mcp_alive,
+                )
+                .await;
                 run.emit(
                     "error",
                     json!({
@@ -3686,8 +4293,21 @@ async fn run_agent_loop(
 
         if outcome.cancelled || run.is_cancelled() {
             let final_stopped = strip_tool_call_blocks(&outcome.content);
-            fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &final_stopped).await;
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+            fire_on_stop_hook(
+                &cwd,
+                &run.run_id,
+                "stopped",
+                completed_steps,
+                &final_stopped,
+            )
+            .await;
+            shutdown_resources(
+                Arc::clone(&browser),
+                Arc::clone(&mcp),
+                keep_browser_alive,
+                keep_mcp_alive,
+            )
+            .await;
             run.emit(
                 "done",
                 json!({
@@ -3710,8 +4330,17 @@ async fn run_agent_loop(
             // Uma correção de texto nunca deve repetir efeitos das ferramentas.
             let final_text = evidence.report();
             run.emit("content_replace", json!({"text": final_text}));
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
-            run.emit("done", json!({"final_text":final_text,"steps":completed_steps,"stopped":false}));
+            shutdown_resources(
+                Arc::clone(&browser),
+                Arc::clone(&mcp),
+                keep_browser_alive,
+                keep_mcp_alive,
+            )
+            .await;
+            run.emit(
+                "done",
+                json!({"final_text":final_text,"steps":completed_steps,"stopped":false}),
+            );
             run.mark_finished("done");
             return;
         }
@@ -3727,8 +4356,17 @@ async fn run_agent_loop(
                 let verified = evidence.report();
                 run.emit("content_replace", json!({"text":verified}));
                 fire_on_stop_hook(&cwd, &run.run_id, "done", completed_steps, &verified).await;
-                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
-                run.emit("done", json!({"final_text":verified,"steps":completed_steps,"stopped":false}));
+                shutdown_resources(
+                    Arc::clone(&browser),
+                    Arc::clone(&mcp),
+                    keep_browser_alive,
+                    keep_mcp_alive,
+                )
+                .await;
+                run.emit(
+                    "done",
+                    json!({"final_text":verified,"steps":completed_steps,"stopped":false}),
+                );
                 run.mark_finished("done");
                 return;
             }
@@ -3749,7 +4387,10 @@ async fn run_agent_loop(
                             Ok(r) => r,
                             Err(e) => ToolExecResult {
                                 ok: false,
-                                output: format!("Falha ao executar comando de verificação: {:#}", e),
+                                output: format!(
+                                    "Falha ao executar comando de verificação: {:#}",
+                                    e
+                                ),
                                 image_base64: None,
                                 diff_preview: None,
                             },
@@ -3761,8 +4402,21 @@ async fn run_agent_loop(
                         res = &mut verify_join => Some(res),
                     };
                     let Some(verify_joined) = verify_opt else {
-                        fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &clean_content).await;
-                        shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+                        fire_on_stop_hook(
+                            &cwd,
+                            &run.run_id,
+                            "stopped",
+                            completed_steps,
+                            &clean_content,
+                        )
+                        .await;
+                        shutdown_resources(
+                            Arc::clone(&browser),
+                            Arc::clone(&mcp),
+                            keep_browser_alive,
+                            keep_mcp_alive,
+                        )
+                        .await;
                         run.emit(
                             "done",
                             json!({
@@ -3812,8 +4466,21 @@ async fn run_agent_loop(
                 }
             }
 
+            messages.push(json!({"role":"assistant","content":clean_content}));
+            let _ = crate::session_journal::save(
+                &journal_path,
+                &cwd,
+                req.model.as_deref().unwrap_or("auto"),
+                &messages,
+            );
             fire_on_stop_hook(&cwd, &run.run_id, "done", completed_steps, &clean_content).await;
-            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+            shutdown_resources(
+                Arc::clone(&browser),
+                Arc::clone(&mcp),
+                keep_browser_alive,
+                keep_mcp_alive,
+            )
+            .await;
             run.emit(
                 "done",
                 json!({
@@ -3853,11 +4520,44 @@ async fn run_agent_loop(
         }
         messages.push(assistant_msg);
 
-        // Executa cada chamada de ferramenta solicitada neste turno.
+        // Registra a intenção e cada resultado antes da próxima ação.
         for (call_id, tool_name, raw_args) in outcome.tool_calls {
+            if let Err(err) = crate::session_journal::save(
+                &journal_path,
+                &cwd,
+                req.model.as_deref().unwrap_or("auto"),
+                &messages,
+            ) {
+                run.emit(
+                    "error",
+                    json!({"message":format!("Falha ao salvar sessão: {err}"),"steps":step}),
+                );
+                run.mark_finished("error");
+                shutdown_resources(
+                    Arc::clone(&browser),
+                    Arc::clone(&mcp),
+                    keep_browser_alive,
+                    keep_mcp_alive,
+                )
+                .await;
+                return;
+            }
             if run.is_cancelled() {
-                fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-                shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+                fire_on_stop_hook(
+                    &cwd,
+                    &run.run_id,
+                    "stopped",
+                    completed_steps,
+                    &last_final_text,
+                )
+                .await;
+                shutdown_resources(
+                    Arc::clone(&browser),
+                    Arc::clone(&mcp),
+                    keep_browser_alive,
+                    keep_mcp_alive,
+                )
+                .await;
                 run.emit(
                     "done",
                     json!({
@@ -3877,18 +4577,25 @@ async fn run_agent_loop(
             } {
                 Ok(value) if value.is_object() => value,
                 _ => {
-                    let message = "Argumentos inválidos. Envie um objeto JSON válido para a ferramenta.";
+                    let message =
+                        "Argumentos inválidos. Envie um objeto JSON válido para a ferramenta.";
                     evidence.record(&tool_name, false, message);
-                    run.emit("tool_result", json!({
-                        "step":step, "call_id":call_id, "name":tool_name, "ok":false,
-                        "decision":"invalid_arguments", "output":message, "duration_ms":0
-                    }));
+                    run.emit(
+                        "tool_result",
+                        json!({
+                            "step":step, "call_id":call_id, "name":tool_name, "ok":false,
+                            "decision":"invalid_arguments", "output":message, "duration_ms":0
+                        }),
+                    );
                     messages.push(json!({"role":"tool","tool_call_id":call_id,"name":tool_name,"content":message}));
                     continue;
                 }
             };
-            if routing_groups.is_some() && !tool_schemas.iter().any(|s|
-                s.pointer("/function/name").and_then(Value::as_str) == Some(tool_name.as_str())) {
+            if routing_groups.is_some()
+                && !tool_schemas.iter().any(|s| {
+                    s.pointer("/function/name").and_then(Value::as_str) == Some(tool_name.as_str())
+                })
+            {
                 let message = "Ferramenta fora dos grupos disponíveis. Solicite o grupo com request_tool_group.";
                 messages.push(json!({"role":"tool","tool_call_id":call_id,"name":tool_name,"content":message}));
                 continue;
@@ -4031,8 +4738,21 @@ async fn run_agent_loop(
                 }
 
                 let Some(decision_res) = decision_opt else {
-                    fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-                    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+                    fire_on_stop_hook(
+                        &cwd,
+                        &run.run_id,
+                        "stopped",
+                        completed_steps,
+                        &last_final_text,
+                    )
+                    .await;
+                    shutdown_resources(
+                        Arc::clone(&browser),
+                        Arc::clone(&mcp),
+                        keep_browser_alive,
+                        keep_mcp_alive,
+                    )
+                    .await;
                     run.emit(
                         "done",
                         json!({
@@ -4097,8 +4817,21 @@ async fn run_agent_loop(
                     }
                     Err(_) => {
                         if run.is_cancelled() {
-                            fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-                            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+                            fire_on_stop_hook(
+                                &cwd,
+                                &run.run_id,
+                                "stopped",
+                                completed_steps,
+                                &last_final_text,
+                            )
+                            .await;
+                            shutdown_resources(
+                                Arc::clone(&browser),
+                                Arc::clone(&mcp),
+                                keep_browser_alive,
+                                keep_mcp_alive,
+                            )
+                            .await;
                             run.emit(
                                 "done",
                                 json!({
@@ -4161,7 +4894,10 @@ async fn run_agent_loop(
 
             let exec_started = Instant::now();
             let fetch_key = web_fetch_key(&tool_name, &args_val);
-            let cached = fetch_key.as_ref().and_then(|key| fetched_urls.get(key)).cloned();
+            let cached = fetch_key
+                .as_ref()
+                .and_then(|key| fetched_urls.get(key))
+                .cloned();
             let exec_res: ToolExecResult = if let Some(text) = cached {
                 finish_web = true;
                 ToolExecResult {
@@ -4169,128 +4905,172 @@ async fn run_agent_loop(
                     output: format!("URL já consultada. Conclua a resposta com os dados disponíveis e indique limitações.\n{}", text.chars().take(900).collect::<String>()),
                     image_base64: None, diff_preview: None,
                 }
-            } else { match tool_name.as_str() {
-                "request_tool_group" => {
-                    let group = args_val.get("group").and_then(Value::as_str).unwrap_or("");
-                    let allowed = crate::semantic_routing::allowed_group(group, req.enable_browser, req.enable_mcp);
-                    if allowed {
-                        if let Some(groups) = routing_groups.as_mut() { groups.insert(group.to_owned()); }
+            } else {
+                match tool_name.as_str() {
+                    "execute_program" => {
+                        run_program_in_studio(
+                            &args_val,
+                            &tool_schemas,
+                            &run,
+                            &cwd,
+                            step,
+                            approval_mode,
+                            &mut session_allow_all,
+                            &mut allowed_tools,
+                            &browser,
+                            &mcp,
+                            &tool_ctx,
+                            req.enable_mcp,
+                            db.clone(),
+                            &session_id,
+                        )
+                        .await
                     }
-                    ToolExecResult { ok: allowed, output: json!({"ok":allowed,"group":group,
-                        "message":"O grupo estará disponível no próximo passo se habilitado."}).to_string(),
-                        image_base64: None, diff_preview: None }
-                }
-                "update_steps" => match parse_step_items(&args_val) {
-                    Ok(steps) => {
-                        let count = steps.len();
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            inner.steps = steps.clone();
-                        }
-                        run.emit_event(&AgentEvent::StepsUpdated { steps });
-                        ToolExecResult {
-                            ok: true,
-                            output: json!({ "ok": true, "steps_count": count }).to_string(),
-                            image_base64: None,
-                            diff_preview: None,
-                        }
-                    }
-                    Err(err) => ToolExecResult {
-                        ok: false,
-                        output: err,
-                        image_base64: None,
-                        diff_preview: None,
-                    },
-                },
-                "update_focus" => {
-                    let focus = args_val
-                        .get("focus")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or("");
-                    if focus.is_empty() {
-                        ToolExecResult {
-                            ok: false,
-                            output: "Parâmetro obrigatório 'focus' (string) ausente ou vazio."
-                                .to_string(),
-                            image_base64: None,
-                            diff_preview: None,
-                        }
-                    } else {
-                        let focus_owned = focus.to_string();
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            inner.focus = Some(focus_owned.clone());
-                        }
-                        run.emit_event(&AgentEvent::FocusUpdated {
-                            focus: focus_owned.clone(),
-                        });
-                        ToolExecResult {
-                            ok: true,
-                            output: json!({ "ok": true, "focus": focus_owned }).to_string(),
-                            image_base64: None,
-                            diff_preview: None,
-                        }
-                    }
-                }
-                "ask_question" => match parse_question_items(&args_val) {
-                    Err(err) => ToolExecResult {
-                        ok: false,
-                        output: err,
-                        image_base64: None,
-                        diff_preview: None,
-                    },
-                    Ok(questions) => {
-                        let q_seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-                        let question_id = format!("q_{}_{}", now_ms(), q_seq);
-                        let (tx, rx) = oneshot::channel::<Value>();
-                        let q_payload = json!({
-                            "question_id": question_id,
-                            "questions": questions,
-                        });
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            inner.status = "waiting_question".to_string();
-                            inner.pending_questions.insert(question_id.clone(), tx);
-                            inner.pending_question_payload = Some(q_payload);
-                        }
-                        run.emit_event(&AgentEvent::QuestionRequired {
-                            question_id: question_id.clone(),
-                            questions,
-                        });
-
-                        let answer_opt: Option<std::result::Result<Value, &'static str>> = tokio::select! {
-                            biased;
-                            _ = wait_for_cancel(&run) => None,
-                            res = rx => Some(res.map_err(|_| "closed")),
-                            _ = tokio::time::sleep(APPROVAL_TIMEOUT) => Some(Err("timeout")),
-                        };
-
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            inner.pending_questions.remove(&question_id);
-                            inner.pending_question_payload = None;
-                            if !run.is_cancelled() && inner.status == "waiting_question" {
-                                inner.status = "running".to_string();
+                    "request_tool_group" => {
+                        let group = args_val.get("group").and_then(Value::as_str).unwrap_or("");
+                        let allowed = crate::semantic_routing::allowed_group(
+                            group,
+                            req.enable_browser,
+                            req.enable_mcp,
+                        );
+                        if allowed {
+                            if let Some(groups) = routing_groups.as_mut() {
+                                groups.insert(group.to_owned());
                             }
                         }
+                        ToolExecResult {
+                            ok: allowed,
+                            output: json!({"ok":allowed,"group":group,
+                        "message":"O grupo estará disponível no próximo passo se habilitado."})
+                            .to_string(),
+                            image_base64: None,
+                            diff_preview: None,
+                        }
+                    }
+                    "update_steps" => match parse_step_items(&args_val) {
+                        Ok(steps) => {
+                            let count = steps.len();
+                            {
+                                let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                inner.steps = steps.clone();
+                            }
+                            run.emit_event(&AgentEvent::StepsUpdated { steps });
+                            ToolExecResult {
+                                ok: true,
+                                output: json!({ "ok": true, "steps_count": count }).to_string(),
+                                image_base64: None,
+                                diff_preview: None,
+                            }
+                        }
+                        Err(err) => ToolExecResult {
+                            ok: false,
+                            output: err,
+                            image_base64: None,
+                            diff_preview: None,
+                        },
+                    },
+                    "update_focus" => {
+                        let focus = args_val
+                            .get("focus")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("");
+                        if focus.is_empty() {
+                            ToolExecResult {
+                                ok: false,
+                                output: "Parâmetro obrigatório 'focus' (string) ausente ou vazio."
+                                    .to_string(),
+                                image_base64: None,
+                                diff_preview: None,
+                            }
+                        } else {
+                            let focus_owned = focus.to_string();
+                            {
+                                let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                inner.focus = Some(focus_owned.clone());
+                            }
+                            run.emit_event(&AgentEvent::FocusUpdated {
+                                focus: focus_owned.clone(),
+                            });
+                            ToolExecResult {
+                                ok: true,
+                                output: json!({ "ok": true, "focus": focus_owned }).to_string(),
+                                image_base64: None,
+                                diff_preview: None,
+                            }
+                        }
+                    }
+                    "ask_question" => match parse_question_items(&args_val) {
+                        Err(err) => ToolExecResult {
+                            ok: false,
+                            output: err,
+                            image_base64: None,
+                            diff_preview: None,
+                        },
+                        Ok(questions) => {
+                            let q_seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                            let question_id = format!("q_{}_{}", now_ms(), q_seq);
+                            let (tx, rx) = oneshot::channel::<Value>();
+                            let q_payload = json!({
+                                "question_id": question_id,
+                                "questions": questions,
+                            });
+                            {
+                                let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                inner.status = "waiting_question".to_string();
+                                inner.pending_questions.insert(question_id.clone(), tx);
+                                inner.pending_question_payload = Some(q_payload);
+                            }
+                            run.emit_event(&AgentEvent::QuestionRequired {
+                                question_id: question_id.clone(),
+                                questions,
+                            });
 
-                        let Some(ans_res) = answer_opt else {
-                            fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-                            shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
-                            run.emit(
-                                "done",
-                                json!({
-                                    "final_text": last_final_text,
-                                    "steps": completed_steps,
-                                    "stopped": true,
-                                }),
-                            );
-                            run.mark_finished("stopped");
-                            return;
-                        };
+                            let answer_opt: Option<std::result::Result<Value, &'static str>> = tokio::select! {
+                                biased;
+                                _ = wait_for_cancel(&run) => None,
+                                res = rx => Some(res.map_err(|_| "closed")),
+                                _ = tokio::time::sleep(APPROVAL_TIMEOUT) => Some(Err("timeout")),
+                            };
 
-                        match ans_res {
+                            {
+                                let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                inner.pending_questions.remove(&question_id);
+                                inner.pending_question_payload = None;
+                                if !run.is_cancelled() && inner.status == "waiting_question" {
+                                    inner.status = "running".to_string();
+                                }
+                            }
+
+                            let Some(ans_res) = answer_opt else {
+                                fire_on_stop_hook(
+                                    &cwd,
+                                    &run.run_id,
+                                    "stopped",
+                                    completed_steps,
+                                    &last_final_text,
+                                )
+                                .await;
+                                shutdown_resources(
+                                    Arc::clone(&browser),
+                                    Arc::clone(&mcp),
+                                    keep_browser_alive,
+                                    keep_mcp_alive,
+                                )
+                                .await;
+                                run.emit(
+                                    "done",
+                                    json!({
+                                        "final_text": last_final_text,
+                                        "steps": completed_steps,
+                                        "stopped": true,
+                                    }),
+                                );
+                                run.mark_finished("stopped");
+                                return;
+                            };
+
+                            match ans_res {
                             Ok(answers) => {
                                 run.emit(
                                     "question_resolved",
@@ -4343,130 +5123,146 @@ async fn run_agent_loop(
                                 }
                             }
                         }
-                    }
-                },
-                "create_artifact" => {
-                    let title = args_val
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_string();
-                    let kind = args_val
-                        .get("kind")
-                        .and_then(Value::as_str)
-                        .unwrap_or("report")
-                        .to_string();
-                    let content = args_val
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string();
-                    let request_feedback = args_val
-                        .get("request_feedback")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    let existing_id = args_val
-                        .get("artifact_id")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(ToString::to_string);
+                        }
+                    },
+                    "create_artifact" => {
+                        let title = args_val
+                            .get("title")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+                        let kind = args_val
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("report")
+                            .to_string();
+                        let content = args_val
+                            .get("content")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let request_feedback = args_val
+                            .get("request_feedback")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let existing_id = args_val
+                            .get("artifact_id")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(ToString::to_string);
 
-                    let cid = conv_id.clone();
-                    let save_res = tokio::task::spawn_blocking(move || {
-                        save_artifact(&cid, &title, &kind, &content, existing_id.as_deref())
-                    })
-                    .await
-                    .unwrap_or_else(|e| Err(format!("Falha interna ao salvar artefato: {}", e)));
+                        let cid = conv_id.clone();
+                        let save_res = tokio::task::spawn_blocking(move || {
+                            save_artifact(&cid, &title, &kind, &content, existing_id.as_deref())
+                        })
+                        .await
+                        .unwrap_or_else(|e| {
+                            Err(format!("Falha interna ao salvar artefato: {}", e))
+                        });
 
-                    match save_res {
-                        Err(err) => ToolExecResult {
-                            ok: false,
-                            output: err,
-                            image_base64: None,
-                            diff_preview: None,
-                        },
-                        Ok(doc) => {
-                            run.emit_event(&AgentEvent::ArtifactCreated {
-                                artifact_id: doc.artifact_id.clone(),
-                                conv_id: doc.conv_id.clone(),
-                                title: doc.title.clone(),
-                                kind: doc.kind.clone(),
-                                version: doc.version,
-                                content: doc.content.clone(),
-                                request_feedback,
-                            });
+                        match save_res {
+                            Err(err) => ToolExecResult {
+                                ok: false,
+                                output: err,
+                                image_base64: None,
+                                diff_preview: None,
+                            },
+                            Ok(doc) => {
+                                run.emit_event(&AgentEvent::ArtifactCreated {
+                                    artifact_id: doc.artifact_id.clone(),
+                                    conv_id: doc.conv_id.clone(),
+                                    title: doc.title.clone(),
+                                    kind: doc.kind.clone(),
+                                    version: doc.version,
+                                    content: doc.content.clone(),
+                                    request_feedback,
+                                });
 
-                            if !request_feedback {
-                                ToolExecResult {
-                                    ok: true,
-                                    output: json!({
+                                if !request_feedback {
+                                    ToolExecResult {
+                                        ok: true,
+                                        output: json!({
+                                            "artifact_id": doc.artifact_id,
+                                            "conv_id": doc.conv_id,
+                                            "title": doc.title,
+                                            "kind": doc.kind,
+                                            "version": doc.version,
+                                            "saved": true,
+                                        })
+                                        .to_string(),
+                                        image_base64: None,
+                                        diff_preview: None,
+                                    }
+                                } else {
+                                    let (tx, rx) = oneshot::channel::<ArtifactFeedbackResponse>();
+                                    let fb_payload = json!({
                                         "artifact_id": doc.artifact_id,
                                         "conv_id": doc.conv_id,
                                         "title": doc.title,
                                         "kind": doc.kind,
                                         "version": doc.version,
-                                        "saved": true,
-                                    })
-                                    .to_string(),
-                                    image_base64: None,
-                                    diff_preview: None,
-                                }
-                            } else {
-                                let (tx, rx) = oneshot::channel::<ArtifactFeedbackResponse>();
-                                let fb_payload = json!({
-                                    "artifact_id": doc.artifact_id,
-                                    "conv_id": doc.conv_id,
-                                    "title": doc.title,
-                                    "kind": doc.kind,
-                                    "version": doc.version,
-                                });
-                                {
-                                    let mut inner =
-                                        run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                                    inner.status = "waiting_feedback".to_string();
-                                    inner
-                                        .pending_artifact_feedback
-                                        .insert(doc.artifact_id.clone(), tx);
-                                    inner.pending_artifact_feedback_payload = Some(fb_payload);
-                                }
-
-                                let fb_opt: Option<
-                                    std::result::Result<ArtifactFeedbackResponse, &'static str>,
-                                > = tokio::select! {
-                                    biased;
-                                    _ = wait_for_cancel(&run) => None,
-                                    res = rx => Some(res.map_err(|_| "closed")),
-                                    _ = tokio::time::sleep(APPROVAL_TIMEOUT) => Some(Err("timeout")),
-                                };
-
-                                {
-                                    let mut inner =
-                                        run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                                    inner.pending_artifact_feedback.remove(&doc.artifact_id);
-                                    inner.pending_artifact_feedback_payload = None;
-                                    if !run.is_cancelled() && inner.status == "waiting_feedback" {
-                                        inner.status = "running".to_string();
+                                    });
+                                    {
+                                        let mut inner =
+                                            run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                        inner.status = "waiting_feedback".to_string();
+                                        inner
+                                            .pending_artifact_feedback
+                                            .insert(doc.artifact_id.clone(), tx);
+                                        inner.pending_artifact_feedback_payload = Some(fb_payload);
                                     }
-                                }
 
-                                let Some(fb_res) = fb_opt else {
-                                    fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-                                    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
-                                    run.emit(
-                                        "done",
-                                        json!({
-                                            "final_text": last_final_text,
-                                            "steps": completed_steps,
-                                            "stopped": true,
-                                        }),
-                                    );
-                                    run.mark_finished("stopped");
-                                    return;
-                                };
+                                    let fb_opt: Option<
+                                        std::result::Result<ArtifactFeedbackResponse, &'static str>,
+                                    > = tokio::select! {
+                                        biased;
+                                        _ = wait_for_cancel(&run) => None,
+                                        res = rx => Some(res.map_err(|_| "closed")),
+                                        _ = tokio::time::sleep(APPROVAL_TIMEOUT) => Some(Err("timeout")),
+                                    };
 
-                                match fb_res {
+                                    {
+                                        let mut inner =
+                                            run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                        inner.pending_artifact_feedback.remove(&doc.artifact_id);
+                                        inner.pending_artifact_feedback_payload = None;
+                                        if !run.is_cancelled() && inner.status == "waiting_feedback"
+                                        {
+                                            inner.status = "running".to_string();
+                                        }
+                                    }
+
+                                    let Some(fb_res) = fb_opt else {
+                                        fire_on_stop_hook(
+                                            &cwd,
+                                            &run.run_id,
+                                            "stopped",
+                                            completed_steps,
+                                            &last_final_text,
+                                        )
+                                        .await;
+                                        shutdown_resources(
+                                            Arc::clone(&browser),
+                                            Arc::clone(&mcp),
+                                            keep_browser_alive,
+                                            keep_mcp_alive,
+                                        )
+                                        .await;
+                                        run.emit(
+                                            "done",
+                                            json!({
+                                                "final_text": last_final_text,
+                                                "steps": completed_steps,
+                                                "stopped": true,
+                                            }),
+                                        );
+                                        run.mark_finished("stopped");
+                                        return;
+                                    };
+
+                                    match fb_res {
                                     Ok(resp) => {
                                         run.emit(
                                             "artifact_feedback_resolved",
@@ -4529,353 +5325,381 @@ async fn run_agent_loop(
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                     }
-                }
-                "invoke_subagent" => {
-                    let role = args_val
-                        .get("role")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Subagente")
-                        .to_string();
-                    let sub_prompt = args_val
-                        .get("prompt")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_string();
-                    let req_mode = args_val
-                        .get("workspace_mode")
-                        .and_then(Value::as_str)
-                        .unwrap_or("inherit")
-                        .to_string();
+                    "invoke_subagent" => {
+                        let role = args_val
+                            .get("role")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Subagente")
+                            .to_string();
+                        let sub_prompt = args_val
+                            .get("prompt")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+                        let req_mode = args_val
+                            .get("workspace_mode")
+                            .and_then(Value::as_str)
+                            .unwrap_or("inherit")
+                            .to_string();
 
-                    if sub_prompt.is_empty() {
-                        ToolExecResult {
-                            ok: false,
-                            output: "Parâmetro obrigatório 'prompt' (string) ausente ou vazio."
-                                .to_string(),
-                            image_base64: None,
-                            diff_preview: None,
-                        }
-                    } else {
-                        let sub_seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-                        let subagent_id = format!("sub_{}_{}", now_ms(), sub_seq);
-                        let parent_cwd = cwd.clone();
-                        let sid_clone = subagent_id.clone();
-                        let mode_clone = req_mode.clone();
-                        let (sub_ws, actual_mode) = tokio::task::spawn_blocking(move || {
-                            prepare_subagent_workspace(&parent_cwd, &sid_clone, &mode_clone)
-                        })
-                        .await
-                        .unwrap_or_else(|_| (cwd.clone(), "inherit".to_string()));
+                        if sub_prompt.is_empty() {
+                            ToolExecResult {
+                                ok: false,
+                                output: "Parâmetro obrigatório 'prompt' (string) ausente ou vazio."
+                                    .to_string(),
+                                image_base64: None,
+                                diff_preview: None,
+                            }
+                        } else {
+                            let sub_seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                            let subagent_id = format!("sub_{}_{}", now_ms(), sub_seq);
+                            let parent_cwd = cwd.clone();
+                            let sid_clone = subagent_id.clone();
+                            let mode_clone = req_mode.clone();
+                            let (sub_ws, actual_mode) = tokio::task::spawn_blocking(move || {
+                                prepare_subagent_workspace(&parent_cwd, &sid_clone, &mode_clone)
+                            })
+                            .await
+                            .unwrap_or_else(|_| (cwd.clone(), "unavailable".to_string()));
 
-                        let ws_str = sub_ws.display().to_string();
-                        let (inbox_tx, inbox_rx) = mpsc::unbounded_channel::<String>();
-                        let sub_sys = format!(
+                            if actual_mode == "unavailable" {
+                                ToolExecResult { ok: false,
+                                output: "Não foi possível criar o worktree isolado. A execução foi cancelada.".into(),
+                                image_base64: None, diff_preview: None }
+                            } else {
+                                let ws_str = sub_ws.display().to_string();
+                                let (inbox_tx, inbox_rx) = mpsc::unbounded_channel::<String>();
+                                let sub_sys = format!(
                             "Você é um subagente especializado do TensX Studio com papel '{}'.\n\
                              Workspace: `{}` (modo: {}).\n\
                              Conclua a subtarefa atribuída com rigor técnico usando as ferramentas disponíveis e retorne um resumo claro e objetivo dos resultados e arquivos alterados.",
                             role, ws_str, actual_mode
                         );
-                        let initial_msgs = vec![
-                            json!({ "role": "system", "content": sub_sys }),
-                            json!({ "role": "user", "content": sub_prompt }),
-                        ];
-                        let initial_summary = format!("Iniciado ({}) em {}", actual_mode, ws_str);
+                                let initial_msgs = vec![
+                                    json!({ "role": "system", "content": sub_sys }),
+                                    json!({ "role": "user", "content": sub_prompt }),
+                                ];
+                                let initial_summary =
+                                    format!("Iniciado ({}) em {}", actual_mode, ws_str);
 
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            inner.subagents.insert(
-                                subagent_id.clone(),
-                                SubagentRuntimeRecord {
-                                    summary: SubagentSummary {
-                                        subagent_id: subagent_id.clone(),
-                                        role: role.clone(),
-                                        status: "started".to_string(),
-                                        workspace: ws_str.clone(),
-                                        workspace_mode: actual_mode.clone(),
-                                        summary: initial_summary.clone(),
-                                        messages: vec![SubagentMailEntry {
-                                            from: "parent".to_string(),
-                                            content: sub_prompt.clone(),
-                                            ts_ms: now_ms(),
-                                        }],
-                                    },
-                                    inbox_tx: Some(inbox_tx),
-                                    history: initial_msgs.clone(),
-                                },
-                            );
-                        }
+                                {
+                                    let mut inner =
+                                        run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                    inner.subagents.insert(
+                                        subagent_id.clone(),
+                                        SubagentRuntimeRecord {
+                                            summary: SubagentSummary {
+                                                subagent_id: subagent_id.clone(),
+                                                role: role.clone(),
+                                                status: "started".to_string(),
+                                                workspace: ws_str.clone(),
+                                                workspace_mode: actual_mode.clone(),
+                                                summary: initial_summary.clone(),
+                                                messages: vec![SubagentMailEntry {
+                                                    from: "parent".to_string(),
+                                                    content: sub_prompt.clone(),
+                                                    ts_ms: now_ms(),
+                                                }],
+                                            },
+                                            inbox_tx: Some(inbox_tx),
+                                            history: initial_msgs.clone(),
+                                        },
+                                    );
+                                }
 
-                        run.emit_event(&AgentEvent::SubagentEvent {
-                            subagent_id: subagent_id.clone(),
-                            role: role.clone(),
-                            status: "started".to_string(),
-                            workspace: ws_str.clone(),
-                            summary: initial_summary,
-                        });
-
-                        spawn_subagent_worker(
-                            Arc::clone(&run),
-                            subagent_id.clone(),
-                            role.clone(),
-                            sub_ws,
-                            client.clone(),
-                            completions_url.clone(),
-                            req.model.clone(),
-                            req.enable_thinking,
-                            approval_mode,
-                            initial_msgs,
-                            inbox_rx,
-                        );
-
-                        ToolExecResult {
-                            ok: true,
-                            output: json!({
-                                "subagent_id": subagent_id,
-                                "role": role,
-                                "status": "started",
-                                "workspace": ws_str,
-                                "workspace_mode": actual_mode,
-                            })
-                            .to_string(),
-                            image_base64: None,
-                            diff_preview: None,
-                        }
-                    }
-                }
-                "send_message" => {
-                    let target_id = args_val
-                        .get("subagent_id")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_string();
-                    let msg_text = args_val
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .unwrap_or("")
-                        .to_string();
-
-                    if target_id.is_empty() || msg_text.is_empty() {
-                        ToolExecResult {
-                            ok: false,
-                            output: "Parâmetros obrigatórios 'subagent_id' e 'message' ausentes."
-                                .to_string(),
-                            image_base64: None,
-                            diff_preview: None,
-                        }
-                    } else {
-                        let maybe_continue: Option<(String, PathBuf, Vec<Value>, mpsc::UnboundedReceiver<String>)>;
-                        let mut delivered = false;
-                        let mut role_out = String::new();
-                        let mut ws_out = String::new();
-                        let mut not_found = false;
-
-                        {
-                            let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                            if let Some(rec) = inner.subagents.get_mut(&target_id) {
-                                role_out = rec.summary.role.clone();
-                                ws_out = rec.summary.workspace.clone();
-                                rec.summary.messages.push(SubagentMailEntry {
-                                    from: "parent".to_string(),
-                                    content: msg_text.clone(),
-                                    ts_ms: now_ms(),
+                                run.emit_event(&AgentEvent::SubagentEvent {
+                                    subagent_id: subagent_id.clone(),
+                                    role: role.clone(),
+                                    status: "started".to_string(),
+                                    workspace: ws_str.clone(),
+                                    summary: initial_summary,
                                 });
 
-                                if let Some(ref tx) = rec.inbox_tx {
-                                    if tx.send(msg_text.clone()).is_ok() {
-                                        delivered = true;
-                                    }
-                                }
-
-                                if delivered {
-                                    maybe_continue = None;
-                                } else {
-                                    // Subagente já havia concluído turno anterior: retoma com histórico + nova mensagem.
-                                    let (new_tx, new_rx) = mpsc::unbounded_channel::<String>();
-                                    rec.history.push(json!({
-                                        "role": "user",
-                                        "content": format!("[Mensagem do agente pai]: {}", msg_text),
-                                    }));
-                                    rec.summary.status = "started".to_string();
-                                    rec.inbox_tx = Some(new_tx);
-                                    delivered = true;
-                                    maybe_continue = Some((
-                                        rec.summary.role.clone(),
-                                        PathBuf::from(&rec.summary.workspace),
-                                        rec.history.clone(),
-                                        new_rx,
-                                    ));
-                                }
-                            } else {
-                                not_found = true;
-                                maybe_continue = None;
-                            }
-                        }
-
-                        if not_found {
-                            ToolExecResult {
-                                ok: false,
-                                output: format!("Subagente '{}' não encontrado.", target_id),
-                                image_base64: None,
-                                diff_preview: None,
-                            }
-                        } else {
-                            let summary_msg: String = msg_text.chars().take(300).collect();
-                            run.emit_event(&AgentEvent::SubagentEvent {
-                                subagent_id: target_id.clone(),
-                                role: role_out,
-                                status: "message".to_string(),
-                                workspace: ws_out,
-                                summary: summary_msg,
-                            });
-                            if let Some((cont_role, cont_ws, cont_history, cont_rx)) = maybe_continue
-                            {
                                 spawn_subagent_worker(
                                     Arc::clone(&run),
-                                    target_id.clone(),
-                                    cont_role,
-                                    cont_ws,
+                                    subagent_id.clone(),
+                                    role.clone(),
+                                    sub_ws,
                                     client.clone(),
                                     completions_url.clone(),
                                     req.model.clone(),
                                     req.enable_thinking,
                                     approval_mode,
-                                    cont_history,
-                                    cont_rx,
+                                    initial_msgs,
+                                    inbox_rx,
                                 );
-                            }
-                            ToolExecResult {
-                                ok: true,
-                                output: json!({
-                                    "ok": true,
-                                    "subagent_id": target_id,
-                                    "delivered": delivered,
-                                })
-                                .to_string(),
-                                image_base64: None,
-                                diff_preview: None,
-                            }
-                        }
-                    }
-                }
-                "list_subagents" => {
-                    let list: Vec<SubagentSummary> = {
-                        let inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
-                        let mut v: Vec<SubagentSummary> =
-                            inner.subagents.values().map(|r| r.summary.clone()).collect();
-                        v.sort_by(|a, b| a.subagent_id.cmp(&b.subagent_id));
-                        v
-                    };
-                    ToolExecResult {
-                        ok: true,
-                        output: serde_json::to_string_pretty(&json!({
-                            "count": list.len(),
-                            "subagents": list,
-                        }))
-                        .unwrap_or_else(|_| "[]".to_string()),
-                        image_base64: None,
-                        diff_preview: None,
-                    }
-                }
-                _ => {
-                    // Executa a ferramenta dentro de `spawn_blocking` sem travar workers do Tokio.
-                    let b_arc = Arc::clone(&browser);
-                    let m_arc = Arc::clone(&mcp);
-                    let ctx_arc = Arc::clone(&tool_ctx);
-                    let t_name = tool_name.clone();
-                    let t_args = args_val.clone();
-                    let t_cwd = cwd.clone();
-                    let mcp_enabled = req.enable_mcp;
-                    let browser_enabled = req.enable_browser;
 
-                    let mut exec_join = tokio::task::spawn_blocking(move || {
-                        if !browser_enabled && t_name.starts_with("browser_") {
-                            return ToolExecResult {
-                                ok: false,
-                                output: "Navegador desativado nesta execução.".to_string(),
-                                image_base64: None,
-                                diff_preview: None,
-                            };
-                        }
-                        if !mcp_enabled
-                            && (t_name == "mcp_discover"
-                                || t_name == "mcp_call"
-                                || t_name.starts_with("mcp__"))
-                        {
-                            return ToolExecResult {
-                                ok: false,
-                                output: "Servidores MCP estão desativados nesta execução."
+                                ToolExecResult {
+                                    ok: true,
+                                    output: json!({
+                                        "subagent_id": subagent_id,
+                                        "role": role,
+                                        "status": "started",
+                                        "workspace": ws_str,
+                                        "workspace_mode": actual_mode,
+                                    })
                                     .to_string(),
+                                    image_base64: None,
+                                    diff_preview: None,
+                                }
+                            }
+                        }
+                    }
+                    "send_message" => {
+                        let target_id = args_val
+                            .get("subagent_id")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+                        let msg_text = args_val
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .to_string();
+
+                        if target_id.is_empty() || msg_text.is_empty() {
+                            ToolExecResult {
+                                ok: false,
+                                output:
+                                    "Parâmetros obrigatórios 'subagent_id' e 'message' ausentes."
+                                        .to_string(),
                                 image_base64: None,
                                 diff_preview: None,
-                            };
-                        }
-                        let mut b_guard = b_arc.lock().unwrap_or_else(|e| e.into_inner());
-                        let mut m_guard = m_arc.lock().unwrap_or_else(|e| e.into_inner());
-                        execute_tool_with_context(
-                            &t_name,
-                            &t_args,
-                            &t_cwd,
-                            &mut b_guard,
-                            m_guard.registry_mut(),
-                            &ctx_arc,
-                        )
-                    });
+                            }
+                        } else {
+                            let maybe_continue: Option<(
+                                String,
+                                PathBuf,
+                                Vec<Value>,
+                                mpsc::UnboundedReceiver<String>,
+                            )>;
+                            let mut delivered = false;
+                            let mut role_out = String::new();
+                            let mut ws_out = String::new();
+                            let mut not_found = false;
 
-                    let exec_opt = tokio::select! {
-                        biased;
-                        _ = wait_for_cancel(&run) => None,
-                        joined = &mut exec_join => Some(joined),
-                    };
+                            {
+                                let mut inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(rec) = inner.subagents.get_mut(&target_id) {
+                                    role_out = rec.summary.role.clone();
+                                    ws_out = rec.summary.workspace.clone();
+                                    rec.summary.messages.push(SubagentMailEntry {
+                                        from: "parent".to_string(),
+                                        content: msg_text.clone(),
+                                        ts_ms: now_ms(),
+                                    });
 
-                    match exec_opt {
-                        None => {
-                            fire_on_stop_hook(&cwd, &run.run_id, "stopped", completed_steps, &last_final_text).await;
-                            // Recursos serão limpos ao finalizar o blocking task em segundo plano.
-                            tokio::spawn(async move {
-                                let _ = exec_join.await;
-                                shutdown_resources(
-                                    browser,
-                                    mcp,
-                                    keep_browser_alive,
-                                    keep_mcp_alive,
-                                )
-                                .await;
-                            });
-                            run.emit(
-                                "done",
-                                json!({
-                                    "final_text": last_final_text,
-                                    "steps": completed_steps,
-                                    "stopped": true,
-                                }),
-                            );
-                            run.mark_finished("stopped");
-                            return;
+                                    if let Some(ref tx) = rec.inbox_tx {
+                                        if tx.send(msg_text.clone()).is_ok() {
+                                            delivered = true;
+                                        }
+                                    }
+
+                                    if delivered {
+                                        maybe_continue = None;
+                                    } else {
+                                        // Subagente já havia concluído turno anterior: retoma com histórico + nova mensagem.
+                                        let (new_tx, new_rx) = mpsc::unbounded_channel::<String>();
+                                        rec.history.push(json!({
+                                        "role": "user",
+                                        "content": format!("[Mensagem do agente pai]: {}", msg_text),
+                                    }));
+                                        rec.summary.status = "started".to_string();
+                                        rec.inbox_tx = Some(new_tx);
+                                        delivered = true;
+                                        maybe_continue = Some((
+                                            rec.summary.role.clone(),
+                                            PathBuf::from(&rec.summary.workspace),
+                                            rec.history.clone(),
+                                            new_rx,
+                                        ));
+                                    }
+                                } else {
+                                    not_found = true;
+                                    maybe_continue = None;
+                                }
+                            }
+
+                            if not_found {
+                                ToolExecResult {
+                                    ok: false,
+                                    output: format!("Subagente '{}' não encontrado.", target_id),
+                                    image_base64: None,
+                                    diff_preview: None,
+                                }
+                            } else {
+                                let summary_msg: String = msg_text.chars().take(300).collect();
+                                run.emit_event(&AgentEvent::SubagentEvent {
+                                    subagent_id: target_id.clone(),
+                                    role: role_out,
+                                    status: "message".to_string(),
+                                    workspace: ws_out,
+                                    summary: summary_msg,
+                                });
+                                if let Some((cont_role, cont_ws, cont_history, cont_rx)) =
+                                    maybe_continue
+                                {
+                                    spawn_subagent_worker(
+                                        Arc::clone(&run),
+                                        target_id.clone(),
+                                        cont_role,
+                                        cont_ws,
+                                        client.clone(),
+                                        completions_url.clone(),
+                                        req.model.clone(),
+                                        req.enable_thinking,
+                                        approval_mode,
+                                        cont_history,
+                                        cont_rx,
+                                    );
+                                }
+                                ToolExecResult {
+                                    ok: true,
+                                    output: json!({
+                                        "ok": true,
+                                        "subagent_id": target_id,
+                                        "delivered": delivered,
+                                    })
+                                    .to_string(),
+                                    image_base64: None,
+                                    diff_preview: None,
+                                }
+                            }
                         }
-                        Some(Ok(r)) => r,
-                        Some(Err(err)) => ToolExecResult {
-                            ok: false,
-                            output: format!(
-                                "Falha interna ao executar ferramenta '{}': {}",
-                                tool_name, err
-                            ),
+                    }
+                    "list_subagents" => {
+                        let list: Vec<SubagentSummary> = {
+                            let inner = run.inner.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut v: Vec<SubagentSummary> = inner
+                                .subagents
+                                .values()
+                                .map(|r| r.summary.clone())
+                                .collect();
+                            v.sort_by(|a, b| a.subagent_id.cmp(&b.subagent_id));
+                            v
+                        };
+                        ToolExecResult {
+                            ok: true,
+                            output: serde_json::to_string_pretty(&json!({
+                                "count": list.len(),
+                                "subagents": list,
+                            }))
+                            .unwrap_or_else(|_| "[]".to_string()),
                             image_base64: None,
                             diff_preview: None,
-                        },
+                        }
+                    }
+                    _ => {
+                        // Executa a ferramenta dentro de `spawn_blocking` sem travar workers do Tokio.
+                        let b_arc = Arc::clone(&browser);
+                        let m_arc = Arc::clone(&mcp);
+                        let ctx_arc = Arc::clone(&tool_ctx);
+                        let t_name = tool_name.clone();
+                        let t_args = args_val.clone();
+                        let t_cwd = cwd.clone();
+                        let mcp_enabled = req.enable_mcp;
+                        let browser_enabled = req.enable_browser;
+
+                        let mut exec_join = tokio::task::spawn_blocking(move || {
+                            if !browser_enabled && t_name.starts_with("browser_") {
+                                return ToolExecResult {
+                                    ok: false,
+                                    output: "Navegador desativado nesta execução.".to_string(),
+                                    image_base64: None,
+                                    diff_preview: None,
+                                };
+                            }
+                            if !mcp_enabled
+                                && (t_name == "mcp_discover"
+                                    || t_name == "mcp_call"
+                                    || t_name.starts_with("mcp__"))
+                            {
+                                return ToolExecResult {
+                                    ok: false,
+                                    output: "Servidores MCP estão desativados nesta execução."
+                                        .to_string(),
+                                    image_base64: None,
+                                    diff_preview: None,
+                                };
+                            }
+                            let mut b_guard = b_arc.lock().unwrap_or_else(|e| e.into_inner());
+                            let mut m_guard = m_arc.lock().unwrap_or_else(|e| e.into_inner());
+                            execute_tool_with_context(
+                                &t_name,
+                                &t_args,
+                                &t_cwd,
+                                &mut b_guard,
+                                m_guard.registry_mut(),
+                                &ctx_arc,
+                            )
+                        });
+
+                        let exec_opt = tokio::select! {
+                            biased;
+                            _ = wait_for_cancel(&run) => None,
+                            joined = &mut exec_join => Some(joined),
+                        };
+
+                        match exec_opt {
+                            None => {
+                                fire_on_stop_hook(
+                                    &cwd,
+                                    &run.run_id,
+                                    "stopped",
+                                    completed_steps,
+                                    &last_final_text,
+                                )
+                                .await;
+                                // Recursos serão limpos ao finalizar o blocking task em segundo plano.
+                                tokio::spawn(async move {
+                                    let _ = exec_join.await;
+                                    shutdown_resources(
+                                        browser,
+                                        mcp,
+                                        keep_browser_alive,
+                                        keep_mcp_alive,
+                                    )
+                                    .await;
+                                });
+                                run.emit(
+                                    "done",
+                                    json!({
+                                        "final_text": last_final_text,
+                                        "steps": completed_steps,
+                                        "stopped": true,
+                                    }),
+                                );
+                                run.mark_finished("stopped");
+                                return;
+                            }
+                            Some(Ok(r)) => r,
+                            Some(Err(err)) => ToolExecResult {
+                                ok: false,
+                                output: format!(
+                                    "Falha interna ao executar ferramenta '{}': {}",
+                                    tool_name, err
+                                ),
+                                image_base64: None,
+                                diff_preview: None,
+                            },
+                        }
                     }
                 }
-            }};
+            };
 
             if !finish_web && exec_res.ok {
-                if let Some(key) = fetch_key { fetched_urls.insert(key, exec_res.output.clone()); }
+                if let Some(key) = fetch_key {
+                    fetched_urls.insert(key, exec_res.output.clone());
+                }
             }
             let duration_ms = exec_started.elapsed().as_millis() as u64;
 
@@ -4927,7 +5751,8 @@ async fn run_agent_loop(
             );
 
             evidence.record(&tool_name, exec_res.ok, &exec_res.output);
-            let tool_text = crate::tool_evidence::tool_result_text(&tool_name, exec_res.ok, &exec_res.output);
+            let tool_text =
+                crate::tool_evidence::tool_result_text(&tool_name, exec_res.ok, &exec_res.output);
 
             // Anexa resultado ao histórico; inclui `image_url` data URI se houver screenshot PNG
             // para modelos multimodais (ex.: Qwen4 Vision) inspecionarem o Chrome visualmente.
@@ -4972,7 +5797,13 @@ async fn run_agent_loop(
         last_final_text
     };
     fire_on_stop_hook(&cwd, &run.run_id, "done", completed_steps, &final_text).await;
-    shutdown_resources(Arc::clone(&browser), Arc::clone(&mcp), keep_browser_alive, keep_mcp_alive).await;
+    shutdown_resources(
+        Arc::clone(&browser),
+        Arc::clone(&mcp),
+        keep_browser_alive,
+        keep_mcp_alive,
+    )
+    .await;
     run.emit(
         "done",
         json!({
@@ -4997,12 +5828,21 @@ mod tests {
     #[ignore = "Requer servidor de inferência local e ambiente HOME isolado"]
     async fn live_agent_context_and_tools() {
         let base = std::env::var("TENSX_TEST_AGENT_LIVE").expect("defina TENSX_TEST_AGENT_LIVE");
-        assert!(base.starts_with("http://127.0.0.1:"), "use somente inferência local");
-        let root = std::env::temp_dir().join(format!("tensx-live-agent-{}-{}", std::process::id(), now_ms()));
+        assert!(
+            base.starts_with("http://127.0.0.1:"),
+            "use somente inferência local"
+        );
+        let root = std::env::temp_dir().join(format!(
+            "tensx-live-agent-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
         std::fs::create_dir_all(&root).unwrap();
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
-            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
         let _cleanup = Cleanup(root.clone());
         std::fs::write(root.join("sample.txt"), "TensX teste local\n").unwrap();
@@ -5022,13 +5862,27 @@ mod tests {
         let mut failures = Vec::new();
         let selected = std::env::var("TENSX_TEST_AGENT_CASES").unwrap_or_default();
         for (label, prompt, required) in cases {
-            if !selected.is_empty() && !selected.split(',').any(|s| s == label) { continue; }
-            let id = manager.start_run(base.clone(), None, None, None, StartAgentRunReq {
-                prompt: prompt.into(), model: Some("qwen4-35b-a3b".into()),
-                approval_mode: Some("ask".into()), cwd: Some(root.display().to_string()),
-                enable_browser: true, enable_mcp: true, enable_thinking: false,
-                max_steps: Some(8), ..Default::default()
-            }, None);
+            if !selected.is_empty() && !selected.split(',').any(|s| s == label) {
+                continue;
+            }
+            let id = manager.start_run(
+                base.clone(),
+                None,
+                None,
+                None,
+                StartAgentRunReq {
+                    prompt: prompt.into(),
+                    model: Some("qwen4-35b-a3b".into()),
+                    approval_mode: Some("ask".into()),
+                    cwd: Some(root.display().to_string()),
+                    enable_browser: true,
+                    enable_mcp: true,
+                    enable_thinking: false,
+                    max_steps: Some(8),
+                    ..Default::default()
+                },
+                None,
+            );
             let deadline = Instant::now() + Duration::from_secs(180);
             let snapshot = loop {
                 let snapshot = manager.poll_events(&id, 0).unwrap();
@@ -5036,24 +5890,51 @@ mod tests {
                     let name = pending["name"].as_str().unwrap_or("");
                     let args = &pending["arguments"];
                     let safe_command = name == "run_command"
-                        && args["command"].as_str().is_some_and(|s| s.trim() == "python3 --version")
-                        && args.get("cwd").and_then(Value::as_str).is_none_or(|s| s == ".");
+                        && args["command"]
+                            .as_str()
+                            .is_some_and(|s| s.trim() == "python3 --version")
+                        && args
+                            .get("cwd")
+                            .and_then(Value::as_str)
+                            .is_none_or(|s| s == ".");
                     let path = args.get("path").and_then(Value::as_str).map(Path::new);
-                    let safe_write = name == "write_file" && path.is_some_and(|p| {
-                        let direct = if p.is_absolute() { p.parent() == Some(root.as_path()) }
-                            else { p.components().count() == 1 };
-                        direct && p.extension().is_some_and(|e| e == "py")
-                            && args["content"].as_str().is_some_and(|s| s.len() < 8192)
-                    });
-                    let safe_edit = name == "edit_file" && path.is_some_and(|p|
-                        p == Path::new("sample_edit.txt") || p == root.join("sample_edit.txt"));
-                    let safe_fetch = name == "web_fetch" && args["url"].as_str()
-                        .and_then(|s| reqwest::Url::parse(s).ok())
-                        .is_some_and(|u| u.scheme() == "https" && u.host_str() == Some("docs.python.org"));
-                    let decision = if safe_command || safe_write || safe_edit || safe_fetch { "allow" } else { "deny" };
-                    let _ = manager.submit_approval(&id, pending["call_id"].as_str().unwrap_or(""), decision);
+                    let safe_write = name == "write_file"
+                        && path.is_some_and(|p| {
+                            let direct = if p.is_absolute() {
+                                p.parent() == Some(root.as_path())
+                            } else {
+                                p.components().count() == 1
+                            };
+                            direct
+                                && p.extension().is_some_and(|e| e == "py")
+                                && args["content"].as_str().is_some_and(|s| s.len() < 8192)
+                        });
+                    let safe_edit = name == "edit_file"
+                        && path.is_some_and(|p| {
+                            p == Path::new("sample_edit.txt") || p == root.join("sample_edit.txt")
+                        });
+                    let safe_fetch = name == "web_fetch"
+                        && args["url"]
+                            .as_str()
+                            .and_then(|s| reqwest::Url::parse(s).ok())
+                            .is_some_and(|u| {
+                                u.scheme() == "https" && u.host_str() == Some("docs.python.org")
+                            });
+                    let decision = if safe_command || safe_write || safe_edit || safe_fetch {
+                        "allow"
+                    } else {
+                        "deny"
+                    };
+                    let _ = manager.submit_approval(
+                        &id,
+                        pending["call_id"].as_str().unwrap_or(""),
+                        decision,
+                    );
                 }
-                if matches!(snapshot["status"].as_str(), Some("done" | "error" | "stopped")) {
+                if matches!(
+                    snapshot["status"].as_str(),
+                    Some("done" | "error" | "stopped")
+                ) {
                     break snapshot;
                 }
                 if Instant::now() >= deadline {
@@ -5063,25 +5944,49 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             };
             let events = snapshot["events"].as_array().unwrap();
-            let results: Vec<_> = events.iter().filter(|e| e["type"] == "tool_result")
-                .map(|e| (e["name"].as_str().unwrap_or("").to_owned(), e["ok"] == true)).collect();
-            let adjusted = events.iter().any(|e| e["context_level"].as_u64().is_some_and(|n| n > 0));
-            println!("case={label} status={} adjusted={adjusted} tools={results:?}", snapshot["status"]);
+            let results: Vec<_> = events
+                .iter()
+                .filter(|e| e["type"] == "tool_result")
+                .map(|e| (e["name"].as_str().unwrap_or("").to_owned(), e["ok"] == true))
+                .collect();
+            let adjusted = events
+                .iter()
+                .any(|e| e["context_level"].as_u64().is_some_and(|n| n > 0));
+            println!(
+                "case={label} status={} adjusted={adjusted} tools={results:?}",
+                snapshot["status"]
+            );
             if let Some(done) = events.iter().find(|e| e["type"] == "done") {
-                let text: String = done["final_text"].as_str().unwrap_or("").chars().take(300).collect();
+                let text: String = done["final_text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(300)
+                    .collect();
                 println!("case={label} resposta={text:?}");
             }
-            for event in events.iter().filter(|e| e["type"] == "tool_call" && e["name"] == "web_fetch") {
+            for event in events
+                .iter()
+                .filter(|e| e["type"] == "tool_call" && e["name"] == "web_fetch")
+            {
                 println!("case={label} fetch_url={}", event["arguments"]["url"]);
             }
             for event in events.iter().filter(|e| e["type"] == "error") {
                 println!("case={label} error={}", event["message"]);
             }
-            if snapshot["status"] != "done" || events.iter().any(|e| e["max_steps_reached"] == true) || required.iter().any(|n| !results.iter().any(|(name, ok)| name == n && *ok)) {
+            if snapshot["status"] != "done"
+                || events.iter().any(|e| e["max_steps_reached"] == true)
+                || required
+                    .iter()
+                    .any(|n| !results.iter().any(|(name, ok)| name == n && *ok))
+            {
                 failures.push(label);
             }
         }
-        assert!(failures.is_empty(), "casos sem conclusão ou ferramenta esperada: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "casos sem conclusão ou ferramenta esperada: {failures:?}"
+        );
     }
 
     #[test]
@@ -5090,23 +5995,44 @@ mod tests {
         let path = std::env::var("TENSX_TEST_BUNDLE").expect("defina TENSX_TEST_BUNDLE");
         let family = std::env::var("TENSX_TEST_FAMILY").unwrap_or_else(|_| "qwen4_moe".into());
         let bundle = tensx_format::TensxBundle::open(path).unwrap();
-        let tokenizer = tokenizers::Tokenizer::from_bytes(bundle.read_resource("tokenizer.json").unwrap()).unwrap();
-        let system = build_agent_system_prompt(Path::new("/workspace"), ApprovalMode::Full,
-            true, &[], false, None, false, "2026-12-19 21:36 UTC");
+        let tokenizer =
+            tokenizers::Tokenizer::from_bytes(bundle.read_resource("tokenizer.json").unwrap())
+                .unwrap();
+        let system = build_agent_system_prompt(
+            Path::new("/workspace"),
+            ApprovalMode::Full,
+            true,
+            &[],
+            false,
+            None,
+            false,
+            "2026-12-19 21:36 UTC",
+        );
         let messages = vec![
             json!({"role":"system","content":system}),
             json!({"role":"user","content":"Faça um programa em python para dar um oi"}),
         ];
-        let tools = select_agent_tool_schemas(builtin_tool_schemas(true), vec![],
-            "Faça um programa em python para dar um oi", &[]);
+        let tools = select_agent_tool_schemas(
+            builtin_tool_schemas(true),
+            vec![],
+            "Faça um programa em python para dar um oi",
+            &[],
+        );
         for level in 0..=3 {
             // Use the full system prompt as an upper bound for the compact version.
-            let payload = agent_context_payload(&messages, &tools, &system, &system,
-                "Faça um programa em python para dar um oi", level);
+            let payload = agent_context_payload(
+                &messages,
+                &tools,
+                &system,
+                &system,
+                "Faça um programa em python para dar um oi",
+                level,
+            );
             let chat: Vec<crate::server::ChatMessage> =
                 serde_json::from_value(payload["messages"].clone()).unwrap();
             let tools = payload["tools"].as_array().unwrap();
-            let (formatted, _) = crate::server::format_chat_prompt(&family, &chat, Some(tools), false, false);
+            let (formatted, _) =
+                crate::server::format_chat_prompt(&family, &chat, Some(tools), false, false);
             let count = tokenizer.encode(formatted, false).unwrap().len();
             println!("context_level={level} prompt_tokens={count}");
             if level == 3 {
@@ -5117,11 +6043,31 @@ mod tests {
 
     #[test]
     fn subagent_cannot_bypass_approval() {
-        assert!(!subagent_requires_approval(ApprovalMode::Ask, ToolRisk::ReadOnly, "read_file"));
-        assert!(subagent_requires_approval(ApprovalMode::Ask, ToolRisk::WorkspaceWrite, "write_file"));
-        assert!(!subagent_requires_approval(ApprovalMode::Workspace, ToolRisk::WorkspaceWrite, "write_file"));
-        assert!(subagent_requires_approval(ApprovalMode::Workspace, ToolRisk::ExternalOrDangerous, "run_command"));
-        assert!(!subagent_requires_approval(ApprovalMode::Full, ToolRisk::ExternalOrDangerous, "run_command"));
+        assert!(!subagent_requires_approval(
+            ApprovalMode::Ask,
+            ToolRisk::ReadOnly,
+            "read_file"
+        ));
+        assert!(subagent_requires_approval(
+            ApprovalMode::Ask,
+            ToolRisk::WorkspaceWrite,
+            "write_file"
+        ));
+        assert!(!subagent_requires_approval(
+            ApprovalMode::Workspace,
+            ToolRisk::WorkspaceWrite,
+            "write_file"
+        ));
+        assert!(subagent_requires_approval(
+            ApprovalMode::Workspace,
+            ToolRisk::ExternalOrDangerous,
+            "run_command"
+        ));
+        assert!(!subagent_requires_approval(
+            ApprovalMode::Full,
+            ToolRisk::ExternalOrDangerous,
+            "run_command"
+        ));
     }
 
     fn temp_mcp_path(tag: &str) -> PathBuf {
@@ -5164,7 +6110,10 @@ mod tests {
 
         let fs = templates.iter().find(|t| t.id == "filesystem").unwrap();
         assert_eq!(fs.command, "npx");
-        assert_eq!(fs.args, &["-y", "@modelcontextprotocol/server-filesystem", "."]);
+        assert_eq!(
+            fs.args,
+            &["-y", "@modelcontextprotocol/server-filesystem", "."]
+        );
 
         let fetch = templates.iter().find(|t| t.id == "fetch").unwrap();
         assert_eq!(fetch.command, "uvx");
@@ -5256,7 +6205,13 @@ mod tests {
         // Re-leitura do disco confirma persistência
         let reloaded = list_mcp_servers_at(&path).expect("reload");
         assert_eq!(reloaded.len(), 2);
-        assert!(reloaded.iter().find(|s| s.name == "github").unwrap().disabled);
+        assert!(
+            reloaded
+                .iter()
+                .find(|s| s.name == "github")
+                .unwrap()
+                .disabled
+        );
 
         // Delete
         let after_del = delete_mcp_server_at(&path, "github").expect("delete github");
@@ -5321,7 +6276,10 @@ mod tests {
         };
         let res = test_mcp_server(&entry);
         assert_eq!(res.get("ok").and_then(Value::as_bool), Some(false));
-        assert_eq!(res.get("server").and_then(Value::as_str), Some("missing_srv"));
+        assert_eq!(
+            res.get("server").and_then(Value::as_str),
+            Some("missing_srv")
+        );
         assert_eq!(res.get("tools_count").and_then(Value::as_u64), Some(0));
         assert!(res
             .get("error")
@@ -5372,14 +6330,25 @@ mod tests {
 
     #[test]
     fn respects_explicit_no_tools_request() {
-        assert!(explicitly_without_tools("Responda em português, sem usar ferramentas."));
-        assert!(explicitly_without_tools("Do not use tools for this answer."));
-        assert!(!explicitly_without_tools("Crie um programa Python e teste no terminal."));
+        assert!(explicitly_without_tools(
+            "Responda em português, sem usar ferramentas."
+        ));
+        assert!(explicitly_without_tools(
+            "Do not use tools for this answer."
+        ));
+        assert!(!explicitly_without_tools(
+            "Crie um programa Python e teste no terminal."
+        ));
     }
 
     #[test]
     fn small_context_keeps_relevant_tools_and_current_turn() {
-        let tools = select_agent_tool_schemas(builtin_tool_schemas(true), vec![], "Faça um programa em Python", &[]);
+        let tools = select_agent_tool_schemas(
+            builtin_tool_schemas(true),
+            vec![],
+            "Faça um programa em Python",
+            &[],
+        );
         let messages = vec![
             json!({"role":"system","content":"BASE\nRegra do projeto"}),
             json!({"role":"user","content":"Pedido antigo"}),
@@ -5390,13 +6359,27 @@ mod tests {
             json!({"role":"assistant","content":"","tool_calls":[{"id":"2"}]}),
             json!({"role":"tool","tool_call_id":"2","content":"y".repeat(4000)}),
         ];
-        let payload = agent_context_payload(&messages, &tools, "BASE", "CURTO", "Faça um programa em Python", 2);
-        let names: Vec<_> = payload["tools"].as_array().unwrap().iter()
-            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect();
+        let payload = agent_context_payload(
+            &messages,
+            &tools,
+            "BASE",
+            "CURTO",
+            "Faça um programa em Python",
+            2,
+        );
+        let names: Vec<_> = payload["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+            .collect();
         assert!(names.contains(&"write_file"));
         assert_eq!(names.len(), 4);
         let view = payload["messages"].as_array().unwrap();
-        assert!(view[0]["content"].as_str().unwrap().contains("Regra do projeto"));
+        assert!(view[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Regra do projeto"));
         assert_eq!(view[1]["role"], "user");
         assert_eq!(view[3]["tool_call_id"], "1");
         assert!(view[3]["content"].as_str().unwrap().contains("truncada"));
@@ -5413,29 +6396,61 @@ mod tests {
         let prompt = "Use browser_navigate, browser_read_page, mcp_discover e mcp_call.";
         for level in [1, 2] {
             let payload = agent_context_payload(
-                &[json!({"role":"user","content":prompt})], &tools, "", "", prompt, level,
+                &[json!({"role":"user","content":prompt})],
+                &tools,
+                "",
+                "",
+                prompt,
+                level,
             );
-            let names: Vec<_> = payload["tools"].as_array().unwrap().iter()
-                .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect();
-            for name in ["browser_navigate", "browser_read_page", "mcp_discover", "mcp_call"] {
-                assert!(names.contains(&name), "{name} ausente no nível {level}: {names:?}");
+            let names: Vec<_> = payload["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+                .collect();
+            for name in [
+                "browser_navigate",
+                "browser_read_page",
+                "mcp_discover",
+                "mcp_call",
+            ] {
+                assert!(
+                    names.contains(&name),
+                    "{name} ausente no nível {level}: {names:?}"
+                );
             }
         }
         let payload = agent_context_payload(
             &[json!({"role":"user","content":"Use o navegador e os MCPs."})],
-            &tools, "", "", "Use o navegador e os MCPs.", 2,
+            &tools,
+            "",
+            "",
+            "Use o navegador e os MCPs.",
+            2,
         );
-        let names: Vec<_> = payload["tools"].as_array().unwrap().iter()
-            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str)).collect();
-        for name in ["browser_navigate", "browser_read_page", "mcp_discover", "mcp_call"] {
+        let names: Vec<_> = payload["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+            .collect();
+        for name in [
+            "browser_navigate",
+            "browser_read_page",
+            "mcp_discover",
+            "mcp_call",
+        ] {
             assert!(names.contains(&name), "{name} ausente: {names:?}");
         }
     }
 
     #[test]
     fn web_fetch_keys_ignore_fragments() {
-        assert_eq!(web_fetch_key("web_fetch", &json!({"url":"https://example.com/a#b"})),
-                   web_fetch_key("web_fetch", &json!({"url":"https://example.com/a"})));
+        assert_eq!(
+            web_fetch_key("web_fetch", &json!({"url":"https://example.com/a#b"})),
+            web_fetch_key("web_fetch", &json!({"url":"https://example.com/a"}))
+        );
         assert!(web_fetch_key("read_file", &json!({"url":"https://example.com"})).is_none());
     }
 
@@ -5447,8 +6462,10 @@ mod tests {
         },"required":["description"]});
         strip_schema_descriptions(&mut schema);
         assert_eq!(schema["properties"]["description"]["type"], "string");
-        assert!(schema["properties"]["description"].get("description").is_none());
-        assert_eq!(schema["properties"]["mode"]["enum"], json!(["a","b"]));
+        assert!(schema["properties"]["description"]
+            .get("description")
+            .is_none());
+        assert_eq!(schema["properties"]["mode"]["enum"], json!(["a", "b"]));
         assert_eq!(schema["required"], json!(["description"]));
     }
 
@@ -5578,7 +6595,11 @@ mod tests {
         assert!(docs_names.contains(&"mcp_call"));
         assert!(docs_names.contains(&"mcp__context7__query-docs"));
         let direct_mcp_count = docs_names.iter().filter(|n| n.starts_with("mcp__")).count();
-        assert!(direct_mcp_count <= 2, "deve injetar no máximo 2 tools MCP diretas, obteve {}", direct_mcp_count);
+        assert!(
+            direct_mcp_count <= 2,
+            "deve injetar no máximo 2 tools MCP diretas, obteve {}",
+            direct_mcp_count
+        );
 
         let c7 = docs_sel
             .iter()
@@ -5586,7 +6607,14 @@ mod tests {
             .unwrap();
         assert!(c7["function"]["parameters"].get("$schema").is_none());
         assert_eq!(c7["function"]["parameters"]["additionalProperties"], false);
-        assert!(c7["function"]["description"].as_str().unwrap().chars().count() <= 110);
+        assert!(
+            c7["function"]["description"]
+                .as_str()
+                .unwrap()
+                .chars()
+                .count()
+                <= 110
+        );
 
         // 3. Sem MCPs conectados: NÃO injeta `mcp_discover` nem `mcp_call`
         let no_mcp_sel = select_agent_tool_schemas(

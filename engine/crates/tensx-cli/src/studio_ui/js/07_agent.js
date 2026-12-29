@@ -719,10 +719,15 @@
           : null;
         const turnSkills = typeof window.skillsForPlannedTurn === 'function'
           ? window.skillsForPlannedTurn(conv, userPrompt, turnPlan) : window.skillsForTurn(conv, userPrompt);
-        const startRes = await fetch('/api/studio/agent/run', {
+        const resumeId = agentOpts.resume_id;
+        const startRes = await fetch(resumeId
+          ? `/api/studio/agent/resume/${encodeURIComponent(resumeId)}`
+          : '/api/studio/agent/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: JSON.stringify(resumeId ? {
+            prompt: userPrompt, approval_mode: agentApprovalMode,
+          } : {
             prompt: userPrompt,
             model: turnPlan?.model || selectedModel,
             approval_mode: agentApprovalMode,
@@ -916,6 +921,22 @@
           }
         }
         ui.metaStrip.textContent = assistantMsg.meta;
+        if ((runError || runStopped || activeAgentStopped) && agentRunRec.agentRunId) {
+          const resume = document.createElement('button');
+          resume.type = 'button';
+          resume.className = 'px-3 py-1 rounded-lg border border-secondary/40 text-secondary text-[12px]';
+          resume.textContent = 'Retomar tarefa';
+          resume.addEventListener('click', () => {
+            if (isConvGenerating(conv.id)) return;
+            resume.disabled = true;
+            const text = 'Retome a tarefa anterior e confira o estado atual antes de repetir ações.';
+            dispatchConversationPayload(conv, {
+              text, displayText: text, images: [], attachments: [], agentMode: true,
+              thinkEnabled, model: selectedModel, agentOpts: { resume_id: agentRunRec.agentRunId },
+            });
+          });
+          statusWrap.insertAdjacentElement('afterend', resume);
+        }
 
         // Monta resumo limpo em Markdown para persistir no SQLite (sem sobrescrever os cards ricos ao vivo)
         let persistedContent = fullContent || (runError ? `Erro: ${runError}` : '');

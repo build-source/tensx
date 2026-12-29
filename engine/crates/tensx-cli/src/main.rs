@@ -8,6 +8,12 @@ mod capabilities;
 mod local_auth;
 mod control;
 mod service;
+mod command_sandbox;
+mod lsp_tools;
+mod programmatic_runtime;
+mod session_journal;
+#[cfg(windows)]
+mod windows_sandbox;
 mod agent_cli;
 mod agent_runtime;
 mod agent_tools;
@@ -351,6 +357,9 @@ enum Command {
         /// Executa uma única tarefa em modo não-interativo (omita para abrir REPL interativo)
         #[arg(long, short = 'p')]
         prompt: Option<String>,
+        /// Retoma uma sessão local salva pelo agente.
+        #[arg(long)]
+        resume: Option<PathBuf>,
         /// Máximo de passos (turnos de ferramentas) por tarefa
         #[arg(long, default_value_t = 25)]
         max_steps: usize,
@@ -1354,6 +1363,7 @@ async fn main() -> Result<()> {
             browser,
             mcp_config,
             prompt,
+            resume,
             max_steps,
             require_tool,
             tools,
@@ -1375,6 +1385,7 @@ async fn main() -> Result<()> {
                 enable_browser: browser,
                 mcp_config,
                 prompt,
+                resume,
                 max_steps,
                 require_tool,
                 tools,

@@ -70,6 +70,9 @@ use tokio_stream::wrappers::UnboundedReceiverStream;
 use tensx_model::qwen4_vision::decode_image_source;
 use tensx_model::{AnyTensxModel, ModelMetrics, SamplingParams};
 
+#[path = "server_responses.rs"]
+mod responses;
+
 // Interface TensX Studio modularizada em `studio_ui.rs` + `studio_ui/*` (HTML/CSS/JS embutidos em Rust).
 const STUDIO_ICON_SVG: &str = include_str!("../../../../packaging/linux/tensx-studio.svg");
 const STUDIO_ICON_192_PNG: &[u8] = include_bytes!("../../../../packaging/icons/icon-192.png");
@@ -3220,6 +3223,63 @@ async fn studio_agent_run(State(state): State<Arc<AppState>>, body: Bytes) -> Re
         Some(Arc::clone(&state.db)),
     );
     Json(json!({ "run_id": run_id, "resolved_model": resolved_model })).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct ResumeAgentRequest {
+    prompt: Option<String>,
+    approval_mode: Option<String>,
+}
+
+async fn studio_agent_resume(
+    State(state): State<Arc<AppState>>,
+    AxumPath(id): AxumPath<String>,
+    body: Bytes,
+) -> Response {
+    let options: ResumeAgentRequest = if body.is_empty() {
+        Default::default()
+    } else {
+        match parse_json_lenient(&body) {
+            Ok(v) => v,
+            Err(r) => return r,
+        }
+    };
+    let journal = match crate::session_journal::load_studio(&id) {
+        Ok(j) => j,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":e.to_string()})),
+            )
+                .into_response()
+        }
+    };
+    let model = journal.model.clone();
+    let req = StartAgentRunReq {
+        prompt: options.prompt.filter(|s| !s.trim().is_empty()).unwrap_or_else(||
+            "Retome a tarefa anterior. Confira o estado atual antes de continuar. Não repita ações com resultado desconhecido sem verificá-las.".into()),
+        model: Some(model.clone()), cwd: Some(journal.cwd.to_string_lossy().into_owned()),
+        approval_mode: Some(options.approval_mode.unwrap_or_else(|| "ask".into())),
+        enable_browser: false, enable_mcp: true, enable_thinking: true, max_steps: None,
+        session_id: None, conv_id: None, history: journal.messages, goal_mode: false,
+        verification_command: None, grill_mode: false, client_datetime: None,
+        client_region: None, active_skills: Vec::new(), routing_tool_groups: None,
+    };
+    let host = if state.cfg.host == "0.0.0.0" || state.cfg.host == "::" {
+        "127.0.0.1"
+    } else {
+        &state.cfg.host
+    };
+    let base = format!("http://{}:{}", host, state.cfg.port);
+    let run_id = state.agent.start_run(
+        base,
+        state.cfg.api_key.clone(),
+        Some(Arc::clone(&state.browser)),
+        Some(Arc::clone(&state.mcp_pool)),
+        req,
+        Some(Arc::clone(&state.db)),
+    );
+    Json(json!({"run_id":run_id,"resolved_model":model})).into_response()
 }
 
 // ---------- TensX Studio: Navegador Interno ao Vivo (Chrome CDP compartilhado) ----------
@@ -7279,6 +7339,11 @@ fn build_inference_router(state: Arc<AppState>) -> Router {
         .route("/api/chat", post(api_chat))
         .route("/v1/models", get(v1_models))
         .route("/v1/chat/completions", post(v1_chat_completions))
+        .route("/v1/responses", post(responses::create))
+        .route(
+            "/v1/responses/:id",
+            get(responses::retrieve).delete(responses::remove),
+        )
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), auth_middleware))
         .with_state(state)
@@ -7341,6 +7406,7 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/mcps/:name", delete(studio_delete_mcp))
         .route("/api/studio/agent/info", get(studio_agent_info))
         .route("/api/studio/agent/run", post(studio_agent_run))
+        .route("/api/studio/agent/resume/:id", post(studio_agent_resume))
         .route("/api/studio/agent/events/:id", get(studio_agent_events))
         .route("/api/studio/agent/approve/:id", post(studio_agent_approve))
         .route("/api/studio/agent/question/:id", post(studio_agent_answer_question))
@@ -7422,6 +7488,11 @@ fn build_app_router(state: Arc<AppState>) -> Router {
         .route("/api/studio/remote/tunnel/stop", post(studio_remote_tunnel_stop))
         .route("/v1/models", get(v1_models))
         .route("/v1/chat/completions", post(v1_chat_completions))
+        .route("/v1/responses", post(responses::create))
+        .route(
+            "/v1/responses/:id",
+            get(responses::retrieve).delete(responses::remove),
+        )
         .route("/*path", options(|| async { StatusCode::NO_CONTENT }))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(Arc::clone(&state), auth_middleware))

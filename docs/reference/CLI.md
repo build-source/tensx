@@ -358,6 +358,7 @@ Agente local estilo Codex com ferramentas de código, terminal, Chrome CDP e MCP
 | `--browser` | Não | `—` | Habilita ferramentas de controle do navegador Chrome visível (CDP + screenshots para Visão) |
 | `--mcp-config` | Não | `—` | Caminho customizado do arquivo mcp.json (padrão: ~/.config/tensx/mcp.json) |
 | `-p, --prompt` | Não | `—` | Executa uma única tarefa em modo não-interativo (omita para abrir REPL interativo) |
+| `--resume` | Não | `—` | Retoma uma sessão local salva pelo agente |
 | `--max-steps` | Não | `25` | Máximo de passos (turnos de ferramentas) por tarefa |
 | `--require-tool` | Não | `—` | Exige uma chamada bem-sucedida desta ferramenta antes de gravar arquivos |
 | `--tools` | Não | `—` | Limita as ferramentas oferecidas ao agente, separadas por vírgula |
